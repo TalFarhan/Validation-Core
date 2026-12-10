@@ -3,6 +3,7 @@
 import pytest
 
 from core.components.kpi import extract_kpi_value_text, normalize_kpi_text
+from reports.test_run_report import validation_step
 
 
 @pytest.mark.parametrize(
@@ -19,7 +20,17 @@ from core.components.kpi import extract_kpi_value_text, normalize_kpi_text
     ],
 )
 def test_normalize_strips_marks_commas_and_whitespace(raw, expected):
-    assert normalize_kpi_text(raw) == expected
+    """Objective: Normalize strips marks commas and whitespace.
+
+Preconditions / Active Filters: None
+
+Test Steps:
+1. Normalize raw KPI display text.
+
+Expected Result: normalize_kpi_text(raw) == expected.
+"""
+    with validation_step('normalize_kpi_text(raw) == expected.'):
+        assert normalize_kpi_text(raw) == expected
 
 
 @pytest.mark.parametrize(
@@ -46,7 +57,17 @@ def test_normalize_strips_marks_commas_and_whitespace(raw, expected):
     ],
 )
 def test_extract_pulls_numeric_token_from_group_label(raw, expected):
-    assert extract_kpi_value_text(raw) == expected
+    """Objective: Extract pulls numeric token from group label.
+
+Preconditions / Active Filters: None
+
+Test Steps:
+1. Extract the KPI value token from the raw label.
+
+Expected Result: extract_kpi_value_text(raw) == expected.
+"""
+    with validation_step('extract_kpi_value_text(raw) == expected.'):
+        assert extract_kpi_value_text(raw) == expected
 
 
 @pytest.mark.parametrize(
@@ -61,5 +82,14 @@ def test_extract_pulls_numeric_token_from_group_label(raw, expected):
     ],
 )
 def test_extract_then_normalize_is_parseable(raw, expected):
-    """The group path feeds extracted text into the existing normalizer."""
-    assert normalize_kpi_text(extract_kpi_value_text(raw)) == expected
+    """Objective: The group path feeds extracted text into the existing normalizer.
+
+Preconditions / Active Filters: None
+
+Test Steps:
+1. Extract then normalize KPI display text.
+
+Expected Result: normalize_kpi_text(extract_kpi_value_text(raw)) == expected.
+"""
+    with validation_step('normalize_kpi_text(extract_kpi_value_text(raw)) == expected.'):
+        assert normalize_kpi_text(extract_kpi_value_text(raw)) == expected

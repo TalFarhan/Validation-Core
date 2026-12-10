@@ -1,7 +1,7 @@
 import base64
 import logging
+import os
 import re
-from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -14,15 +14,15 @@ except ImportError:  # pragma: no cover
 
 from browser_session import ensure_single_tab, install_single_tab_policy, save_auth_state
 from config.settings import settings
+from reports.rp_bundle import finalize_bundle, start_bundle, test_artifact_dir
 from reports.test_run_report import (
-    HTML_REPORTS_DIR,
-    REPORT_DIR,
     RESULTS_DIR,
+    RUN_DIR,
     RunReportBook,
-    SCREENSHOTS_DIR,
-    TRACES_DIR,
     TestRunReport,
     VIDEOS_DIR,
+    init_run_dir,
+    register_step_listener,
 )
 AUTH_PATH = Path(settings.AUTH_FILE)
 
@@ -30,13 +30,16 @@ AUTH_PATH = Path(settings.AUTH_FILE)
 # A module logger keeps normal runs untouched when the agent is absent.
 rp_logger = logging.getLogger(__name__)
 
-def _artifact_stamp() -> str:
-    return datetime.now().strftime("%Y%m%d_%H%M%S")
-
 def _safe_artifact_name(name: str) -> str:
     cleaned = re.sub(r'[<>:"/\\|?*\[\]{}\']', "_", name)
     cleaned = cleaned.replace(" ", "_")
     return cleaned.strip(" ._")[:120] or "test"
+
+def _test_artifact_dir(item) -> Path:
+    # <dashboard>/<screen>/<test>/ under the current run folder.
+    nodeid = getattr(item, "nodeid", None) or getattr(item, "name", "")
+    name = getattr(item, "name", _safe_artifact_name(str(nodeid)))
+    return test_artifact_dir(RUN_DIR, nodeid=str(nodeid), test_name=str(name))
 
 def _test_failed(request) -> bool:
     for phase in ("setup", "call"):
@@ -44,6 +47,27 @@ def _test_failed(request) -> bool:
         if report is not None and report.failed:
             return True
     return False
+
+def _pytest_item_status(request) -> str:
+    # Prefer skipped/failed from setup/call reports; otherwise passed.
+    for phase in ("setup", "call"):
+        report = getattr(request.node, f"rep_{phase}", None)
+        if report is None:
+            continue
+        if getattr(report, "skipped", False):
+            return "skipped"
+        if report.failed:
+            return "failed"
+    return "passed"
+
+def _default_launch_name(config) -> str:
+    try:
+        name = config.getini("rp_launch")
+        if name:
+            return str(name)
+    except Exception:
+        pass
+    return "Validation-Core UI Suite"
 
 def _as_playwright_page(candidate):
     """Return a Playwright Page (or None) from a fixture value or page object."""
@@ -65,6 +89,27 @@ def _active_playwright_page(item):
             return page
     return None
 
+# Latest pytest config, set in pytest_configure. The step listener reads it so
+# reports/test_run_report.py never imports this module.
+_active_pytest_config = None
+
+
+def _emit_validation_step(name: str) -> None:
+    # One INFO line on the current ReportPortal item. No file attachment.
+    # A logging failure must not change the test result.
+    try:
+        if _active_pytest_config is None or not _reportportal_enabled(
+            _active_pytest_config
+        ):
+            return
+        rp_logger.info(name)
+    except Exception:
+        pass
+
+
+register_step_listener(_emit_validation_step)
+
+
 def _reportportal_enabled(config) -> bool:
     # True only when the agent is switched on via --reportportal.
     # Keeps every existing run path untouched when the flag is absent.
@@ -78,6 +123,160 @@ def _reportportal_enabled(config) -> bool:
         )
     except Exception:
         return False
+
+# --- ReportPortal launch readability (path-driven name + attributes) ---------
+# These helpers derive a human-readable launch name and descriptive launch
+# attributes from the run's target test paths, so launches are identifiable in
+# the ReportPortal UI. They are report-agnostic: tokens come from directory
+# names (tests/<suite_type>/<dashboard>_dashboard/), with no hardcoded
+# per-dashboard table and no domain labels. Nothing here is imported from
+# pages/, db/, or core/. All logic is gated on --reportportal and wrapped so a
+# derivation error can never change a test outcome.
+
+def _run_target_paths(config) -> list[str]:
+    # Resolved positional path args for this run; fall back to the configured
+    # testpaths (e.g. for `pytest -m sanity` with no explicit path).
+    try:
+        args = [str(a) for a in (getattr(config, "args", None) or [])]
+    except Exception:
+        args = []
+    if args:
+        return args
+    try:
+        testpaths = config.getini("testpaths")
+    except Exception:
+        testpaths = None
+    return [str(p) for p in (testpaths or ["tests"])]
+
+
+def _resolve_tokens(paths) -> tuple[set[str], set[str]]:
+    # Derive the set of dashboards and suite types from path strings.
+    # suite_type = the segment right after a `tests` segment.
+    # dashboard  = the next segment ending in `_dashboard`, suffix stripped.
+    dashboards: set[str] = set()
+    suite_types: set[str] = set()
+    for raw in paths:
+        # Drop any pytest node id suffix (file.py::Class::test) and normalize
+        # both path separators to '/'.
+        path_part = str(raw).split("::", 1)[0].replace("\\", "/")
+        segments = [s for s in path_part.split("/") if s and s not in (".", "..")]
+        if "tests" not in segments:
+            continue
+        rest = segments[segments.index("tests") + 1:]
+        if not rest:
+            continue
+        suite_types.add(rest[0])
+        for seg in rest[1:]:
+            if seg.endswith("_dashboard"):
+                dashboards.add(seg[: -len("_dashboard")])
+                break
+    return dashboards, suite_types
+
+
+def _pretty_suite_type(suite_type: str) -> str:
+    # 'ui' reads better upper-cased; other suite types are simply capitalized.
+    if suite_type.lower() == "ui":
+        return "UI"
+    return suite_type.capitalize()
+
+
+def _derive_launch_name(dashboards: set[str], suite_types: set[str]) -> str | None:
+    # A specific name only when the run targets exactly one dashboard under
+    # exactly one suite type; otherwise keep the configured generic name.
+    if len(dashboards) != 1 or len(suite_types) != 1:
+        return None
+    dashboard = next(iter(dashboards))
+    suite_type = next(iter(suite_types))
+    words = [w for w in dashboard.split("_") if w]
+    pretty_dashboard = " ".join(word.capitalize() for word in words)
+    return f"{pretty_dashboard} Dashboard - {_pretty_suite_type(suite_type)}"
+
+
+def _derive_launch_attributes(
+    base_attributes, dashboards: set[str], suite_types: set[str]
+) -> list[str]:
+    # Preserve the configured base attributes (e.g. env:local, suite:ui) and add
+    # path-derived ones, de-duplicated with stable first-seen order.
+    merged: list[str] = []
+    seen: set[str] = set()
+
+    def _add(attr: str) -> None:
+        if attr and attr not in seen:
+            seen.add(attr)
+            merged.append(attr)
+
+    for attr in base_attributes:
+        _add(str(attr))
+    # One named dashboard, else 'all' for multi/zero-dashboard runs.
+    _add(f"dashboard:{next(iter(dashboards))}" if len(dashboards) == 1 else "dashboard:all")
+    # Add the suite type only when the run targets exactly one; never assert a
+    # single false type for a mixed run.
+    if len(suite_types) == 1:
+        _add(f"type:{next(iter(suite_types))}")
+    return merged
+
+
+def _explicit_launch_name(config) -> bool:
+    # Respect an explicit launch name from the RP_LAUNCH env var or the
+    # --rp-launch CLI option (which is None unless passed). If present, the
+    # user owns the name and no path-derived name is applied.
+    if os.getenv("RP_LAUNCH"):
+        return True
+    try:
+        return config.getoption("rp_launch") is not None
+    except Exception:
+        return False
+
+
+def _configured_base_attributes(config) -> list[str]:
+    # Base attributes to preserve: the CLI option if provided, else the ini list
+    # (pytest-reportportal registers rp_launch_attributes as a whitespace list).
+    value = getattr(getattr(config, "option", None), "rp_launch_attributes", None)
+    if value is None:
+        try:
+            value = config.getini("rp_launch_attributes")
+        except Exception:
+            value = None
+    if value is None:
+        return []
+    if isinstance(value, str):
+        return [part.strip() for part in value.split() if part.strip()]
+    return [str(part) for part in value]
+
+
+def _build_launch_metadata(config) -> tuple[str | None, list[str]]:
+    # Compose the (launch_name_or_None, attributes) for this run from its paths.
+    dashboards, suite_types = _resolve_tokens(_run_target_paths(config))
+    attributes = _derive_launch_attributes(
+        _configured_base_attributes(config), dashboards, suite_types
+    )
+    name = None if _explicit_launch_name(config) else _derive_launch_name(
+        dashboards, suite_types
+    )
+    return name, attributes
+
+
+def _apply_launch_metadata(config) -> None:
+    # Enrich the ReportPortal launch from the run's target paths. Runs only when
+    # RP is enabled; any failure is swallowed so reporting never changes an
+    # outcome (mirrors the screenshot/log push hooks). This root conftest's
+    # pytest_configure runs before the pytest-reportportal plugin's, so values
+    # set on config.option are read when the agent builds its launch config
+    # (AgentConfig.find_option precedence: env -> config.option -> ini). An
+    # explicit RP_LAUNCH env still wins by design. Verified: the agent's
+    # _reporter_config picks up these option values at launch start.
+    try:
+        if not _reportportal_enabled(config):
+            return
+        name, attributes = _build_launch_metadata(config)
+        if name:
+            config.option.rp_launch = name
+        if attributes:
+            config.option.rp_launch_attributes = attributes
+    except Exception:
+        # Never let launch-metadata derivation affect a run.
+        pass
+
 
 def _push_screenshot_to_reportportal(
     config, image_bytes: bytes, name: str = "screenshot"
@@ -147,12 +346,9 @@ def _attach_failure_screenshot(item, report) -> bool:
         if not screenshot_bytes:
             return False
 
-        SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
-        screenshot_path = (
-            SCREENSHOTS_DIR
-            / f"{_safe_artifact_name(item.name)}_{_artifact_stamp()}_FAILED.png"
-        )
+        screenshot_path = _test_artifact_dir(item) / "screenshot.png"
         screenshot_path.write_bytes(screenshot_bytes)
+        item._rp_screenshot_path = screenshot_path
 
         base64_image = base64.b64encode(screenshot_bytes).decode("ascii")
         if html_extras is not None:
@@ -203,16 +399,60 @@ def _save_session_video(video, dest: Path) -> Path | None:
     return dest
 
 def pytest_configure(config):
+    global _active_pytest_config
+    _active_pytest_config = config
+    # One folder per pytest run: result/runs/<stamp>/{report.html,junit.xml,
+    # run.csv,videos/,<dashboard>/<screen>/<test>/...}. Rebind module-level
+    # path aliases so fixtures/hooks that imported them at load time see it.
+    global RUN_DIR, VIDEOS_DIR
     RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-    REPORT_DIR.mkdir(parents=True, exist_ok=True)
+    run_dir = init_run_dir()
+    # Re-read after init — from-import names were bound to the pre-init Paths.
+    from reports import test_run_report as _artifacts
 
-    # One timestamped HTML report per run so a re-run never overwrites the
-    # previous one. pytest-html only generates a report when htmlpath is set.
-    if hasattr(config.option, "htmlpath") and not config.option.htmlpath:
-        HTML_REPORTS_DIR.mkdir(parents=True, exist_ok=True)
-        config.option.htmlpath = str(
-            HTML_REPORTS_DIR / f"report_{_artifact_stamp()}.html"
+    RUN_DIR = _artifacts.RUN_DIR
+    VIDEOS_DIR = _artifacts.VIDEOS_DIR
+    print(f"\n[artifacts] {run_dir.resolve()}\n")
+
+    # Enrich the ReportPortal launch name/attributes from the run's target
+    # paths. No-op unless --reportportal is enabled; errors are swallowed so a
+    # derivation issue never affects a run. Must run before the RP plugin's own
+    # pytest_configure, which this root conftest does (verified).
+    _apply_launch_metadata(config)
+
+    # Always start an offline RP bundle (manifest + per-test files) so a later
+    # rp_push can recreate the launch without a live connection during the run.
+    try:
+        launch_name, attributes = _build_launch_metadata(config)
+        start_bundle(
+            launch_name=launch_name or _default_launch_name(config),
+            attributes=attributes,
+            run_dir=run_dir,
         )
+    except Exception:
+        pass
+
+    # Fixed names inside the run folder so a re-run never overwrites a previous
+    # one (the stamp is in the parent folder). pytest-html only generates a
+    # report when htmlpath is set; an explicit --html= on the CLI wins.
+    if hasattr(config.option, "htmlpath") and not config.option.htmlpath:
+        config.option.htmlpath = str(run_dir / "report.html")
+
+    # Fixed-name JUnit XML as an offline backup for ReportPortal import.
+    # This conftest's pytest_configure runs before the built-in junitxml
+    # plugin's, so setting xmlpath here is picked up like htmlpath above.
+    # An explicit --junitxml=<path> on the CLI is respected and never overwritten.
+    if hasattr(config.option, "xmlpath") and not config.option.xmlpath:
+        config.option.xmlpath = str(run_dir / "junit.xml")
+
+def pytest_sessionfinish(session, exitstatus):
+    # Persist manifest.json after all tests (and CSV finalize) are done.
+    try:
+        path = finalize_bundle()
+        if path is not None:
+            print(f"\n[manifest] {path.resolve()}\n")
+    except Exception:
+        pass
 
 @pytest.fixture(scope="session")
 def run_report_book():
@@ -225,13 +465,12 @@ def run_report_book():
 
 @pytest.fixture(scope="session")
 def video_run_dir(pytestconfig):
-    """Timestamped folder so a new recording never overwrites a previous run."""
+    """Videos live under the current run folder (result/runs/<stamp>/videos/)."""
     if not _want_video(pytestconfig):
         yield None
         return
-    path = VIDEOS_DIR / f"run_{_artifact_stamp()}"
-    path.mkdir(parents=True, exist_ok=True)
-    yield path
+    VIDEOS_DIR.mkdir(parents=True, exist_ok=True)
+    yield VIDEOS_DIR
 
 @pytest.fixture(scope="session")
 def browser_context(video_run_dir):
@@ -316,10 +555,38 @@ def test_run_report(request, run_report_book):
     report.finish(passed=not failed, error=error)
     run_report_book.append_test(report)
     csv_text = report.to_csv_text()
+    timing = report.timing_summary()
     # Forward timing summary + validation steps. Test bodies never call RP directly.
     _push_logs_to_reportportal(
-        request.config, report.timing_summary(), csv_text=csv_text
+        request.config, timing, csv_text=csv_text
     )
+    # Offline bundle: per-test log + steps.csv + manifest item (for later rp_push).
+    try:
+        from reports.rp_bundle import get_bundle
+
+        bundle = get_bundle()
+        if bundle is not None:
+            started, finished, duration = report.timing_cells()
+            log_lines = [timing]
+            if error:
+                log_lines.append(error)
+            bundle.record_item(
+                nodeid=request.node.nodeid,
+                name=request.node.name,
+                status=_pytest_item_status(request),
+                started_at=started,
+                finished_at=finished,
+                duration_s=duration,
+                error=error,
+                log_text="\n".join(log_lines) + "\n",
+                steps_csv=csv_text,
+                screenshot_path=getattr(
+                    request.node, "_rp_screenshot_path", None
+                ),
+                trace_path=getattr(request.node, "_rp_trace_path", None),
+            )
+    except Exception:
+        pass
     report.stop_context()
 
 def _stop_tracing(browser_context, *, path: str | None = None) -> None:
@@ -351,12 +618,12 @@ def auth_page(session_page, browser_context, request):
         # Setup-phase failures (e.g. navigate in a fixture) still need a shot here.
         if not getattr(request.node, "_failure_screenshot_taken", False):
             try:
-                SCREENSHOTS_DIR.mkdir(parents=True, exist_ok=True)
-                stamp = _artifact_stamp()
-                base_name = f"{_safe_artifact_name(request.node.name)}_{stamp}_FAILED"
                 screenshot_bytes = session_page.screenshot(full_page=True)
-                screenshot_path = SCREENSHOTS_DIR / f"{base_name}.png"
+                screenshot_path = (
+                    _test_artifact_dir(request.node) / "screenshot.png"
+                )
                 screenshot_path.write_bytes(screenshot_bytes)
+                request.node._rp_screenshot_path = screenshot_path
                 base64_image = base64.b64encode(screenshot_bytes).decode("ascii")
                 if html_extras is not None:
                     for phase in ("setup", "call"):
@@ -376,11 +643,9 @@ def auth_page(session_page, browser_context, request):
                 pass
 
         if tracing:
-            stamp = _artifact_stamp()
-            base_name = f"{_safe_artifact_name(request.node.name)}_{stamp}_FAILED"
-            TRACES_DIR.mkdir(parents=True, exist_ok=True)
-            trace_path = str(TRACES_DIR / f"{base_name}.zip")
-            _stop_tracing(browser_context, path=trace_path)
+            trace_file = _test_artifact_dir(request.node) / "trace.zip"
+            _stop_tracing(browser_context, path=str(trace_file))
+            request.node._rp_trace_path = trace_file
         if settings.PAUSE_ON_FAILURE:
             session_page.pause()
     elif tracing:

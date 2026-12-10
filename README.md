@@ -4,7 +4,8 @@
 KPI, פילטרים, טאבים, טבלה, גרפים ואינווריאנטים עסקיים.
 
 מיועד לצוותי **Validation / QA**, **BI**, ו**Data**.  
-היכרות מדורגת (מושגים, ספריות, בדיקות גנריות מול YAML, ארכיטקטורה ודשבורדים): [`docs/PROJECT_GUIDE.md`](docs/PROJECT_GUIDE.md).  
+מסמך חפיפה מלא (מושגי אוטומציה + פירוט הפרויקט): [`docs/HANDOVER.md`](docs/HANDOVER.md).  
+היכרות מדורגת קצרה יותר: [`docs/PROJECT_GUIDE.md`](docs/PROJECT_GUIDE.md).  
 מקור האמת לכיסוי הצי: [`docs/COVERAGE_CATALOG.md`](docs/COVERAGE_CATALOG.md).
 
 ---
@@ -72,13 +73,29 @@ Markers מוגדרים ב-`pytest.ini`: `sanity`, `data`, `regression`.
 
 ## דוחות וארטיפקטים
 
-אחרי כל הרצה נוצרים תחת `result/` (gitignored). ReportPortal אינו כותב לתיקייה הזו.
+אחרי כל הרצה נוצרת **תיקייה אחת** תחת `result/runs/<stamp>/` (gitignored).
+התיקייה הזו = ריצה אחת = Launch עתידי אחד ב-ReportPortal. הקובץ `result/latest.txt`
+מצביע על חותמת הזמן של הריצה האחרונה.
 
-| פלט | נתיב | למי שימושי |
+```
+result/runs/20261130_090405/
+├── manifest.json
+├── report.html / junit.xml / run.csv
+├── videos/
+└── authorities_status/              ← דשבורד
+    └── screen2/                     ← מסך
+        └── test_authorities_screen2_matches_golden/
+            ├── log.txt
+            ├── steps.csv
+            ├── screenshot.png       ← אם נכשל
+            └── trace.zip            ← אם יש
+```
+
+| פלט | נתיב בתוך תיקיית הריצה | למי שימושי |
 |-----|------|------------|
-| HTML | `result/html-reports/report_*.html` | מפתחים / QA |
-| CSV בעברית (שלבים UI+SQL) | `result/run-reports/run_*.csv` | BI / ניתוח כשלים |
-| צילומי מסך + Playwright trace | `result/screenshots/`, `result/traces/` | דיבוג כשל |
+| Manifest | `manifest.json` | העלאה מאוחרת ל-ReportPortal |
+| HTML / JUnit / CSV ריצה | `report.html`, `junit.xml`, `run.csv` | QA / CI |
+| לוג + שלבים + צילום + trace | `<dashboard>/<screen>/<test>/` | rp_push / דיבוג |
 
 ה-CSV הוא הדוח העסקי העיקרי לכל בדיקה: שם, סטטוס, תאריך התחלה, תאריך סיום, משך בשניות, פעולה, שאילתה, פלט, עבר/נכשל.  
 ב-ReportPortal (עם `--reportportal`) מופיעים סיכום תזמון + אותו קובץ CSV כקובץ מצורף.

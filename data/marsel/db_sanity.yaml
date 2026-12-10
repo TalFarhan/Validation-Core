@@ -1,0 +1,242 @@
+dashboard:
+  title: 'מרס"ל - מרכז סיוע לאומי'
+  direction: "rtl"
+
+  # סרגל צד ימני (לוגו, סינונים וניווט)
+  right_sidebar:
+    brand:
+      name: 'מרס"ל'
+      subtitle: "מרכז סיוע לאומי"
+    reset_filters_button:
+      label: "אפס מסננים"
+    date_range:
+      label: "בין התאריכים"
+      start_date: "28/02/2026"
+      end_date: "07/03/2026"
+    filters:
+      - id: "district"
+        label: "מחוז"
+        selected_value: "מחוז דן"
+      - id: "sub_district"
+        label: "נפה"
+        selected_value: "הכל"
+      - id: "authority"
+        label: "רשות"
+        selected_value: "הכל"
+      - id: "desks"
+        label: "דסקים"
+        selected_value: "הכל"
+      - id: "request_status"
+        label: "סטטוס בקשה"
+        selected_value: "הכל"
+      - id: "need_status"
+        label: "סטטוס צורך"
+        selected_value: "הכל"
+    navigation_buttons:
+      - id: "escalated_to_control_cell"
+        label: "הועלו לתא שליטה"
+      - id: "unsupplied_needs_by_expiry"
+        label: "צרכים שלא סופקו לפי תפוגה"
+      - id: "organizations_debrief_screen"
+        label: "מעבר למסך תחקור ארגונים"
+
+  # שורת מדדים עליונה (KPIs)
+  top_kpis:
+    - id: "total_supplied_resource_items"
+      title: 'סה"כ פירוט רכיבי המשאבים שהמרס"ל סייע לספק'
+      value: 0
+      chart_type: "metric_card"
+
+    - id: "requests_urgency"
+      title: "דחיפות בקשות"
+      chart_type: "stacked_horizontal_bar"
+
+    - id: "resource_categories_summary"
+      chart_type: "icon_metric_cards"
+      items:
+        - category: "שינוע"
+          value: 0
+        - category: "מזון"
+          value: 5
+        - category: "רפואי"
+          value: 0
+        - category: 'כ"א'
+          value: 0
+        - category: "אמצעים"
+          value: 0
+        - category: "אחר"
+          value: 0
+
+    - id: "total_org_collaborations"
+      title: 'סה"כ שת"פ ארגונים'
+      value: 10
+      theme: "dark"
+      chart_type: "metric_card"
+
+  # פאנל בקשות ומצב טיפול (מרכז-ימין)
+  requests_status_panel:
+    total_requests_in_system:
+      title: 'סה"כ בקשות במערכת'
+      total: 5
+      breakdown:
+        - source: "רשות"
+          value: 1
+        - source: "נפה"
+          value: 0
+        - source: "מחוז"
+          value: 0
+        - source: "ארגון"
+          value: 1
+        - source: "אחר"
+          value: 3
+
+    handled_requests:
+      title: 'סה"כ בקשות שטופלו'
+      value: 2
+      percentage: 40
+      metrics:
+        - label: "זמן ממוצע שיוך בשעות"
+          value: 0
+        - label: "זמן ממוצע סיום בשעות"
+          value: 0
+
+    handled_by_owner:
+      title: "בקשות שטופלו לפי אחראי"
+      items:
+        - owner: "מחוז"
+          value: 0
+          percentage: 0
+        - owner: "נפה"
+          value: 0
+          percentage: 0
+        - owner: "רשות"
+          value: 0
+          percentage: 0
+
+    status_counters:
+      - id: "cancelled_requests"
+        title: "בקשות שבוטלו"
+        value: 3
+        percentage: 0
+      - id: "edited_requests"
+        title: "בקשות שנערכו"
+        value: 0
+      - id: "open_requests"
+        title: "בקשות פתוחות"
+        value: 0
+      - id: "needs_in_execution"
+        title: "צרכים בביצוע"
+        value: 0
+
+    requests_by_authority_map:
+      title: "כמות בקשות לפי רשות"
+      chart_type: "filled_map"
+
+    completion_outcomes:
+      - id: "completed_successfully"
+        title: "הסתיימו בהצלחה"
+        value: 1
+        has_info_icon: true
+      - id: "partially_completed"
+        title: "הסתיימו חלקית"
+        value: 0
+        has_info_icon: true
+      - id: "completed_without_supply"
+        title: "הסתיימו ללא אספקה"
+        value: 1
+        has_info_icon: true
+
+  # פאנל גרפים ראשי (מרכז ושמאל)
+  charts_panel:
+    # גרף 1 - כולל נתוני טבלה מלאים מצילום המסך
+    - id: "resources_by_category"
+      title: "כמות משאבים על פי קטגוריה"
+      chart_type: "horizontal_bar"
+      table_columns: ["משאב", "סך הכל"]
+      data:
+        - category: "מזון"
+          total: 12
+        - category: "אחר"
+          total: 0
+        - category: "אמצעים"
+          total: 0
+        - category: 'כ"א'
+          total: 0
+        - category: "רפואי"
+          total: 0
+        - category: "שינוע"
+          total: 0
+
+    - id: "most_consumed_resources_weekly"
+      title: "ההמשאבים הכי נצרכים בכל שבוע"
+      chart_type: "treemap"
+      data:
+        - sub_resource: "מזון תינוקות"
+          value: 4
+        - sub_resource: "חבילות מזון"
+          value: 2
+        - sub_resource: "מזון טרי"
+          value: 2
+        - sub_resource: "מזון יבש"
+          value: 2
+        - sub_resource: "מים"
+          value: 2
+
+    # גרף 2 - כולל נתוני טבלה מלאים מצילום המסך
+    - id: "total_demanded_resources"
+      title: "סך המשאבים שנדרשו"
+      chart_type: "horizontal_bar"
+      table_columns: ["תת משאב", "סך הכל"]
+      data:
+        - sub_resource: "מזון יבש"
+          total: 300
+        - sub_resource: "מזון תינוקות"
+          total: 80
+        - sub_resource: "חבילות מזון"
+          total: 38
+        - sub_resource: "מים"
+          total: 20
+        - sub_resource: "מזון טרי"
+          total: 14
+
+    # גרף 3 - כולל נתוני טבלה מלאים (כולל הקטגוריות שהיו חתוכות בדשבורד)
+    - id: "assignment_to_desks"
+      title: "שיוך לדסקים"
+      chart_type: "horizontal_bar"
+      table_columns: ["סוג דסק", "סך הכל"]
+      data:
+        - desk_type: "מחוזות"
+          total: 6
+        - desk_type: "ארגונים"
+          total: 2
+        - desk_type: "אוכלוסיות ייחודיות"
+          total: 0
+        - desk_type: 'יכולות צה"ל'
+          total: 0
+        - desk_type: "מגזר עסקי"
+          total: 0
+        - desk_type: "משרדי ממשלה"
+          total: 0
+        - desk_type: "תא שליטה"
+          total: 0
+
+    - id: "requests_by_segmentation"
+      title: "בקשות לפי פילוח"
+      chart_type: "horizontal_bar"
+      data:
+        - segment: "מחוז דן"
+          total: 5
+
+    - id: "requests_count_by_week"
+      title: "כמות בקשות על פי שבוע"
+      chart_type: "line"
+      data:
+        - week: 123
+          value: 0
+        - week: 122
+          value: 5
+
+  bottom_action:
+    id: "resource_consumption_over_time"
+    label: "צריכת משאבים לאורך זמן"
+    type: "button"

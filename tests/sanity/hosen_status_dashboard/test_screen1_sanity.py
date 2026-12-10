@@ -6,6 +6,7 @@ import re
 import pytest
 import yaml
 
+from reports.test_run_report import validation_step
 from tests.sanity.hosen_status_dashboard.conftest import hosen_status_dashboard
 
 _GOLDEN_RECORD = (
@@ -113,30 +114,46 @@ def _assert_tree(yaml_path: str, actual, expected) -> None:
 
 @pytest.mark.sanity
 def test_hosen_screen1_matches_golden(hosen_status_dashboard):
-    """Screen 1 survey, KPIs, resilience rows, and filters match the golden block."""
+    """Objective: Screen 1 survey, KPIs, resilience rows, and filters match the golden block.
+
+    Preconditions / Active Filters: Hosen status dashboard fixture. Golden block
+    hosen_dashboard.screen_1_landing from data/hosen/db_sanity.yaml, including
+    golden date and filters when present.
+
+    Test Steps:
+    1. Apply the golden report date and each golden slicer from the block.
+    2. Wait for Screen 1 idle and read metrics from the UI.
+    3. Compare each visible section anchor to the golden block.
+
+    Expected Result: Visible sections match the golden YAML. When every anchor is
+    missing, pytest.skip with the Screen 1 anchors are not rendered message.
+    """
     page = hosen_status_dashboard
     expected = load_sanity_data().get("screen_1_landing") or {}
     report_date = expected.get("date")
-    if report_date:
-        page.select_screen_1_filter("date", str(report_date))
-    filters = expected.get("filters", {})
-    for slicer_id, value in filters.items():
-        page.select_screen_1_filter(str(slicer_id), str(value))
-    # Read metrics only after every golden filter has been applied.
-    page.wait_for_screen_1_idle()
-    actual = page.read_screen_1_metrics()
-    for key in _BLOCKS:
-        assert key in actual, f"{_ROOT}.screen_1_landing.{key}: ui='missing'"
-    skipped: list[str] = []
-    checked: list[str] = []
-    for key, value in expected.items():
-        path = f"{_ROOT}.screen_1_landing.{key}"
-        if not page.section_anchor_visible(key):
-            skipped.append(key)
-            continue
-        checked.append(key)
-        _assert_tree(path, actual.get(key), value)
-    if expected and skipped and not checked:
-        pytest.skip(
-            "Screen 1 anchors are not rendered: " + ", ".join(skipped)
-        )
+    with validation_step("Apply the golden report date and slicers on Screen 1"):
+        if report_date:
+            page.select_screen_1_filter("date", str(report_date))
+        filters = expected.get("filters", {})
+        for slicer_id, value in filters.items():
+            page.select_screen_1_filter(str(slicer_id), str(value))
+    with validation_step("Wait for Screen 1 idle and read metrics from the UI"):
+        # Read metrics only after every golden filter has been applied.
+        page.wait_for_screen_1_idle()
+        actual = page.read_screen_1_metrics()
+    with validation_step("Compare visible section anchors to the golden block"):
+        for key in _BLOCKS:
+            assert key in actual, f"{_ROOT}.screen_1_landing.{key}: ui='missing'"
+        skipped: list[str] = []
+        checked: list[str] = []
+        for key, value in expected.items():
+            path = f"{_ROOT}.screen_1_landing.{key}"
+            if not page.section_anchor_visible(key):
+                skipped.append(key)
+                continue
+            checked.append(key)
+            _assert_tree(path, actual.get(key), value)
+        if expected and skipped and not checked:
+            pytest.skip(
+                "Screen 1 anchors are not rendered: " + ", ".join(skipped)
+            )

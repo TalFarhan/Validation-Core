@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from reports.test_run_report import validation_step
 from tests.sanity.credit_consumption_dashboard.conftest import (
     credit_consumption_dashboard,
 )
@@ -85,63 +86,141 @@ def _assert_golden_rows(actual: list[dict], expected: list[dict], key_fields: tu
 
 @pytest.mark.sanity
 def test_export_page_opens(credit_consumption_dashboard):
-    """Screen 2 opens through the bilingual page-rail without a load timeout."""
-    credit_consumption_dashboard.open_export_page()
-    assert credit_consumption_dashboard.export_page_is_open()
+    """Objective: Screen 2 opens through the bilingual page-rail without a load timeout.
+
+    Preconditions / Active Filters: Credit consumption dashboard fixture.
+
+    Test Steps:
+    1. Open the export page and confirm Screen 2 is active.
+
+    Expected Result: export_page_is_open returns true after open_export_page.
+    """
+    with validation_step("Open the export page and confirm Screen 2 is active"):
+        credit_consumption_dashboard.open_export_page()
+        assert credit_consumption_dashboard.export_page_is_open()
 
 
 @pytest.mark.sanity
 def test_kpi_metrics_match_golden(credit_consumption_dashboard):
-    """Screen 1 KPI cards match nested kpi_metrics after golden filters."""
-    screen = apply_screen_1_filters(credit_consumption_dashboard)
-    actual = credit_consumption_dashboard.read_kpi_metrics()
-    _assert_nested(actual, screen["kpi_metrics"])
+    """Objective: Screen 1 KPI cards match nested kpi_metrics after golden filters.
+
+    Preconditions / Active Filters: Credit consumption dashboard fixture. Golden
+    screen_1_summary active_filters from data/credit/db_sanity_purim2026.yaml.
+
+    Test Steps:
+    1. Apply Screen 1 golden active filters.
+    2. Read KPI metrics and compare nested values to the golden kpi_metrics block.
+
+    Expected Result: Nested UI KPI values match the golden YAML, or pytest.skip
+    when a Page Object reader is missing.
+    """
+    with validation_step("Apply Screen 1 golden active filters"):
+        screen = apply_screen_1_filters(credit_consumption_dashboard)
+    with validation_step("Read KPI metrics and compare to the golden record"):
+        actual = credit_consumption_dashboard.read_kpi_metrics()
+        _assert_nested(actual, screen["kpi_metrics"])
 
 
 @pytest.mark.sanity
 def test_daily_trends_match_golden(credit_consumption_dashboard):
-    """Each toggle combination matches daily_trends_by_toggle via Show as a table."""
-    screen = apply_screen_1_filters(credit_consumption_dashboard)
-    expected_by_key = screen["daily_trends_by_toggle"]
-    for key, expected in expected_by_key.items():
-        metric, visualization = key.rsplit("_", 1)
-        credit_consumption_dashboard.set_metric(metric)
-        credit_consumption_dashboard.set_visualization(visualization)
-        actual = credit_consumption_dashboard.read_daily_trends()
-        field = ("date",)
-        _assert_golden_rows(actual, expected, field, f"daily_trends.{key}")
+    """Objective: Each toggle combination matches daily_trends_by_toggle via Show as a table.
+
+    Preconditions / Active Filters: Credit consumption dashboard fixture. Golden
+    screen_1_summary active_filters from data/credit/db_sanity_purim2026.yaml.
+
+    Test Steps:
+    1. Apply Screen 1 golden active filters.
+    2. For each golden metric and visualization toggle, read daily trends and compare rows.
+
+    Expected Result: Each daily_trends_by_toggle table matches the golden YAML, or
+    pytest.skip when the visual returns no rows.
+    """
+    with validation_step("Apply Screen 1 golden active filters"):
+        screen = apply_screen_1_filters(credit_consumption_dashboard)
+    with validation_step(
+        "Compare each daily trends toggle combination to the golden record"
+    ):
+        expected_by_key = screen["daily_trends_by_toggle"]
+        for key, expected in expected_by_key.items():
+            metric, visualization = key.rsplit("_", 1)
+            credit_consumption_dashboard.set_metric(metric)
+            credit_consumption_dashboard.set_visualization(visualization)
+            actual = credit_consumption_dashboard.read_daily_trends()
+            field = ("date",)
+            _assert_golden_rows(actual, expected, field, f"daily_trends.{key}")
 
 
 @pytest.mark.sanity
 def test_expenses_by_authority_match_golden(credit_consumption_dashboard):
-    """Authority amounts match expenses_by_authority_millions."""
-    screen = apply_screen_1_filters(credit_consumption_dashboard)
-    actual = credit_consumption_dashboard.read_expenses_by_authority()
-    _assert_golden_rows(
-        actual,
-        screen["expenses_by_authority_millions"],
-        ("authority",),
-        "expenses_by_authority_millions",
-    )
+    """Objective: Authority amounts match expenses_by_authority_millions.
+
+    Preconditions / Active Filters: Credit consumption dashboard fixture. Golden
+    screen_1_summary active_filters from data/credit/db_sanity_purim2026.yaml.
+
+    Test Steps:
+    1. Apply Screen 1 golden active filters.
+    2. Read expenses by authority and compare rows to the golden block.
+
+    Expected Result: Each golden authority row matches the UI, or pytest.skip when
+    the visual returns no rows.
+    """
+    with validation_step("Apply Screen 1 golden active filters"):
+        screen = apply_screen_1_filters(credit_consumption_dashboard)
+    with validation_step(
+        "Read expenses by authority and compare to the golden record"
+    ):
+        actual = credit_consumption_dashboard.read_expenses_by_authority()
+        _assert_golden_rows(
+            actual,
+            screen["expenses_by_authority_millions"],
+            ("authority",),
+            "expenses_by_authority_millions",
+        )
 
 
 @pytest.mark.sanity
 def test_daily_alerts_match_golden(credit_consumption_dashboard):
-    """Daily alert counts match when the visual is readable."""
-    screen = apply_screen_1_filters(credit_consumption_dashboard)
-    actual = credit_consumption_dashboard.read_daily_alerts()
-    _assert_golden_rows(actual, screen["daily_alerts"], ("date",), "daily_alerts")
+    """Objective: Daily alert counts match when the visual is readable.
+
+    Preconditions / Active Filters: Credit consumption dashboard fixture. Golden
+    screen_1_summary active_filters from data/credit/db_sanity_purim2026.yaml.
+
+    Test Steps:
+    1. Apply Screen 1 golden active filters.
+    2. Read daily alerts and compare rows to the golden daily_alerts block.
+
+    Expected Result: Each golden daily alert row matches the UI, or pytest.skip
+    when the visual returns no rows.
+    """
+    with validation_step("Apply Screen 1 golden active filters"):
+        screen = apply_screen_1_filters(credit_consumption_dashboard)
+    with validation_step("Read daily alerts and compare to the golden record"):
+        actual = credit_consumption_dashboard.read_daily_alerts()
+        _assert_golden_rows(actual, screen["daily_alerts"], ("date",), "daily_alerts")
 
 
 @pytest.mark.sanity
 def test_export_table_match_golden(credit_consumption_dashboard):
-    """Screen 2 export rows match export_table_data after golden filters."""
-    credit_consumption_dashboard.open_export_page()
-    screen = apply_screen_2_filters(credit_consumption_dashboard)
-    actual = credit_consumption_dashboard.read_export_table()
-    _assert_golden_rows(
-        actual,
-        screen["export_table_data"],
-        ("transaction_date", "authority_name", "sub_category"),
-        "export_table_data",
-    )
+    """Objective: Screen 2 export rows match export_table_data after golden filters.
+
+    Preconditions / Active Filters: Credit consumption dashboard fixture. Golden
+    screen_2_data_export active_filters from data/credit/db_sanity_purim2026.yaml.
+
+    Test Steps:
+    1. Open Screen 2 and apply golden top_bar and side_bar filters.
+    2. Read the export table and compare rows to export_table_data.
+
+    Expected Result: Each golden export row matches the UI, or pytest.skip when
+    the table returns no rows.
+    """
+    with validation_step("Open Screen 2 and apply golden export filters"):
+        credit_consumption_dashboard.open_export_page()
+        screen = apply_screen_2_filters(credit_consumption_dashboard)
+    with validation_step("Read the export table and compare to the golden record"):
+        actual = credit_consumption_dashboard.read_export_table()
+        _assert_golden_rows(
+            actual,
+            screen["export_table_data"],
+            ("transaction_date", "authority_name", "sub_category"),
+            "export_table_data",
+        )

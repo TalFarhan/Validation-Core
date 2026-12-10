@@ -6,6 +6,7 @@ import re
 import pytest
 import yaml
 
+from reports.test_run_report import validation_step
 from tests.sanity.authorities_status_dashboard.conftest import (
     authorities_status_dashboard,
 )
@@ -74,7 +75,7 @@ def assert_value(yaml_path: str, actual, expected) -> None:
 
 
 def _row_identity(golden_rows: list) -> str:
-    """Object-row key: name, else date, else title."""
+    """Object-row key: name, else date, else English_Date, else מחוז, else title."""
     if not golden_rows:
         return "name"
     first = golden_rows[0]
@@ -82,6 +83,10 @@ def _row_identity(golden_rows: list) -> str:
         return "name"
     if isinstance(first, dict) and "date" in first:
         return "date"
+    if isinstance(first, dict) and "English_Date" in first:
+        return "English_Date"
+    if isinstance(first, dict) and "מחוז" in first:
+        return "מחוז"
     return "title"
 
 
@@ -134,33 +139,58 @@ def _assert_tree(yaml_path: str, actual, expected) -> None:
 
 @pytest.mark.sanity
 def test_authorities_screen2_matches_golden(authorities_status_dashboard):
-    """Screen 2 matches dashboard.screen_2_service_targets."""
+    """Objective: Screen 2 matches dashboard.screen_2_service_targets.
+
+    Preconditions / Active Filters: Authorities status dashboard fixture. Golden
+    block dashboard.screen_2_service_targets from data/reshuyot/db_sanity.yaml,
+    including title, golden date, and filters when present.
+
+    Test Steps:
+    1. Open Screen 2 and apply the golden date and slicers from the block.
+    2. Wait for Screen 2 idle and read metrics from the UI.
+    3. Compare each visible section to the golden block.
+
+    Expected Result: Visible sections match the golden YAML. Required anchors
+    final_grade_trend and table_data fail when absent. When every anchor is
+    missing, pytest.skip with the Screen 2 anchors are not rendered message.
+    """
     page = authorities_status_dashboard
     expected = load_sanity_data().get(_BLOCK) or {}
     title = expected.get("title")
     if title:
-        page.open_screen_2(str(title))
+        with validation_step("Open Screen 2 from the golden title"):
+            page.open_screen_2(str(title))
     report_date = expected.get("date")
     if report_date:
-        page.select_screen_2_filter("date", str(report_date))
-        page.wait_for_screen_2_idle()
-    filters = expected.get("filters") or {}
-    for slicer_id, value in filters.items():
-        for label in _labels(value):
-            page.select_screen_2_filter(str(slicer_id), label)
+        with validation_step("Apply the golden report date on Screen 2"):
+            page.select_screen_2_filter("date", str(report_date))
             page.wait_for_screen_2_idle()
-    page.wait_for_screen_2_idle()
-    actual = page.read_screen_2_metrics()
-    skipped: list[str] = []
-    checked: list[str] = []
-    for key, value in expected.items():
-        path = f"{_ROOT}.{_BLOCK}.{key}"
-        if not page.screen_2_section_visible(key):
-            skipped.append(key)
-            continue
-        checked.append(key)
-        _assert_tree(path, actual.get(key), value)
-    if expected and skipped and not checked:
-        pytest.skip(
-            "Screen 2 anchors are not rendered: " + ", ".join(skipped)
-        )
+    filters = expected.get("filters") or {}
+    with validation_step("Apply each golden slicer from the block"):
+        for slicer_id, value in filters.items():
+            for label in _labels(value):
+                page.select_screen_2_filter(str(slicer_id), label)
+                page.wait_for_screen_2_idle()
+    with validation_step("Wait for Screen 2 idle before reading metrics"):
+        page.wait_for_screen_2_idle()
+    with validation_step("Read Screen 2 metrics from the UI"):
+        actual = page.read_screen_2_metrics()
+    with validation_step("Compare visible sections to the golden block"):
+        skipped: list[str] = []
+        checked: list[str] = []
+        for key, value in expected.items():
+            path = f"{_ROOT}.{_BLOCK}.{key}"
+            if not page.screen_2_section_visible(key):
+                skipped.append(key)
+                continue
+            checked.append(key)
+            _assert_tree(path, actual.get(key), value)
+        for key in ("final_grade_trend", "table_data"):
+            if key in expected and key not in checked:
+                raise AssertionError(
+                    f"{_ROOT}.{_BLOCK}.{key}: העוגן לא נמצא ולכן הבלוק לא נבדק"
+                )
+        if expected and skipped and not checked:
+            pytest.skip(
+                "Screen 2 anchors are not rendered: " + ", ".join(skipped)
+            )

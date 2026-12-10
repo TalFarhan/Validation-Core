@@ -144,7 +144,7 @@
 - [ ] טבלת FACT חדשה ל-KPI → `DB_WITHDRAWN_TABLE` / `DB_ALLOCATED_TABLE` + קטלוג
 - [ ] שינוי עמודת סיבת זיכוי / `TransferReason` → עדכון `count_by_withdrawal_reason` + טולטיפ/תוויות withdrawal
 - [ ] הרצת `pytest -m sanity` ואז `pytest -m regression` לפני מסירה
-- [ ] צירוף CSV מ-`result/run-reports/` לתיעוד הריצה
+- [ ] צירוף CSV מ-`result/runs/<stamp>/run.csv` לתיעוד הריצה
 
 ---
 
@@ -271,9 +271,9 @@ UI נקרא דרך Layer 2 (`KPI.number` / `KPI.read_text` / `KPI.scale` / `Char
 
 ---
 
-## 12. דשבורד הערכת מצב רשויות — UI Sanity (מסך 1 ומסך 2)
+## 12. דשבורד הערכת מצב רשויות — UI Sanity (מסך 1, מסך 2 ומסך 3)
 
-בדיקות מול `data/reshuyot/db_sanity.yaml`. אין לקוח מחסן. המקור הוא קובץ הזהב, לא SQL. `title` נשאר בקובץ ואינו נבדק: במסך 1 הוא מדולג, במסך 2 הוא יעד ניווט בלבד (`open_screen_2`). `grade_trends` בקובץ הוא null; שורות המגמה נטענות כמפתח אח `data`. עשן הטריות נשאר `verify_freshness()`.
+בדיקות מול `data/reshuyot/db_sanity.yaml`. אין לקוח מחסן. המקור הוא קובץ הזהב, לא SQL. `title` נשאר בקובץ ואינו נבדק: במסך 1 הוא מדולג, במסך 2 הוא יעד ניווט בלבד (`open_screen_2`), במסך 3 הוא יעד ניווט בלבד (`open_screen_3`). `grade_trends` בקובץ הוא null; שורות המגמה נטענות כמפתח אח `data`. עשן הטריות נשאר `verify_freshness()`.
 
 ### מסך 1 — `dashboard.screen_1_national_status`
 
@@ -298,10 +298,116 @@ UI נקרא דרך Layer 2 (`KPI.number` / `KPI.read_text` / `KPI.scale` / `Char
 | `service_targets` | `read_screen_2_metrics()` (`collect_virtualized_rows` כשהרשימה היא גריד) | `test_authorities_screen2_matches_golden` |
 | `data` | `read_screen_2_metrics()` (`VisualTable.read_rows` על גוף הוויזואל) | `test_authorities_screen2_matches_golden` |
 
+### מסך 3 — `dashboard.screen_3_reference_yaklar`
+
+| מפתח ב-YAML | שיטה בדף | טסט |
+|-------------|----------|------|
+| `title` | `open_screen_3(title)` (ניווט בלבד, לא נטען ב-walk) | `test_authorities_screen3_matches_golden` |
+| `date` | `select_screen_3_filter("date", ...)` ואז `read_screen_3_metrics()` | `test_authorities_screen3_matches_golden` |
+| `filters` | `select_screen_3_filter` לכל ערך (מחרוזת = בחירה אחת, רשימה = בחירה לכל פריט), ואז `read_screen_3_metrics()` | `test_authorities_screen3_matches_golden` |
+| `table_data` | `read_screen_3_metrics()` (גריד גלוי עם כותרת `רשות`) | `test_authorities_screen3_matches_golden` |
+| `show_as_table_summary` | `read_screen_3_metrics()` פותח `הצג כטבלה` וחוזר עם `חזרה לדוח` (לא `VisualTable.read_rows`) | `test_authorities_screen3_matches_golden` |
+
+### מסך 4 — `dashboard.screen_4_protection_and_activation`
+
+המקור הוא `data/reshuyot/db_sanity.yaml`, לא SQL.
+
+| מפתח ב-YAML | שיטה בדף | טסט |
+|-------------|----------|------|
+| `title` | `open_screen_4(title)` (ניווט בלבד, לא נטען ב-walk) | `test_authorities_screen4_matches_golden` |
+| `screen_number` | לא נטען (מטא-דאטה) | `test_authorities_screen4_matches_golden` |
+| `filters` | `apply_block_filters` (דילוג על `null`) ואז `read_screen_4_metrics(block)` | `test_authorities_screen4_matches_golden` |
+| `summary` | `read_screen_4_metrics(block)` | `test_authorities_screen4_matches_golden` |
+| `kpis` | `read_screen_4_metrics(block)` | `test_authorities_screen4_matches_golden` |
+| `optimal_protection` | `read_screen_4_metrics(block)` | `test_authorities_screen4_matches_golden` |
+
+### מסך 5 — `dashboard.screen_5_tasks_and_targets`
+
+| מפתח ב-YAML | שיטה בדף | טסט |
+|-------------|----------|------|
+| `title` | `open_screen_5(title)` (ניווט בלבד, לא נטען ב-walk) | `test_authorities_screen5_matches_golden` |
+| `view_mode` | לא נטען כנתון; בוחר `extract_visual_as_table` / `_open_show_as_table` | `test_authorities_screen5_matches_golden` |
+| `filters` | `apply_block_filters` (דילוג על `null`, רשימה = בחירה לכל פריט) ואז `read_screen_5_metrics(block)` | `test_authorities_screen5_matches_golden` |
+| `table_data` | `read_screen_5_metrics(block)` דרך העוזר המקומי, לא `VisualTable.read_rows` | `test_authorities_screen5_matches_golden` |
+| `show_as_table_summary` | `read_screen_5_metrics(block)` פותח `הצג טבלה` וחוזר עם `חזרה לדוח` | `test_authorities_screen5_matches_golden` |
+
+### מסך 6 — `dashboard.screen_6_yaklar_attendance`
+
+| מפתח ב-YAML | שיטה בדף | טסט |
+|-------------|----------|------|
+| `title` | `open_screen_6(title)` (ניווט בלבד, לא נטען ב-walk) | `test_authorities_screen6_matches_golden` |
+| `date` | `apply_block_filters` ואז `read_screen_6_metrics(block)` | `test_authorities_screen6_matches_golden` |
+| `filters` | `apply_block_filters` (דילוג על `null`) ואז `read_screen_6_metrics(block)` | `test_authorities_screen6_matches_golden` |
+| `roles` | `read_screen_6_metrics(block)` | `test_authorities_screen6_matches_golden` |
+
+### מסך 7 — `dashboard.screen_7_educational_institutions`
+
+| מפתח ב-YAML | שיטה בדף | טסט |
+|-------------|----------|------|
+| `title` | `open_screen_7(title)` (ניווט בלבד, לא נטען ב-walk) | `test_authorities_screen7_matches_golden` |
+| `date` | `apply_block_filters` ואז `read_screen_7_metrics(block)` | `test_authorities_screen7_matches_golden` |
+| `filters` | `apply_block_filters` (דילוג על `null`) ואז `read_screen_7_metrics(block)` | `test_authorities_screen7_matches_golden` |
+| `summary` | `read_screen_7_metrics(block)` | `test_authorities_screen7_matches_golden` |
+| `educational_institutions` | `read_screen_7_metrics(block)` | `test_authorities_screen7_matches_golden` |
+| `pikud_haoref_compliance` | `read_screen_7_metrics(block)` | `test_authorities_screen7_matches_golden` |
+| `daily_trend_summary` | `read_screen_7_metrics(block)` | `test_authorities_screen7_matches_golden` |
+| `bottom_tabs_section` | `read_screen_7_metrics(block)`; טאב שאינו גריד נפתח ב-`_open_show_as_table` (לא `VisualTable.read_rows`) | `test_authorities_screen7_matches_golden` |
+
 מיפוי בקוד:
 
 - דף: `pages/authorities_status/page.py` (`AuthoritiesStatusPage`)
+- עוזר השוואה למסכים 4–7: `tests/sanity/authorities_status_dashboard/yaml_screen.py`
 - מתקן: `tests/sanity/authorities_status_dashboard/conftest.py`
 - טסט מסך 1: `tests/sanity/authorities_status_dashboard/test_screen1_sanity.py`
 - טסט מסך 2: `tests/sanity/authorities_status_dashboard/test_screen2_sanity.py`
+- טסט מסך 3: `tests/sanity/authorities_status_dashboard/test_screen3_sanity.py`
+- טסט מסך 4: `tests/sanity/authorities_status_dashboard/test_screen4_sanity.py`
+- טסט מסך 5: `tests/sanity/authorities_status_dashboard/test_screen5_sanity.py`
+- טסט מסך 6: `tests/sanity/authorities_status_dashboard/test_screen6_sanity.py`
+- טסט מסך 7: `tests/sanity/authorities_status_dashboard/test_screen7_sanity.py`
 - עשן טריות (לא חלק מהרשומה): `tests/ui/authorities_status_dashboard/test_dashboard_smoke.py`
+
+---
+
+## 13. ReportPortal launch naming & attributes (reporting convention)
+
+When a run is enabled with `--reportportal`, the root `conftest.py` enriches the
+launch from the run's target test paths (report-agnostic; derived from directory
+names, no hardcoded table). Base values stay in `pytest.ini`.
+
+| Run target | Launch name | Launch attributes |
+|------------|-------------|-------------------|
+| Single dashboard under one suite type (e.g. `tests/sanity/authorities_status_dashboard/`) | `<Dashboard Words> Dashboard - <SuiteType>` (e.g. `Authorities Status Dashboard - Sanity`) | `env:local`, `suite:ui`, `dashboard:<name>`, `type:<suite_type>` |
+| Full suite / multiple dashboards | `Validation-Core UI Suite` (unchanged) | `env:local`, `suite:ui`, `dashboard:all` (+ `type:<suite_type>` only if a single suite type) |
+| Explicit `--rp-launch` / `RP_LAUNCH` | the explicit value (wins) | base + path-derived, de-duplicated |
+
+Disabled runs (no `--reportportal`) compute nothing and are unchanged. See
+`specs/055-reportportal-launch-enrichment/`.
+
+---
+
+## 14. דשבורד מרס"ל — UI Sanity (רשומת זהב)
+
+בדיקות מול `data/marsel/db_sanity.yaml` במפתח `dashboard`. אין לקוח מחסן. המקור הוא קובץ הזהב, לא SQL. הפתיחה היא `MarsalPage.navigate`. `title` ו-`direction` אינם נתונים. עשן הטריות נשאר `verify_freshness()`.
+
+| מפתח ב-YAML | שיטה בדף | טסט |
+|-------------|----------|------|
+| `title`, `direction` | לא נטענים. הפתיחה היא `navigate` | `test_marsal_dashboard_matches_golden` |
+| `right_sidebar.brand` | `read_dashboard` (טקסט גלוי) | `test_marsal_dashboard_matches_golden` |
+| `right_sidebar.reset_filters_button` | נראות לפי `label`, בלי לחיצה | `test_marsal_dashboard_matches_golden` |
+| `right_sidebar.date_range` | `apply_dashboard_filters` (התחלה ואז סיום) ואז קריאה חוזרת | `test_marsal_dashboard_matches_golden` |
+| `right_sidebar.filters` | `apply_dashboard_filters` לפי סדר ה-YAML, דילוג על `null`, ואז קריאה חוזרת | `test_marsal_dashboard_matches_golden` |
+| `right_sidebar.navigation_buttons` | נראות לפי `label`, בלי לחיצה | `test_marsal_dashboard_matches_golden` |
+| `top_kpis` | `read_dashboard` (`KPI`, נוכחות, או `items`) | `test_marsal_dashboard_matches_golden` |
+| `requests_status_panel` | `read_dashboard` | `test_marsal_dashboard_matches_golden` |
+| `charts_panel` | `read_dashboard` (`VisualTable.read_rows`, או `Chart.read` ואז `VisualTable.read_rows`) | `test_marsal_dashboard_matches_golden` |
+| `bottom_action` | נראות לפי `label`, בלי לחיצה | `test_marsal_dashboard_matches_golden` |
+
+מיפוי בקוד:
+
+- דף: `pages/marsal/page.py` (`MarsalPage`)
+- מתקן: `tests/sanity/marsal_dashboard/conftest.py`
+- עוזר השוואה: `tests/sanity/marsal_dashboard/yaml_screen.py`
+- טסט: `tests/sanity/marsal_dashboard/test_dashboard_sanity.py`
+- רשומת זהב: `data/marsel/db_sanity.yaml`
+- עשן טריות (לא חלק מהרשומה): `tests/ui/marsal_dashboard/test_dashboard_smoke.py`

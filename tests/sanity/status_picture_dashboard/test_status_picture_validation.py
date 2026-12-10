@@ -6,6 +6,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from reports.test_run_report import validation_step
 from tests.sanity.status_picture_dashboard.conftest import status_picture_dashboard
 
 _GOLDEN_RECORD = (
@@ -78,62 +79,122 @@ def _golden_tie_names(expected: dict, tie: int) -> set:
 
 @pytest.mark.sanity
 def test_screen_1_global_metrics(status_picture_dashboard):
-    """Cleared warning-zone and alerted-population cards match the golden record."""
+    """Objective: Cleared warning-zone and alerted-population cards match the golden record.
+
+    Preconditions / Active Filters: Status picture dashboard fixture with cleared
+    filters. Golden screen_1_status_picture metrics from data/alerts/db_sanity_am_kalavi.yaml.
+
+    Test Steps:
+    1. Clear filters and read the global warning-zone and population cards.
+    2. Compare both cards to the golden all-time expected values.
+
+    Expected Result: Card values equal the golden record, or pytest.skip when a
+    Page Object reader is missing for a card key.
+    """
     metrics = _screen_record()["metrics"]
-    status_picture_dashboard.clear_filters()
-    cards = status_picture_dashboard.read_cards()
-    assert _require_card(cards, "total_warning_zones") == (
-        metrics["total_warning_zones_all_time"]["expected_value"]
-    )
-    assert _require_card(cards, "total_alerted_population") == (
-        metrics["total_alerted_population_all_time"]["expected_value"]
-    )
+    with validation_step("Clear filters and read global status picture cards"):
+        status_picture_dashboard.clear_filters()
+        cards = status_picture_dashboard.read_cards()
+    with validation_step(
+        "Compare global warning-zone and population cards to the golden record"
+    ):
+        assert _require_card(cards, "total_warning_zones") == (
+            metrics["total_warning_zones_all_time"]["expected_value"]
+        )
+        assert _require_card(cards, "total_alerted_population") == (
+            metrics["total_alerted_population_all_time"]["expected_value"]
+        )
 
 
 @pytest.mark.sanity
 def test_screen_1_filtered_metrics(status_picture_dashboard):
-    """Range warning-zone and alerted-population cards match the golden record."""
-    screen = _apply_golden_range(status_picture_dashboard)
-    metrics = screen["metrics"]
-    cards = status_picture_dashboard.read_cards()
-    assert _require_card(cards, "warning_zones_under_fire") == (
-        metrics["warning_zones_under_fire"]["expected_value"]
-    )
-    assert _require_card(cards, "alerted_population") == (
-        metrics["alerted_population_selected_range"]["expected_value"]
-    )
+    """Objective: Range warning-zone and alerted-population cards match the golden record.
+
+    Preconditions / Active Filters: Status picture dashboard fixture. Golden
+    screen_1_status_picture operation selected via _apply_golden_range.
+
+    Test Steps:
+    1. Select the golden operation on the status picture screen.
+    2. Read filtered cards and compare to the golden range expected values.
+
+    Expected Result: Filtered card values equal the golden record, or pytest.skip when
+    a Page Object reader is missing for a card key.
+    """
+    with validation_step("Select the golden operation on the status picture screen"):
+        screen = _apply_golden_range(status_picture_dashboard)
+    with validation_step(
+        "Compare filtered warning-zone and population cards to the golden record"
+    ):
+        metrics = screen["metrics"]
+        cards = status_picture_dashboard.read_cards()
+        assert _require_card(cards, "warning_zones_under_fire") == (
+            metrics["warning_zones_under_fire"]["expected_value"]
+        )
+        assert _require_card(cards, "alerted_population") == (
+            metrics["alerted_population_selected_range"]["expected_value"]
+        )
 
 
 @pytest.mark.sanity
 def test_screen_1_alerts_by_category(status_picture_dashboard):
-    """Threat totals in the golden range match the golden category map."""
-    screen = _apply_golden_range(status_picture_dashboard)
-    actual = status_picture_dashboard.read_alerts_by_category()
-    if not actual:
-        pytest.skip("Missing Page Object reader for alerts_by_category")
-    expected = screen["metrics"]["alerts_by_category"]["values"]
-    _assert_golden_entries(actual, expected)
+    """Objective: Threat totals in the golden range match the golden category map.
+
+    Preconditions / Active Filters: Status picture dashboard fixture. Golden
+    screen_1_status_picture operation selected via _apply_golden_range.
+
+    Test Steps:
+    1. Select the golden operation on the status picture screen.
+    2. Read alerts by category and compare each golden entry to the UI.
+
+    Expected Result: Each golden category total matches the UI, or pytest.skip when
+    the alerts_by_category reader is missing.
+    """
+    with validation_step("Select the golden operation on the status picture screen"):
+        screen = _apply_golden_range(status_picture_dashboard)
+    with validation_step(
+        "Read alerts by category and compare to the golden record"
+    ):
+        actual = status_picture_dashboard.read_alerts_by_category()
+        if not actual:
+            pytest.skip("Missing Page Object reader for alerts_by_category")
+        expected = screen["metrics"]["alerts_by_category"]["values"]
+        _assert_golden_entries(actual, expected)
 
 
 @pytest.mark.sanity
 def test_screen_1_top_settlements(status_picture_dashboard):
-    """Stable settlements match exactly. The tie slots match the golden tie names by name."""
-    screen = _apply_golden_range(status_picture_dashboard)
-    actual = status_picture_dashboard.read_top_10_settlements()
-    if not actual:
-        pytest.skip("Missing Page Object reader for top_10_settlements")
-    expected = screen["metrics"]["top_10_settlements"]["values"]
-    tie = _tie_value(expected)
-    # Settlements above the tie keep their exact names and counts.
-    stable = _stable_rankings(expected, tie)
-    for name, count in stable.items():
-        assert name in actual, f"{name}: missing from ui"
-        assert actual[name] == count, f"{name}: ui={actual[name]} golden={count}"
-    # The remaining UI rows are the tie slots; verify their exact names as a set.
-    remaining = {name: count for name, count in actual.items() if name not in stable}
-    golden_tie_names = _golden_tie_names(expected, tie)
-    assert set(remaining) == golden_tie_names, (
-        f"tie names: ui={sorted(remaining)} golden={sorted(golden_tie_names)}"
-    )
-    for name, count in remaining.items():
-        assert count == tie, f"{name}: ui={count} golden tie={tie}"
+    """Objective: Stable settlements match exactly. The tie slots match the golden tie names by name.
+
+    Preconditions / Active Filters: Status picture dashboard fixture. Golden
+    screen_1_status_picture operation selected via _apply_golden_range.
+
+    Test Steps:
+    1. Select the golden operation on the status picture screen.
+    2. Read top settlements and compare stable ranks and tie slots to the golden map.
+
+    Expected Result: Stable settlement counts match exactly and tie-slot names equal
+    the golden tie set, or pytest.skip when the top_10_settlements reader is missing.
+    """
+    with validation_step("Select the golden operation on the status picture screen"):
+        screen = _apply_golden_range(status_picture_dashboard)
+    with validation_step(
+        "Compare top settlements stable ranks and tie slots to the golden record"
+    ):
+        actual = status_picture_dashboard.read_top_10_settlements()
+        if not actual:
+            pytest.skip("Missing Page Object reader for top_10_settlements")
+        expected = screen["metrics"]["top_10_settlements"]["values"]
+        tie = _tie_value(expected)
+        # Settlements above the tie keep their exact names and counts.
+        stable = _stable_rankings(expected, tie)
+        for name, count in stable.items():
+            assert name in actual, f"{name}: missing from ui"
+            assert actual[name] == count, f"{name}: ui={actual[name]} golden={count}"
+        # The remaining UI rows are the tie slots; verify their exact names as a set.
+        remaining = {name: count for name, count in actual.items() if name not in stable}
+        golden_tie_names = _golden_tie_names(expected, tie)
+        assert set(remaining) == golden_tie_names, (
+            f"tie names: ui={sorted(remaining)} golden={sorted(golden_tie_names)}"
+        )
+        for name, count in remaining.items():
+            assert count == tie, f"{name}: ui={count} golden tie={tie}"

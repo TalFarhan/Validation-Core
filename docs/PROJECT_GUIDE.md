@@ -46,7 +46,7 @@
 | [SQLAlchemy](https://docs.sqlalchemy.org/) 2 | מנוע חיבור ומחרוזות שאילתה לקריאה בלבד | https://docs.sqlalchemy.org/en/20/ |
 | [pyodbc](https://github.com/mkleehammer/pyodbc/wiki) | גשר ODBC אל SQL Server עם `Trusted_Connection` | https://github.com/mkleehammer/pyodbc/wiki |
 | [pandas](https://pandas.pydata.org/docs/) ו-[openpyxl](https://openpyxl.readthedocs.io/) | קריאה של קובצי ה-Excel הגולמיים תחת `data/raw/` | https://pandas.pydata.org/docs/ |
-| [pytest-html](https://pytest-html.readthedocs.io/) | דוח HTML תחת `result/html-reports/` | https://pytest-html.readthedocs.io/ |
+| [pytest-html](https://pytest-html.readthedocs.io/) | דוח HTML תחת `result/runs/<stamp>/report.html` | https://pytest-html.readthedocs.io/ |
 | [pytest-reportportal](https://github.com/reportportal/agent-python-pytest) | דיווח אופציונלי. כבוי כברירת מחדל. מופעל עם `pytest --reportportal` | https://reportportal.io/docs |
 
 הדפדפן עצמו מותקן בנפרד: `playwright install chromium`.  
