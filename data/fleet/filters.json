@@ -1,0 +1,18 @@
+{
+  "districts": {
+    "dan": "מחוז דן",
+    "south": "מחוז דרום",
+    "north": "מחוז צפון"
+  },
+  "categories": {
+    "truck": "משאית"
+  },
+  "sources": {
+    "organic": "יר\"ם",
+    "transport_center": "מרכז הובלה"
+  },
+  "sub_units": {
+    "south": "מחוז הדרום 6003",
+    "dan": "מחוז דן 789"
+  }
+}
