@@ -6,7 +6,6 @@ dashboard:
   right_sidebar:
     brand:
       name: 'מרס"ל'
-      subtitle: "מרכז סיוע לאזרח"
     reset_filters_button:
       label: "אפס מסננים"
     date_range:
