@@ -1,12 +1,12 @@
 dashboard:
-  title: 'מרס"ל - מרכז סיוע לאומי'
+  title: 'מרס"ל - מרכז סיוע לאזרח'
   direction: "rtl"
 
   # סרגל צד ימני (לוגו, סינונים וניווט)
   right_sidebar:
     brand:
       name: 'מרס"ל'
-      subtitle: "מרכז סיוע לאומי"
+      subtitle: "מרכז סיוע לאזרח"
     reset_filters_button:
       label: "אפס מסננים"
     date_range:
