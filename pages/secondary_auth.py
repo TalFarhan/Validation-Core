@@ -64,10 +64,39 @@ def _env_password() -> str | None:
 
 
 def _visible(locator, timeout_ms: int) -> bool:
+    """Wait until the locator is visible. ``is_visible(timeout=)`` does not wait."""
     try:
-        return locator.first.is_visible(timeout=timeout_ms)
+        locator.first.wait_for(state="visible", timeout=timeout_ms)
+        return True
     except Exception:
         return False
+
+
+def _shown_now(root) -> bool:
+    probes = (
+        root.get_by_text(_ARCGIS_MARKER),
+        root.get_by_role("dialog", name=re.compile(r"התחבר|ArcGIS", re.IGNORECASE)),
+    )
+    for locator in probes:
+        try:
+            if locator.first.is_visible():
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def _arcgis_root_now(page: Page):
+    """Frame that currently shows the ArcGIS confirm dialog, including nested iframes."""
+    for frame in page.frames:
+        try:
+            if frame.is_detached():
+                continue
+        except Exception:
+            continue
+        if _shown_now(frame):
+            return frame
+    return None
 
 
 def _manual_ok() -> bool:
@@ -89,20 +118,58 @@ def _agamim_auth_tab(context, fallback: Page) -> Page:
     return fallback
 
 
+def _arcgis_root(page: Page, timeout_ms: int = _PROBE_MS):
+    """Poll every frame until the ArcGIS dialog is up, or the probe window ends."""
+    deadline = time.monotonic() + max(timeout_ms, 0) / 1000
+    while True:
+        root = _arcgis_root_now(page)
+        if root is not None:
+            return root
+        remaining_ms = int((deadline - time.monotonic()) * 1000)
+        if remaining_ms <= 0:
+            return None
+        page.wait_for_timeout(min(250, remaining_ms))
+
+
+def arcgis_prompt_visible(page: Page) -> bool:
+    """True when the ArcGIS confirm dialog is on screen right now."""
+    return _arcgis_root_now(page) is not None
+
+
+def arcgis_gate_visible(page: Page) -> bool:
+    """True when the 'sign in to ArcGIS Online' dialog is up. Does not click it."""
+    phrase = re.compile(r"היכנס אל ArcGIS", re.IGNORECASE)
+    for frame in page.frames:
+        try:
+            if frame.is_detached():
+                continue
+        except Exception:
+            continue
+        try:
+            if frame.get_by_text(phrase).first.is_visible():
+                return True
+        except Exception:
+            continue
+    return False
+
+
 def bypass_secondary_auth(page: Page) -> None:
     """Drive the ArcGIS secondary-auth screens if they appear; else no-op.
 
     ``page`` is the shared portal tab (the report page object's ``self.page``).
     Safe to call on every navigation: it returns immediately when no ArcGIS
-    sign-in prompt is present.
+    sign-in prompt is present. The confirm dialog is often inside the report
+    iframe, so the page-level text search is not enough.
     """
     context = page.context
-
-    if not _visible(page.get_by_text(_ARCGIS_MARKER), _PROBE_MS):
-        # No ArcGIS prompt on this tab → nothing to bypass.
+    root = _arcgis_root(page)
+    if root is None:
         return
 
-    work = _confirm_arcgis_dialog(page) or _agamim_auth_tab(context, page)
+    new_tab = _confirm_arcgis_dialog(page, root)
+    auth_tab = new_tab if new_tab is not None else _agamim_auth_tab(context, page)
+    # No extra tab: the next ArcGIS step is still inside the report iframe.
+    work = root if auth_tab is page else auth_tab
     try:
         work.bring_to_front()
     except Exception:
@@ -110,7 +177,7 @@ def bypass_secondary_auth(page: Page) -> None:
 
     _choose_account_type(work)
     _choose_account(work)
-    _enter_password(work)
+    _enter_password(work, page)
     _choose_sms_verification(work)
     _complete_otp(work, page)
 
@@ -121,11 +188,13 @@ def bypass_secondary_auth(page: Page) -> None:
         pass
 
 
-def _confirm_arcgis_dialog(page: Page) -> Page | None:
+def _confirm_arcgis_dialog(page: Page, root) -> Page | None:
     """Click OK on the 'Sign in to ArcGIS Online' dialog; return the new tab."""
+    dialog = root.get_by_role("dialog", name=re.compile(r"התחבר|ArcGIS", re.IGNORECASE))
     confirm = (
-        page.get_by_role("button", name=_CONFIRM_TEXT)
-        .or_(page.get_by_role("link", name=_CONFIRM_TEXT))
+        dialog.get_by_role("button", name=_CONFIRM_TEXT)
+        .or_(root.get_by_role("button", name=_CONFIRM_TEXT))
+        .or_(root.get_by_role("link", name=_CONFIRM_TEXT))
         .first
     )
     if not _visible(confirm, _STEP_MS):
@@ -184,7 +253,16 @@ def _choose_account(page: Page) -> None:
         _click_next(page)
 
 
-def _enter_password(page: Page) -> None:
+def _pause_for_user(ui, portal_page: Page) -> None:
+    """Pause the auth tab, or the portal tab when the prompt is inside an iframe."""
+    target = ui if hasattr(ui, "pause") else portal_page
+    try:
+        target.pause()
+    except Exception:
+        pass
+
+
+def _enter_password(page, portal_page: Page) -> None:
     """Fill the password from env when available, else pause for manual entry."""
     password_input = (
         page.locator("input[type='password']")
@@ -206,10 +284,7 @@ def _enter_password(page: Page) -> None:
             "\n[secondary-auth] הקלידי את הסיסמה ידנית בחלון ArcGIS ואז המשיכי (Resume).\n"
             "  (אפשר להימנע מהשהיה ע\"י הגדרת AGAMIM_SECONDARY_PASSWORD.)\n"
         )
-        try:
-            page.pause()
-        except Exception:
-            pass
+        _pause_for_user(page, portal_page)
         return
 
     raise AssertionError(
@@ -258,10 +333,7 @@ def _complete_otp(auth_tab: Page, main_page: Page) -> None:
             "\n[secondary-auth] הזיני את הקוד שהתקבל ב-SMS בחלון ArcGIS ואז המשיכי "
             "(Resume). הכניסה תישמר להרצות הבאות.\n"
         )
-        try:
-            auth_tab.pause()
-        except Exception:
-            pass
+        _pause_for_user(auth_tab, main_page)
     else:
         raise AssertionError(
             "Secondary-auth SMS one-time code screen reached but the run is not "

@@ -1,0 +1,38 @@
+# Catalog products the portal shell opens. One row per existing page-object
+# search term. Internal screens of a product are not extra rows.
+# internal_title is optional and is checked only when a row sets it.
+# When it is absent, a visible Power BI visual is enough. The catalog
+# title is not compared to the report header.
+# external_auth is optional. When true, an ArcGIS Online OAuth popup
+# (arcgis.com and oauth2/authorize) is cancelled. If the main portal
+# tab stays on that login, the row is recorded as
+# external ArcGIS Online authentication required.
+dashboards:
+  - title: "שליטה בניוד"
+    secondary_auth: false
+  - title: "ניתוח התרעות"
+    secondary_auth: false
+  - title: "צריכת אשראי"
+    secondary_auth: false
+  - title: "תמונת מצב הפסקות חשמל"
+    secondary_auth: false
+  - title: 'מרס"ל'
+    secondary_auth: false
+  - title: "הערכת מצב רשויות"
+    secondary_auth: false
+  - title: 'תמ"צ חוסן'
+    secondary_auth: false
+  - title: "כשירויות חילוץ במרחב האזרחי"
+    secondary_auth: false
+  - title: "ניתוח פניות הסברה"
+    secondary_auth: false
+  - title: 'אירועים המוניים'
+    secondary_auth: true
+  - title: 'תמ"צ שליטה - סטטוס הנחיות מצילות חיים'
+    secondary_auth: true
+  - title: 'מערכת המאי"ה'
+    secondary_auth: true
+    external_auth: true
+  - title: 'תמ"צ מחסים ציבוריים'
+    secondary_auth: true
+    external_auth: true
