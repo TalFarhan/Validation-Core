@@ -1,0 +1,91 @@
+dashboard:
+  screen_1_national_status:
+    title: 'כשירויות חילוץ במרחב האזרחי - תמ"צ כללי'
+    view_code: "02"
+    filters:
+      district: "מחוז דרום"
+      sub_district: "נפת הבשור"
+      authority: null
+      unit: null
+
+    summary_cards:
+      total_units: 27
+      saar_units: 0
+      units_02: 27
+
+    tabs:
+      saar:
+        has_table: false
+        active_units_planned: 0
+        units_breakdown:
+          authority: 0
+          ministerial: 0
+        note: "כפי 100% מהרשויות אין יחידת סער"
+        avg_readiness_score_planned_year: 50
+        chart:
+          units_readiness:
+            ready: null
+            not_ready: null
+
+      mihaletz_02:
+        has_table: true
+        active_units_planned:
+          value: 1
+          breakdown_text: "רשותית | 0 ממשלתית | 0 צבאית"
+          note_text: "כפי 0% מהרשויות אין יחידת מחלץ"
+        avg_readiness_score_valid: 0
+        chart:
+          units_readiness:
+            total_label: 1
+            percentage: "100%"
+            ready: null
+            not_ready: null
+        table:
+          # עמודות המופיעות בטבלה המרכזית (מימין לשמאל בלוח, מוצגות כאן כשדות מובנים)
+          row_1:
+            district: "מחוז דרום"
+            sub_district: "נפת הבשור"
+            authority: "אשכול"
+            unit: "מועצה אזורית אשכול"
+            establishment_year: 2024
+            unit_size: 27
+            current_year_event: "טרם בוצע מופע"
+            execution_status: "X"
+            next_year_event: "ביקורת חטיבה"
+            score: 
+          drilldown_table_summary:
+            next_year_event_path: "ביקורת חטיבה, מועצה אזורית אשכול, אשכול, נפת הבשור, מחוז דרום"
+            execution_status: "X"
+            current_year_event: "טרם בוצע מופע"
+            unit_size: "X"
+            establishment_year: 2024
+            score: 
+            total_row:
+              label: "סך הכל"
+              execution_status: "X"
+              current_year_event: "טרם בוצע מופע"
+              unit_size: "X"
+              establishment_year: 2024
+              score: 
+
+    event_breakdown: # פילוח מופעים
+      graph_1_2026:
+        year: 2026
+        legend:
+          - "הכשרה"
+          - "ביקורת חטיבה"
+          - "אימון חטיבה/גדוד"
+        percentage: 100.0
+        representation_table:
+          - event: "אימון רענון חטיבה/גדוד"
+            percentage: 1
+      graph_2_2027:
+        year: 2027
+        legend:
+          - "ביקורת חטיבה"
+          - "אימון חטיבה/גדוד"
+          - "לא ידוע"
+        percentage: 100.0
+        representation_table:
+          - event: "ביקורת חטיבה"
+            percentage: 1
