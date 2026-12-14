@@ -47,6 +47,31 @@ _ROW_JS = """(root, needle) => {
     }
     return best;
 }"""
+_CHART_IMAGE_JS = """el => {
+    const host = el.closest("[class*='visualContainer']");
+    if (!host) return false;
+    const chart = host.querySelector("svg") !== null;
+    const combo = host.querySelector("[role='combobox']") !== null;
+    return chart && !combo;
+}"""
+_LOGO_WIDTH_JS = """el => {
+    const width = () => el.naturalWidth || 0;
+    if (width() > 0 || el.complete) return width();
+    return new Promise((resolve) => {
+        const finish = () => resolve(width());
+        el.addEventListener("load", finish, { once: true });
+        el.addEventListener("error", finish, { once: true });
+    });
+}"""
+
+
+def _same_frame(left, right) -> bool:
+    """True when both wrappers point at one Playwright frame."""
+    if left is right:
+        return True
+    left_impl = getattr(left, "_impl_obj", None)
+    right_impl = getattr(right, "_impl_obj", None)
+    return left_impl is not None and left_impl is right_impl
 
 
 class _Omit:
@@ -423,12 +448,149 @@ class MarsalPage(ReportShell):
         echoed["label"] = node.get("label")
         return echoed
 
-    def _read_brand(self, node: dict) -> dict:
-        found: dict = {}
-        for key in ("name", "subtitle"):
-            if key not in node:
+    def _report_surface_frames(self):
+        """Dashboard iframe and frames nested inside it, not the portal page."""
+        dashboard = None
+        try:
+            element = self._dashboard_iframe().element_handle()
+            if element is not None:
+                dashboard = element.content_frame()
+        except Exception:
+            dashboard = None
+        if dashboard is None:
+            return [self._report_frame()]
+        roots = []
+        for frame in self.page.frames:
+            current = frame
+            while current is not None:
+                if _same_frame(current, dashboard):
+                    roots.append(frame)
+                    break
+                current = current.parent_frame
+        return roots or [self._report_frame()]
+
+    def _image_inside_chart(self, image: Locator) -> bool:
+        """A chart visual that also contains this image is not the sidebar logo."""
+        try:
+            return bool(image.evaluate(_CHART_IMAGE_JS))
+        except Exception:
+            return False
+
+    def _combobox_boxes(self) -> list[dict]:
+        """Boxes of visible filter comboboxes in the report frame."""
+        boxes: list[dict] = []
+        locator = self._report_frame().get_by_role("combobox")
+        try:
+            count = locator.count()
+        except Exception:
+            return boxes
+        for index in range(count):
+            item = locator.nth(index)
+            try:
+                if not item.is_visible():
+                    continue
+                box = item.bounding_box()
+            except Exception:
                 continue
-            shown = self._visible_phrase(str(node[key]))
+            if box:
+                boxes.append(box)
+        return boxes
+
+    def _horizontal_gap(self, image: Locator, boxes: list[dict]) -> float:
+        """Distance on X between an image center and the nearest combobox."""
+        try:
+            box = image.bounding_box()
+        except Exception:
+            box = None
+        if not box:
+            return float("inf")
+        center = box["x"] + box["width"] / 2
+        return min(abs(center - (item["x"] + item["width"] / 2)) for item in boxes)
+
+    def _sidebar_logo(self) -> Locator:
+        """The sidebar ``div.imageContainer img``. Its text is not the brand."""
+        visible: list[Locator] = []
+        for root in self._report_surface_frames():
+            locator = root.locator("div.imageContainer img")
+            try:
+                count = locator.count()
+            except Exception:
+                continue
+            for index in range(count):
+                item = locator.nth(index)
+                try:
+                    if item.is_visible():
+                        visible.append(item)
+                except Exception:
+                    continue
+        fallback = self._report_frame().locator("div.imageContainer img").first
+        if len(visible) == 0:
+            return fallback
+        if len(visible) == 1:
+            return visible[0]
+        kept = [item for item in visible if not self._image_inside_chart(item)]
+        if not kept:
+            # Every visible image sat inside a chart. An unmatched nth stays hidden.
+            return self._report_frame().locator("div.imageContainer img").nth(10000)
+        boxes = self._combobox_boxes()
+        if not boxes:
+            return kept[0]
+        return min(kept, key=lambda item: self._horizontal_gap(item, boxes))
+
+    def _logo_width(self, logo: Locator) -> int:
+        """Pixel width after the raster loads, bounded by the page timeout."""
+        try:
+            value = logo.evaluate(_LOGO_WIDTH_JS, timeout=self.timeout)
+            return int(value or 0)
+        except Exception:
+            return 0
+
+    def _require_sidebar_logo(self) -> None:
+        """Fail the brand read when the sidebar image is hidden or unloaded."""
+        logo = self._sidebar_logo()
+        visible = False
+        try:
+            expect(logo).to_be_visible(timeout=self.timeout)
+            visible = True
+        except Exception:
+            visible = False
+        width = self._logo_width(logo) if visible else 0
+        if not visible or width <= 0:
+            raise AssertionError(
+                "dashboard.right_sidebar.brand: sidebar logo image was not loaded "
+                f"(visible={visible}, naturalWidth={width})"
+            )
+
+    def _brand_visible_slice(self, text: str) -> str | None:
+        """On-screen slice of ``text`` in report visible text, quotes folded."""
+        chunks: list[str] = []
+        for root in self._report_surface_frames():
+            try:
+                chunks.append(root.locator("body").inner_text(timeout=self.timeout))
+            except Exception:
+                continue
+        plain = "\n".join(chunks)
+        for mark in _BIDI:
+            plain = plain.replace(mark, "")
+        plain = plain.strip()
+        folded = plain.replace("\u05f4", '"').replace("״", '"')
+        needle = _fold(text)
+        parts = [re.escape(part) for part in re.split(r"\s+", needle) if part]
+        if not parts:
+            return None
+        match = re.search(r"\s+".join(parts), folded)
+        if match is None:
+            return None
+        raw_slice = plain[match.start() : match.end()]
+        return re.sub(r"\s+", " ", raw_slice).strip()
+
+    def _read_brand(self, node: dict) -> dict:
+        self._require_sidebar_logo()
+        found: dict = {}
+        for key, value in node.items():
+            if not isinstance(value, str):
+                continue
+            shown = self._brand_visible_slice(value)
             if shown is None:
                 continue
             found[key] = shown

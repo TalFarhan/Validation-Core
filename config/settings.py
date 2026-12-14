@@ -44,6 +44,10 @@ class Settings:
         "https://portal-agamim.orangepeak.net/catalog"
         "?environment=%D7%A1%D7%91%D7%99%D7%91%D7%94%20%D7%9E%D7%91%D7%A6%D7%A2%D7%99%D7%AA",
     )
+    # Visible Personal Area and FAQ tab labels. An empty override fails
+    # the shell test before a click. These defaults are the visible tabs.
+    PORTAL_PERSONAL_AREA_LABEL = _env("PORTAL_PERSONAL_AREA_LABEL", "אזור אישי")
+    PORTAL_FAQ_LABEL = _env("PORTAL_FAQ_LABEL", "שאלות ותשובות")
     AUTH_FILE = _env("AUTH_FILE", "auth_state.json")
     HEADLESS = _env("HEADLESS", "false").lower() == "true"
     MANUAL_LOGIN = _env("MANUAL_LOGIN", "true").lower() == "true"

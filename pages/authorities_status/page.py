@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 from collections.abc import Callable, Sequence
 
 from playwright.sync_api import Locator, Page, expect
@@ -83,6 +84,114 @@ _SCREEN_2_SUB_TABS = (
 _SUB_TAB_MARK = "data-authorities-s2-subtab"
 _SHOW_TABLE_LABELS = ("הצג כטבלה", "הצג טבלה", "Show as a table")
 _BACK_TO_REPORT_LABELS = ("חזרה לדוח", "Back to report")
+_ACTIVE_PAGE_CAPTION_JS = """(title) => {
+  const plain = (value) => (value || '')
+    .replace(/[\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]/g, '')
+    .replace(/\\s+/g, ' ')
+    .trim();
+  const fold = (value) => plain(value)
+    .replace(/\\u05f4/g, '"')
+    .replace(/״/g, '"')
+    .replace(/\\u05f3/g, "'")
+    .replace(/׳/g, "'");
+  const pagePart = (name) => {
+    const folded = fold(name).replace(/\\./g, ' ').replace(/\\s+/g, ' ').trim();
+    for (const prefix of ['ניווט בין עמודים', 'Page navigation']) {
+      if (folded.includes(prefix)) return folded.split(prefix).pop().trim();
+    }
+    return folded;
+  };
+  const nodes = document.querySelectorAll(
+    'button, a, [role="tab"], [role="button"], [role="menuitem"], [role="option"], [role="link"]'
+  );
+  for (const el of nodes) {
+    const selected = el.getAttribute('aria-selected') === 'true'
+      || el.getAttribute('aria-current') === 'page'
+      || el.getAttribute('aria-current') === 'true';
+    if (!selected) continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) continue;
+    const name = plain(el.getAttribute('aria-label') || el.innerText || el.getAttribute('title') || '');
+    if (name) return pagePart(name);
+  }
+  const wanted = fold(title);
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  while (node) {
+    const text = plain(node.textContent || '');
+    const parent = node.parentElement;
+    node = walker.nextNode();
+    if (!parent || !text) continue;
+    const foldedText = fold(text);
+    if (foldedText !== wanted && !foldedText.startsWith(wanted + ' ')) continue;
+    const rect = parent.getBoundingClientRect();
+    if (rect.top > 72 || rect.width < 8 || rect.height < 8 || rect.height > 48) continue;
+    return text;
+  }
+  return '';
+}"""
+_LEFT_EXPORT_PAGE_JS = """(title) => {
+  const plain = (value) => (value || '')
+    .replace(/[\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]/g, '')
+    .replace(/\\s+/g, ' ')
+    .trim();
+  const fold = (value) => plain(value)
+    .replace(/\\u05f4/g, '"')
+    .replace(/״/g, '"')
+    .replace(/\\u05f3/g, "'")
+    .replace(/׳/g, "'");
+  const pagePart = (name) => {
+    const folded = fold(name).replace(/\\./g, ' ').replace(/\\s+/g, ' ').trim();
+    for (const prefix of ['ניווט בין עמודים', 'Page navigation']) {
+      if (folded.includes(prefix)) return folded.split(prefix).pop().trim();
+    }
+    return folded;
+  };
+  const nodes = document.querySelectorAll(
+    'button, a, [role="tab"], [role="button"], [role="menuitem"], [role="option"], [role="link"]'
+  );
+  let caption = '';
+  for (const el of nodes) {
+    const selected = el.getAttribute('aria-selected') === 'true'
+      || el.getAttribute('aria-current') === 'page'
+      || el.getAttribute('aria-current') === 'true';
+    if (!selected) continue;
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) continue;
+    const name = plain(el.getAttribute('aria-label') || el.innerText || el.getAttribute('title') || '');
+    if (name) {
+      caption = pagePart(name);
+      break;
+    }
+  }
+  if (!caption) {
+    const wanted = fold(title);
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    let node = walker.nextNode();
+    while (node) {
+      const text = plain(node.textContent || '');
+      const parent = node.parentElement;
+      node = walker.nextNode();
+      if (!parent || !text) continue;
+    const foldedText = fold(text);
+    if (foldedText !== wanted && !foldedText.startsWith(wanted + ' ')) continue;
+      const rect = parent.getBoundingClientRect();
+      if (rect.top > 72 || rect.width < 8 || rect.height < 8 || rect.height > 48) continue;
+      caption = text;
+      break;
+    }
+  }
+  const foldedCaption = fold(caption);
+  const foldedTitle = fold(title);
+  if (caption && (foldedCaption === foldedTitle || foldedCaption.startsWith(foldedTitle + ' '))) return false;
+  if (caption) return true;
+  const button = [...document.querySelectorAll('button')].some((el) => {
+    const rect = el.getBoundingClientRect();
+    if (rect.width < 2 || rect.height < 2) return false;
+    return fold(el.innerText || el.getAttribute('aria-label') || '').endsWith(fold('לצפייה ביעדים'));
+  });
+  return !button;
+}"""
 
 
 def _plain(raw) -> str:
@@ -133,9 +242,17 @@ def _loose_header(label: str) -> str:
 
 
 def _join_cell(raw) -> str:
-    """Every visible line of a cell, joined by a single space."""
-    parts = [_plain(line) for line in str("" if raw is None else raw).splitlines()]
-    return " ".join(part for part in parts if part)
+    """Every visible line of a cell, joined by a single space.
+
+    Power BI appends the conditional-format control name on a colored cell.
+    That name is not the cell value.
+    """
+    parts = []
+    for line in str("" if raw is None else raw).splitlines():
+        text = " ".join(_plain(line).replace("עיצוב מותנה נוסף", " ").split())
+        if text:
+            parts.append(text)
+    return " ".join(parts)
 
 
 def _measure_text(value: str) -> bool:
@@ -3399,6 +3516,55 @@ class AuthoritiesStatusPage(ReportShell):
         found.sort(key=lambda item: item[0], reverse=True)
         return [node for _area, node in found]
 
+    def _open_tab_chart(self) -> Locator:
+        """Lowest visual in the open bottom tab that is not already a data grid.
+
+        The alerts chart is a bar visual, not an ``svg`` the report frame
+        can see, and it is wider than the Show-as-a-table candidate cap.
+        A container that already holds a grid is the compliance table or
+        the daily trend, not that chart.
+        """
+        frame = self._report_frame()
+        nodes = frame.locator("[class*='visualContainer']")
+        best: Locator | None = None
+        best_y = -1.0
+        try:
+            count = min(nodes.count(), 40)
+        except Exception:
+            count = 0
+        for index in range(count):
+            node = nodes.nth(index)
+            try:
+                if not node.is_visible():
+                    continue
+                box = node.bounding_box()
+            except Exception:
+                continue
+            if box is None or box["width"] < 280 or box["height"] < 160:
+                continue
+            grids = node.locator("[role='grid'], [role='table'], [role='treegrid']")
+            try:
+                grid_count = min(grids.count(), 6)
+            except Exception:
+                grid_count = 0
+            has_grid = False
+            for grid_index in range(grid_count):
+                grid = grids.nth(grid_index)
+                try:
+                    if grid.is_visible():
+                        has_grid = True
+                        break
+                except Exception:
+                    continue
+            if has_grid:
+                continue
+            if box["y"] > best_y:
+                best_y = box["y"]
+                best = node
+        if best is None:
+            raise AssertionError("alerts chart was not visible")
+        return best
+
     def _map_trend_rows(self, raw_rows: list[dict]) -> list[dict]:
         """Turn Show-as-a-table dicts into ``{date, scores}`` rows."""
         if not raw_rows:
@@ -4329,12 +4495,38 @@ class AuthoritiesStatusPage(ReportShell):
         """Hebrew and English labels for leaving Show as a table."""
         return re.compile(r"חזרה\s*לדוח|Back to report")
 
-    def _click_back_via_pointer(self) -> bool:
-        """Pointer-click the smallest visible Back to report control."""
+    def _export_search_roots(self) -> list:
+        """Report iframe, then every other frame, then the host page."""
+        roots: list = []
+        content = None
+        try:
+            content = self._report_content_frame()
+        except Exception:
+            content = None
+        if content is not None:
+            roots.append(content)
+        for frame in self.page.frames:
+            if frame is content:
+                continue
+            roots.append(frame)
+        roots.append(self.page)
+        return roots
+
+    def _back_label_text(self, raw: str) -> str:
+        """Leave-control label with bidi marks and one leading < removed."""
+        text = _plain(raw)
+        if text.startswith("<"):
+            text = text[1:].strip()
+        return text
+
+    def _compact_back_box(self) -> dict | None:
+        """Smallest visible Back to report control, or None.
+
+        A paragraph that merely contains the words is not the control.
+        """
         pattern = self._back_button_pattern()
         best: tuple[float, dict] | None = None
-        roots = list(self.page.frames) + [self.page]
-        for root in roots:
+        for root in self._export_search_roots():
             item = root.get_by_text(pattern)
             try:
                 count = min(item.count(), 8)
@@ -4344,6 +4536,9 @@ class AuthoritiesStatusPage(ReportShell):
                 node = item.nth(index)
                 try:
                     if not node.is_visible():
+                        continue
+                    text = self._back_label_text(node.inner_text(timeout=200) or "")
+                    if len(text) > 32 or pattern.search(text) is None:
                         continue
                     box = node.bounding_box()
                 except Exception:
@@ -4356,8 +4551,42 @@ class AuthoritiesStatusPage(ReportShell):
                 if best is None or area < best[0]:
                     best = (area, box)
         if best is None:
+            return None
+        return best[1]
+
+    def _back_control_script(self, *, present: bool, point: bool = False) -> str:
+        """Document script that reports a compact Back to report control."""
+        if point:
+            found = "{ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 }"
+            missing = "null"
+        elif present:
+            found = "true"
+            missing = "false"
+        else:
+            found = "false"
+            missing = "true"
+        return f"""() => {{
+          const plain = (value) => (value || '')
+            .replace(/[\\u200e\\u200f\\u202a-\\u202c]/g, '')
+            .replace(/^\\s*</, '')
+            .replace(/\\s+/g, ' ')
+            .trim();
+          for (const el of document.querySelectorAll('button, a, span, div')) {{
+            const text = plain(el.innerText || el.textContent || '');
+            if (text.length > 32 || !/חזרה\\s*לדוח|Back to report/.test(text)) continue;
+            const rect = el.getBoundingClientRect();
+            if (rect.width < 8 || rect.height < 8) continue;
+            if (rect.width > 360 || rect.height > 48) continue;
+            return {found};
+          }}
+          return {missing};
+        }}"""
+
+    def _click_back_via_pointer(self) -> bool:
+        """Pointer-click the smallest visible Back to report control."""
+        box = self._compact_back_box()
+        if box is None:
             return False
-        box = best[1]
         try:
             self.page.mouse.click(
                 box["x"] + box["width"] / 2,
@@ -4378,9 +4607,8 @@ class AuthoritiesStatusPage(ReportShell):
         if self._click_back_via_pointer():
             return True
         pattern = self._back_button_pattern()
-        roots = list(self.page.frames) + [self.page]
-        for root in roots:
-            item = root.get_by_text(pattern).filter(visible=True)
+        for root in self._export_search_roots():
+            item = root.get_by_text(pattern)
             try:
                 count = min(item.count(), 6)
             except Exception:
@@ -4388,44 +4616,46 @@ class AuthoritiesStatusPage(ReportShell):
             for index in range(count):
                 node = item.nth(index)
                 try:
+                    if not node.is_visible():
+                        continue
+                    text = self._back_label_text(node.inner_text(timeout=200) or "")
+                    if len(text) > 32 or pattern.search(text) is None:
+                        continue
+                    box = node.bounding_box()
+                    if (
+                        box is None
+                        or box["width"] < 8
+                        or box["height"] < 8
+                        or box["width"] > 360
+                        or box["height"] > 48
+                    ):
+                        continue
                     node.click(timeout=2000)
                     node.wait_for(state="hidden", timeout=2500)
                     return True
                 except Exception:
                     continue
-        for frame in self.page.frames:
+        script = self._back_control_script(present=True, point=True)
+        for root in self._export_search_roots():
             try:
-                point = frame.evaluate(
-                    """() => {
-                      const plain = (value) => (value || '')
-                        .replace(/[\\u200e\\u200f\\u202a-\\u202c]/g, '')
-                        .replace(/\\s+/g, ' ')
-                        .trim();
-                      for (const el of document.querySelectorAll('button, a, span, div')) {
-                        const text = plain(el.innerText || el.textContent || '');
-                        if (text.length > 32 || !/חזרה לדוח|Back to report/.test(text)) continue;
-                        const rect = el.getBoundingClientRect();
-                        if (rect.width < 8 || rect.height < 8 || rect.width > 240) continue;
-                        return {
-                          x: rect.left + rect.width / 2,
-                          y: rect.top + rect.height / 2
-                        };
-                      }
-                      return null;
-                    }"""
-                )
+                point = root.evaluate(script)
             except Exception:
                 continue
             if not point:
                 continue
+            origin_x = 0.0
+            origin_y = 0.0
+            if root is not self.page:
+                try:
+                    origin = root.frame_element().bounding_box()
+                except Exception:
+                    origin = None
+                if not origin:
+                    continue
+                origin_x = origin["x"]
+                origin_y = origin["y"]
             try:
-                origin = frame.frame_element().bounding_box()
-            except Exception:
-                origin = None
-            if not origin:
-                continue
-            try:
-                self.page.mouse.click(origin["x"] + point["x"], origin["y"] + point["y"])
+                self.page.mouse.click(origin_x + point["x"], origin_y + point["y"])
                 self._back_button_gone(timeout_ms=2500)
                 return True
             except Exception:
@@ -4433,23 +4663,42 @@ class AuthoritiesStatusPage(ReportShell):
         return False
 
     def _back_button_gone(self, timeout_ms: int | None = None) -> None:
-        """Wait until Back to report is no longer painted."""
-        self._report_content_frame().wait_for_function(
-            """() => {
-              const plain = (value) => (value || '')
-                .replace(/[\\u200e\\u200f\\u202a-\\u202c]/g, '')
-                .replace(/\\s+/g, ' ')
-                .trim();
-              for (const el of document.querySelectorAll('button, a, span, div')) {
-                const text = plain(el.innerText || el.textContent || '');
-                if (text.length > 24 || !/חזרה לדוח|Back to report/.test(text)) continue;
-                const rect = el.getBoundingClientRect();
-                if (rect.width >= 8 && rect.height >= 8) return false;
-              }
-              return true;
-            }""",
-            timeout=self.timeout if timeout_ms is None else timeout_ms,
-        )
+        """Wait until no compact Back to report control remains in any frame."""
+        limit = 4000 if timeout_ms is None else timeout_ms
+        if self._compact_back_box() is None:
+            return
+        deadline = time.monotonic() + (limit / 1000)
+        present = self._back_control_script(present=True)
+        gone = self._back_control_script(present=False)
+        while time.monotonic() < deadline:
+            if self._compact_back_box() is None:
+                return
+            remaining = int((deadline - time.monotonic()) * 1000)
+            if remaining <= 0:
+                break
+            holder = None
+            for root in self._export_search_roots():
+                try:
+                    if root.evaluate(present):
+                        holder = root
+                        break
+                except Exception:
+                    continue
+            if holder is None:
+                if self._compact_back_box() is None:
+                    return
+                break
+            started = time.monotonic()
+            try:
+                holder.wait_for_function(gone, timeout=remaining)
+            except Exception:
+                break
+            if self._compact_back_box() is None:
+                return
+            if time.monotonic() - started < 0.05:
+                break
+        if self._compact_back_box() is not None:
+            raise AssertionError("compact Back to report control stayed visible")
 
     def _leave_show_as_table(self) -> None:
         """Close Show as a table when a previous visual left that view open."""
@@ -4460,14 +4709,44 @@ class AuthoritiesStatusPage(ReportShell):
         except Exception:
             pass
 
+    def _menu_blocks_back(self) -> bool:
+        """True when a context menu is up and the export view is not open."""
+        if self._compact_back_box() is not None:
+            return False
+        if self._export_grid_open():
+            return False
+        for root in self._export_search_roots():
+            menu = root.locator("[role='menu']").filter(visible=True)
+            try:
+                if menu.count() > 0:
+                    return True
+            except Exception:
+                continue
+        return False
+
     def _back_to_report(self, name: str) -> None:
-        """Leave Show as a table so the next sub-tab can open."""
-        if not self._click_back_to_report():
-            raise AssertionError(
-                f"{name}: 'חזרה לדוח' was not visible after Show as a table"
-            )
+        """Leave Show as a table so the next sub-tab can open.
+
+        A missing control is a clean return when the export grid is already
+        gone. The authority table is not that grid.
+        """
+        if self._menu_blocks_back():
+            try:
+                self.page.keyboard.press("Escape")
+            except Exception:
+                pass
+        clicked = self._click_back_to_report()
+        if not clicked and self._compact_back_visible(4000):
+            clicked = self._click_back_to_report()
+        if not clicked:
+            if self._export_grid_open():
+                raise AssertionError(
+                    f"{name}: 'חזרה לדוח' was not visible to leave Show as a table "
+                    "(export_grid=True)"
+                )
+            return
         try:
-            self._back_button_gone()
+            self._back_button_gone(timeout_ms=4000)
         except Exception as exc:
             raise AssertionError(
                 f"{name}: 'חזרה לדוח' stayed visible after Show as a table"
@@ -5518,6 +5797,14 @@ class AuthoritiesStatusPage(ReportShell):
         except Exception:
             pass
 
+    def _cell_text(self, cell: Locator) -> str:
+        """Cell value without the conditional-format control's accessible name."""
+        try:
+            raw = cell.inner_text(timeout=500) or ""
+        except Exception:
+            raw = ""
+        return _join_cell(raw)
+
     def _read_screen3_visible(self, current: Locator, *, matrix: bool = False) -> list[dict]:
         """Header-keyed rows. Cell text keeps every visible line.
 
@@ -5561,8 +5848,7 @@ class AuthoritiesStatusPage(ReportShell):
                         cell_count = 0
                     bucket = labels if role == "rowheader" else cells
                     for cell_index in range(cell_count):
-                        raw = nodes.nth(cell_index).inner_text(timeout=500) or ""
-                        bucket.append(_join_cell(raw))
+                        bucket.append(self._cell_text(nodes.nth(cell_index)))
                 if (
                     matrix
                     and headers
@@ -5675,7 +5961,7 @@ class AuthoritiesStatusPage(ReportShell):
                     node.click(force=True, timeout=2000)
             except Exception:
                 continue
-            if self._export_back_visible(8000):
+            if self._show_table_confirmed(8000):
                 return True
             try:
                 self.page.keyboard.press("Escape")
@@ -5683,16 +5969,139 @@ class AuthoritiesStatusPage(ReportShell):
                 pass
         return False
 
-    def _export_back_visible(self, timeout_ms: int) -> bool:
-        """True once Show as a table has painted Back to report."""
-        pattern = self._back_button_pattern()
-        try:
-            self._report_frame().get_by_text(pattern).filter(visible=True).first.wait_for(
-                state="visible", timeout=timeout_ms
-            )
-            return True
-        except Exception:
+    def _boxes_match(self, left: dict | None, right: dict | None) -> bool:
+        """True when two boxes are the same painted rectangle."""
+        if left is None or right is None:
             return False
+        return (
+            abs(left["x"] - right["x"]) < 2
+            and abs(left["y"] - right["y"]) < 2
+            and abs(left["width"] - right["width"]) < 2
+            and abs(left["height"] - right["height"]) < 2
+        )
+
+    def _shares_authority_table(self, box: dict | None, authority_box: dict | None) -> bool:
+        """True when ``box`` is the authority table or stacked on that table."""
+        if box is None or authority_box is None:
+            return False
+        if self._boxes_match(box, authority_box):
+            return True
+        overlap_x = min(
+            box["x"] + box["width"], authority_box["x"] + authority_box["width"]
+        ) - max(box["x"], authority_box["x"])
+        overlap_y = min(
+            box["y"] + box["height"], authority_box["y"] + authority_box["height"]
+        ) - max(box["y"], authority_box["y"])
+        if overlap_x > 8 and overlap_y > 8:
+            return True
+        if overlap_x > 8:
+            gap = max(box["y"], authority_box["y"]) - min(
+                box["y"] + box["height"], authority_box["y"] + authority_box["height"]
+            )
+            if gap < 12:
+                return True
+        return False
+
+    def _report_export_roots(self) -> list:
+        """Report content frame and the frames nested inside it."""
+        content = None
+        try:
+            content = self._report_content_frame()
+        except Exception:
+            content = None
+        roots: list = []
+        for frame in self.page.frames:
+            current = frame
+            while current is not None:
+                if content is not None and current == content:
+                    roots.append(frame)
+                    break
+                current = current.parent_frame
+        if not roots and content is not None:
+            roots.append(content)
+        return roots
+
+    def _non_authority_export_grid(self) -> Locator | None:
+        """Visible data grid from Show as a table, not the authority table.
+
+        A nested header grid, a one-cell card, and a grid in the portal shell
+        are part of the normal report. They are not the export.
+        """
+        authority = self._screen3_authority_grid()
+        authority_box = None
+        if authority is not None:
+            try:
+                authority_box = authority.bounding_box()
+            except Exception:
+                authority_box = None
+        for root in self._report_export_roots():
+            for role in ("grid", "table", "treegrid"):
+                nodes = root.get_by_role(role)
+                try:
+                    count = min(nodes.count(), 8)
+                except Exception:
+                    continue
+                for index in range(count):
+                    candidate = nodes.nth(index)
+                    try:
+                        if not candidate.is_visible():
+                            continue
+                        if self._header_index(candidate, "רשות") >= 0:
+                            continue
+                        cells = candidate.locator(
+                            "[role='gridcell'], [role='cell'], td"
+                        ).filter(visible=True)
+                        if cells.count() < 2:
+                            continue
+                        box = candidate.bounding_box()
+                    except Exception:
+                        continue
+                    if self._shares_authority_table(box, authority_box):
+                        continue
+                    return candidate
+        return None
+
+    def _export_grid_open(self) -> bool:
+        """True when Show as a table has a data grid besides the authority table."""
+        return self._non_authority_export_grid() is not None
+
+    def _compact_back_visible(self, timeout_ms: int) -> bool:
+        """True once a compact Back to report control is visible in any frame."""
+        if self._compact_back_box() is not None:
+            return True
+        if timeout_ms <= 0:
+            return False
+        deadline = time.monotonic() + (timeout_ms / 1000)
+        script = self._back_control_script(present=True)
+        roots = self._export_search_roots()
+        index = 0
+        while time.monotonic() < deadline:
+            if self._compact_back_box() is not None:
+                return True
+            if not roots:
+                break
+            root = roots[index % len(roots)]
+            index += 1
+            remaining = int((deadline - time.monotonic()) * 1000)
+            if remaining <= 0:
+                break
+            try:
+                root.wait_for_function(script, timeout=min(200, remaining))
+            except Exception:
+                pass
+        return self._compact_back_box() is not None
+
+    def _export_back_visible(self, timeout_ms: int) -> bool:
+        """True once a compact Back to report control is visible in any frame."""
+        return self._compact_back_visible(timeout_ms)
+
+    def _show_table_confirmed(self, timeout_ms: int) -> bool:
+        """True when Back to report or a non-authority export grid is visible."""
+        if self._export_grid_open():
+            return True
+        if self._export_back_visible(timeout_ms):
+            return True
+        return self._export_grid_open()
 
     def _read_open_export_rows(self) -> list[dict]:
         """Every visible export grid, including a totals matrix under the detail table."""
@@ -5720,6 +6129,8 @@ class AuthoritiesStatusPage(ReportShell):
         box = visual.bounding_box()
         if box is None:
             return False
+        if self._export_grid_open():
+            return True
         try:
             self.page.keyboard.press("Escape")
         except Exception:
@@ -5739,7 +6150,9 @@ class AuthoritiesStatusPage(ReportShell):
                 seen.append(items)
             if self._click_show_table_menuitem():
                 return True
-            if self._click_show_table_in_any_frame() and self._export_back_visible(4000):
+            if self._click_show_table_in_any_frame() and self._show_table_confirmed(4000):
+                return True
+            if self._export_grid_open():
                 return True
             try:
                 self.page.keyboard.press("Escape")
@@ -5750,9 +6163,11 @@ class AuthoritiesStatusPage(ReportShell):
 
     def _summary_from_open_export(self) -> dict:
         """Read every Show-as-a-table grid that is already open, then return."""
-        if not self._export_back_visible(self.timeout):
+        if not self._export_grid_open() and not self._compact_back_visible(4000) and not self._export_grid_open():
+            samples = getattr(self, "_screen3_menu_samples", [])
             raise AssertionError(
-                "show_as_table_summary: 'חזרה לדוח' was not visible after Show as a table"
+                "show_as_table_summary: Show as a table view did not open "
+                f"(menus={samples})"
             )
         rows = self._read_open_export_rows()
         summary = _summary_mapping(rows)
@@ -5814,6 +6229,201 @@ class AuthoritiesStatusPage(ReportShell):
         if " - " in title:
             return title.rsplit(" - ", 1)[-1].strip()
         return title
+
+    def _active_page_caption(self) -> str:
+        """Current report page name, not a rail copy of the golden title.
+
+        A selected navigation control wins. Otherwise a short text node in
+        the top header band counts when it equals the opened block title.
+        ``_block_ready_locator`` is not this caption.
+        """
+        title = _fold_quotes(self._block_title or "")
+        if not title:
+            return ""
+        try:
+            found = self._report_content_frame().evaluate(_ACTIVE_PAGE_CAPTION_JS, title)
+        except Exception:
+            return ""
+        return _plain(found or "")
+
+    def _click_targets_button(self, caption: str = "לצפייה ביעדים") -> None:
+        """Click the bookmark whose visible caption is ``caption``.
+
+        The control is a bookmark link. Its accessible name is the tooltip,
+        not the painted caption, and a date popup can sit in front of it.
+        """
+        try:
+            self.page.keyboard.press("Escape")
+        except Exception:
+            pass
+        frame = self._report_frame()
+        folded = _fold_quotes(caption)
+        groups = (
+            frame.locator("a, [role='link'], button, [role='button']").filter(
+                has_text=caption
+            ),
+            frame.get_by_text(caption, exact=True),
+        )
+        for group in groups:
+            try:
+                count = group.count()
+            except Exception:
+                continue
+            for index in range(count):
+                node = group.nth(index)
+                try:
+                    if not node.is_visible():
+                        continue
+                    shown = _fold_quotes(
+                        node.get_attribute("aria-label")
+                        or node.inner_text(timeout=500)
+                        or ""
+                    )
+                except Exception:
+                    continue
+                if shown and shown != folded and not shown.endswith(folded):
+                    continue
+                if shown and len(shown) > len(folded) + 24:
+                    continue
+                node.click(force=True, timeout=5000)
+                return
+        clicked = False
+        try:
+            clicked = bool(
+                self._report_content_frame().evaluate(
+                    """(wanted) => {
+                      const plain = (value) => (value || '')
+                        .replace(/[\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]/g, '')
+                        .replace(/\\s+/g, ' ')
+                        .trim();
+                      const fold = (value) => plain(value)
+                        .replace(/\\u05f4/g, '"')
+                        .replace(/״/g, '"')
+                        .replace(/\\u05f3/g, "'")
+                        .replace(/׳/g, "'");
+                      const needle = fold(wanted);
+                      const visible = (el) => {
+                        const rect = el.getBoundingClientRect();
+                        return rect.width > 8 && rect.height > 8;
+                      };
+                      let best = null;
+                      let bestArea = Infinity;
+                      const nodes = document.querySelectorAll(
+                        'button, [role="button"], [class*="actionButton"], text, tspan, span'
+                      );
+                      for (const el of nodes) {
+                        if (!visible(el)) continue;
+                        const name = fold(
+                          el.getAttribute('aria-label') || el.textContent || ''
+                        );
+                        if (!name || (name !== needle && !name.endsWith(needle))) continue;
+                        if (name.length > needle.length + 24) continue;
+                        const rect = el.getBoundingClientRect();
+                        const area = rect.width * rect.height;
+                        if (area < bestArea) {
+                          best = el;
+                          bestArea = area;
+                        }
+                      }
+                      if (!best) return false;
+                      const host = best.closest(
+                        'button, [role="button"], [class*="actionButton"], [class*="visualContainer"]'
+                      ) || best;
+                      host.click();
+                      return true;
+                    }""",
+                    caption,
+                )
+            )
+        except Exception:
+            clicked = False
+        if not clicked:
+            raise AssertionError("Targets control 'לצפייה ביעדים' was not visible")
+
+    def _task_slicer_host(self, role_name: str) -> Locator | None:
+        """Visual for the task list.
+
+        The painted heading is the tail of the YAML name. The goals bookmark
+        uses a different heading and must not match.
+        """
+        host = self._filter_host(role_name)
+        if host is not None:
+            return host
+        words = role_name.split()
+        if "מתוך" not in words:
+            return None
+        tail = " ".join(words[words.index("מתוך") :])
+        node = self._visible_text(tail)
+        if node is None:
+            return None
+        climbed = node.locator(_VISUAL_XPATH)
+        try:
+            if climbed.count() > 0:
+                return climbed.first
+        except Exception:
+            return node
+        return node
+
+    def _caption_visible(self, caption: str) -> bool:
+        """True when this bookmark caption is painted in the report."""
+        nodes = self._report_frame().get_by_text(caption, exact=True)
+        try:
+            count = min(nodes.count(), 6)
+        except Exception:
+            return False
+        for index in range(count):
+            try:
+                if nodes.nth(index).is_visible():
+                    return True
+            except Exception:
+                continue
+        return False
+
+    def _ensure_targets_page(self, block: dict) -> None:
+        """Stay on the bookmark that shows the task slicer.
+
+        The header caption is the page title on both bookmarks. The painted
+        caption ``לצפייה ביעדים`` is the task bookmark. Clicking it opens the
+        goals list, so it is used only to leave that list when the task
+        slicer is missing and the return caption is showing.
+        """
+        role_name = self._filter_role_name("בחירת_משימות_מתוך_יעדים")
+        host = self._task_slicer_host(role_name)
+        if host is None and not self._caption_visible("לצפייה ביעדים"):
+            self._click_targets_button("לצפייה במשימות")
+            words = role_name.split()
+            tail = " ".join(words[words.index("מתוך") :]) if "מתוך" in words else role_name
+            expect(self._report_frame().get_by_text(tail, exact=False).first).to_be_visible(
+                timeout=self.timeout
+            )
+            host = self._task_slicer_host(role_name)
+        if host is None:
+            raise AssertionError(
+                "Slicer 'בחירת משימות מתוך יעדים' was not visible on the targets page"
+            )
+        expect(host).to_be_visible(timeout=self.timeout)
+        report_date = block.get("date") if isinstance(block, dict) else None
+        if isinstance(report_date, list):
+            values = [str(item) for item in report_date if item is not None]
+            if len(values) >= 2:
+                wanted = {_canon_date(values[0]), _canon_date(values[1])}
+                shown = {
+                    _canon_date(str(item.get("text") or ""))
+                    for item in self._header_dates()
+                }
+                if not wanted <= shown:
+                    self._select_date_range(values[0], values[1])
+
+    def _expect_task_row(self, role_name: str, value: str) -> None:
+        """Wait until the task slicer shows a row for this golden label."""
+        host = self._task_slicer_host(role_name)
+        if host is None:
+            raise AssertionError(f"Slicer {role_name!r} was not visible")
+        probe = value if len(value) <= 12 else value[:12]
+        row = host.locator("[class*='slicerItem'], [role='checkbox']").filter(
+            has_text=probe
+        )
+        expect(row.first).to_be_visible(timeout=self.timeout)
 
     def _block_ready_locator(self) -> Locator:
         """Exact page-name text for the block that was just opened."""
@@ -5911,7 +6521,10 @@ class AuthoritiesStatusPage(ReportShell):
         try:
             self._select_sandbox(role_name, value)
         except KeyError:
-            if not self._select_titled_checkbox(role_name, value):
+            host_only = key == "בחירת_משימות_מתוך_יעדים"
+            if host_only:
+                self._expect_task_row(role_name, value)
+            if not self._select_titled_checkbox(role_name, value, host_only=host_only):
                 raise AssertionError(
                     f"Slicer {role_name!r} had no option {value!r}"
                 ) from None
@@ -5952,23 +6565,32 @@ class AuthoritiesStatusPage(ReportShell):
             return len(target) - 1
         return -1
 
-    def _select_titled_checkbox(self, role_name: str, value: str) -> bool:
+    def _select_titled_checkbox(
+        self, role_name: str, value: str, host_only: bool = False
+    ) -> bool:
         """Check one option in a titled checkbox list. Search narrows the list.
 
         Power BI paints these rows as slicer items, not only ``role=checkbox``.
+        ``host_only`` stays inside the filter visual and uses its search field.
         """
-        host = self._filter_host(role_name)
+        host = (
+            self._task_slicer_host(role_name)
+            if host_only
+            else self._filter_host(role_name)
+        )
         roots: list[Locator] = []
         if host is not None:
             roots.append(host)
         frame = self._report_frame()
-        roots.append(frame)
+        if not host_only:
+            roots.append(frame)
         search = None
-        for root in (host, frame):
+        search_roots = (host,) if host_only else (host, frame)
+        for root in search_roots:
             if root is None:
                 continue
             field = root.locator("input[placeholder='חיפוש']")
-            if root is host:
+            if root is host and not host_only:
                 field = root.locator("input")
             try:
                 if field.count() > 0 and field.first.is_visible():
@@ -6191,6 +6813,8 @@ class AuthoritiesStatusPage(ReportShell):
         for key, value in filters.items():
             if value is None:
                 continue
+            if key == "בחירת_משימות_מתוך_יעדים":
+                self._ensure_targets_page(block)
             labels = value if isinstance(value, list) else [value]
             used_checkbox = False
             for label in labels:
@@ -6886,14 +7510,18 @@ class AuthoritiesStatusPage(ReportShell):
                 pass
 
     def _donut_callout_number(self, blob: str, labels: Sequence[str]) -> str:
-        """Number beside a short totals token that is not itself a measure caption."""
+        """Number beside a short totals token that is not itself a measure caption.
+
+        A percent is not a count. The integer prefix of ``100.0%``, ``75.5%``,
+        ``0%``, or ``0.0%`` does not match.
+        """
         known = [
             _fold_quotes(label).replace(" ", "").replace('"', "").replace("'", "")
             for label in labels
         ]
         folded = _fold_quotes(blob)
         for match in re.finditer(
-            r"([\u0590-\u05FF\"']{2,8})\s+(\d+(?:\.\d+)?)(?!\s*%)",
+            r"([\u0590-\u05FF\"']{2,8})\s+(\d++(?:\.\d++)?+)(?!\s*%)",
             folded,
         ):
             token = match.group(1).replace('"', "").replace("'", "")
@@ -6917,6 +7545,196 @@ class AuthoritiesStatusPage(ReportShell):
             return near
         match = re.search(r"-?\d+(?:\.\d+)?\s*%", window)
         return match.group(0).strip() if match else ""
+
+    def _caption_column_measure(
+        self,
+        blob: str,
+        caption: str,
+        neighbors: Sequence[str] = (),
+    ) -> str:
+        """Measure painted above ``caption``, not a status count beside it.
+
+        The host text keeps ``סה"כ`` on one line with the card title, so the
+        line above that string is not this column. The number is the box
+        directly above the caption, closer to it than to the status captions.
+        A grid or table total is not this leaf. ``0`` is a real total. A
+        grouped number is returned whole.
+        """
+        wanted = _fold_quotes(caption)
+        if wanted not in _fold_quotes(blob):
+            return ""
+        script = """(payload) => {
+          const markRe = /[\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069\\u200b\\u200c\\u200d\\u2060\\ufeff\\u00ad]/;
+          const normalize = (raw) => {
+            let out = '';
+            const map = [];
+            const source = raw || '';
+            for (let i = 0; i < source.length; i++) {
+              const ch = source[i];
+              if (markRe.test(ch)) continue;
+              let next = ch;
+              if (ch === '\\u05f4' || ch === '\\u201c' || ch === '\\u201d' || ch === '\\u201e') next = '"';
+              else if (ch === '\\u05f3' || ch === '\\u2018' || ch === '\\u2019') next = "'";
+              else if (ch === '\\u00a0' || ch === '\\u202f') next = ' ';
+              map.push(i);
+              out += next;
+            }
+            return { out, map };
+          };
+          const blocked = (node) => {
+            let el = node.parentElement;
+            while (el) {
+              const role = ((el.getAttribute && el.getAttribute('role')) || '').toLowerCase();
+              const tag = (el.tagName || '').toLowerCase();
+              if (
+                role === 'grid' || role === 'table' || role === 'columnheader' ||
+                role === 'rowheader' || tag === 'table' || tag === 'th'
+              ) return true;
+              el = el.parentElement;
+            }
+            return false;
+          };
+          const root = document.body || document.documentElement;
+          if (!root) return { ok: false };
+          const wanted = normalize(payload.caption || '').out.trim();
+          if (!wanted) return { ok: false };
+          const rangesFor = (label) => {
+            const rects = [];
+            if (!label) return rects;
+            const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+            let node;
+            while ((node = walker.nextNode())) {
+              if (blocked(node)) continue;
+              const norm = normalize(node.nodeValue || '');
+              let from = 0;
+              while (from < norm.out.length) {
+                const at = norm.out.indexOf(label, from);
+                if (at < 0) break;
+                const after = at + label.length;
+                const beforeOk = at === 0 || !/[\\u0590-\\u05FF]/.test(norm.out[at - 1]);
+                const afterOk = after >= norm.out.length || !/[\\u0590-\\u05FF]/.test(norm.out[after]);
+                if (beforeOk && afterOk) {
+                  try {
+                    const range = document.createRange();
+                    range.setStart(node, norm.map[at]);
+                    range.setEnd(node, norm.map[after - 1] + 1);
+                    const boxes = range.getClientRects();
+                    for (const rect of boxes) {
+                      if (rect.width < 2 || rect.height < 2 || rect.width > 96) continue;
+                      if (rect.bottom <= 0 || rect.right <= 0) continue;
+                      rects.push({
+                        left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom,
+                      });
+                    }
+                  } catch (err) {}
+                }
+                from = at + label.length;
+              }
+            }
+            return rects;
+          };
+          const measureText = (value) => {
+            const text = value.replace(/[ \\u00a0\\u202f,]/g, '');
+            return /^-?\\d+(?:\\.\\d+)?$/.test(text);
+          };
+          const measures = [];
+          const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+          let node;
+          while ((node = walker.nextNode())) {
+            if (blocked(node)) continue;
+            const raw = node.nodeValue || '';
+            if (raw.indexOf('%') >= 0) continue;
+            const shown = normalize(raw).out.trim();
+            if (!shown || !measureText(shown)) continue;
+            try {
+              const range = document.createRange();
+              range.selectNodeContents(node);
+              const rect = range.getBoundingClientRect();
+              if (rect.width < 2 || rect.height < 2 || rect.width > 180) continue;
+              if (rect.bottom <= 0 || rect.right <= 0) continue;
+              measures.push({
+                text: shown, left: rect.left, right: rect.right, top: rect.top, bottom: rect.bottom,
+              });
+            } catch (err) {}
+          }
+          const captions = rangesFor(wanted);
+          if (!captions.length || !measures.length) return { ok: false };
+          const neighborRects = [];
+          for (const label of payload.neighbors || []) {
+            const folded = normalize(label).out.trim();
+            for (const rect of rangesFor(folded)) neighborRects.push(rect);
+          }
+          const mid = (rect) => ({
+            x: (rect.left + rect.right) / 2,
+            y: (rect.top + rect.bottom) / 2,
+          });
+          let best = null;
+          for (const cap of captions) {
+            for (const measure of measures) {
+              const verticalOverlap = Math.min(measure.bottom, cap.bottom) - Math.max(measure.top, cap.top);
+              const above = measure.bottom <= cap.top + 8 && cap.top - measure.bottom <= 48;
+              const beside = verticalOverlap > 0;
+              if (!above && !beside) continue;
+              if (above) {
+                const overlap = Math.min(measure.right, cap.right + 10) - Math.max(measure.left, cap.left - 10);
+                if (overlap <= 0) continue;
+              }
+              const fromCap = Math.hypot(mid(measure).x - mid(cap).x, mid(measure).y - mid(cap).y);
+              if (beside && Math.abs(mid(measure).x - mid(cap).x) > 120) continue;
+              let closer = true;
+              for (const neighbor of neighborRects) {
+                if (Math.abs(mid(measure).y - mid(neighbor).y) > 40) continue;
+                const fromNeighbor = Math.hypot(
+                  mid(measure).x - mid(neighbor).x,
+                  mid(measure).y - mid(neighbor).y,
+                );
+                if (fromNeighbor <= fromCap) {
+                  closer = false;
+                  break;
+                }
+              }
+              if (!closer) continue;
+              if (!best || fromCap < best.fromCap) best = { text: measure.text, fromCap };
+            }
+          }
+          if (!best) return { ok: false };
+          return { ok: true, text: best.text };
+        }"""
+        payload = {
+            "caption": wanted,
+            "neighbors": [str(label) for label in neighbors],
+        }
+        for frame in self.page.frames:
+            try:
+                found = frame.evaluate(script, payload)
+            except Exception:
+                continue
+            if isinstance(found, dict) and found.get("ok"):
+                text = found.get("text")
+                return "" if text is None else str(text)
+        return ""
+
+    def _truncated_caption_measure(self, blob: str, label: str) -> str:
+        """Measure above a caption the visual shortened with an ellipsis.
+
+        ``נפתחו פיזית באופן מלא`` is painted as ``נפתחו מלא …``. The number
+        on the line above that shortening is the column. ``0`` stays ``0``.
+        """
+        wanted = [word for word in _fold_quotes(label).split() if word]
+        if len(wanted) < 2:
+            return ""
+        lines = [_plain(line) for line in str(blob).splitlines()]
+        lines = [line for line in lines if line]
+        for index, line in enumerate(lines):
+            folded = _fold_quotes(line).replace("…", " ").replace("...", " ")
+            words = [word for word in folded.split() if word]
+            if len(words) < 2 or words[0] != wanted[0]:
+                continue
+            if any(word not in wanted for word in words):
+                continue
+            if index > 0 and _measure_text(lines[index - 1]):
+                return lines[index - 1]
+        return ""
 
     def _read_donut_measures(self, expected: dict, blob: str) -> dict:
         """Leaves inside a donut whose YAML key is not the visual title."""
@@ -6954,14 +7772,32 @@ class AuthoritiesStatusPage(ReportShell):
                 for leaf in child_expected:
                     if leaf in {"type", "tab_name", "active_tab", "title"}:
                         continue
-                    nested[leaf] = self._metric_near(
-                        blob, self._filter_role_name(str(leaf)), "digit"
-                    )
+                    label = self._filter_role_name(str(leaf))
+                    near = self._metric_near(blob, label, "digit")
+                    if not near:
+                        near = self._truncated_caption_measure(blob, label)
+                    nested[leaf] = near
                 found[child] = nested
                 continue
             label = self._filter_role_name(str(child))
             if "אחוז" in _fold_quotes(label):
                 found[child] = self._percent_near_label(blob, label)
+                continue
+            if str(child) == "סך_הכל":
+                # Column above the painted totals caption. Line pairing can take a status 0.
+                found[child] = self._caption_column_measure(
+                    blob,
+                    'סה"כ',
+                    (
+                        "נפתחו פיזית באופן מלא",
+                        "נפתחו מלא",
+                        "מקוון",
+                        "קפסולות",
+                        "למידה בקפסולות",
+                        "סגורים",
+                        "סיום לימודים",
+                    ),
+                )
                 continue
             near = self._metric_near(blob, label, "digit")
             found[child] = near or self._donut_callout_number(blob, labels)
@@ -7455,8 +8291,768 @@ class AuthoritiesStatusPage(ReportShell):
             return False
         return self._show_table_pattern().search(mode) is not None
 
-    def _grid_for_headers(self, headers: Sequence[str]) -> Locator | None:
-        """Visible grid that carries at least one of these folded headers."""
+    def _header_folds(self, raw: str) -> set[str]:
+        """Folded forms of one header, including a wrapped label."""
+        first = raw.splitlines()[0] if raw.splitlines() else raw
+        found = {_fold_header(first), _loose_header(first)}
+        joined = _fold_header(_join_cell(raw))
+        if joined:
+            found.add(joined)
+            found.add(_loose_header(joined))
+        found.discard("")
+        return found
+
+    def _named_control(self, label: str) -> Locator | None:
+        """Visible tab, button, or text node named ``label``.
+
+        The lookup order matches ``_click_named``. A selected tab wins
+        when ``aria-selected`` is present.
+        """
+        frame = self._report_frame()
+        fallback: Locator | None = None
+        for variant in _quote_spellings(str(label)) or (str(label),):
+            for role in ("tab", "button", "option", "menuitem", "link"):
+                nodes = frame.get_by_role(role, name=variant, exact=False)
+                try:
+                    count = min(nodes.count(), 8)
+                except Exception:
+                    continue
+                for index in range(count):
+                    node = nodes.nth(index)
+                    try:
+                        if not node.is_visible():
+                            continue
+                        selected_attr = node.get_attribute("aria-selected")
+                    except Exception:
+                        continue
+                    if selected_attr == "true":
+                        return node
+                    if fallback is None:
+                        fallback = node
+            if fallback is not None:
+                return fallback
+            text = frame.get_by_text(variant, exact=True)
+            found = self._first_visible_node(text)
+            if found is not None:
+                return found
+        return fallback
+
+    def _required_header_keys(self, headers: Sequence[str] | None) -> list[str]:
+        """Schema headers that must appear together. ``רשות`` is not enough."""
+        skip = {"רשות", "type", "title", "tab_name", "active_tab"}
+        required: list[str] = []
+        for header in headers or []:
+            key = str(header)
+            if key in skip or key in required:
+                continue
+            required.append(key)
+        return required
+
+    def _header_key_folds(self, header: str) -> set[str]:
+        """Folded forms of one schema header, including its spaced label."""
+        folds = self._header_folds(str(header))
+        folds.update(self._header_folds(self._filter_role_name(str(header))))
+        folds.discard("")
+        return folds
+
+    def _header_line_pattern(self, header: str) -> re.Pattern[str]:
+        """Line-anchored text of one schema header, spaced or underscored."""
+        labels: list[str] = []
+        for label in (str(header), self._filter_role_name(str(header))):
+            cleaned = " ".join(label.split())
+            if cleaned and cleaned not in labels:
+                labels.append(cleaned)
+        body = "|".join(re.escape(label) for label in labels)
+        return re.compile(rf"(?:^|\n)\s*(?:{body})\s*(?:\n|$)")
+
+    def _visible_header_folds(self, root: Locator) -> set[str]:
+        """Folded visible column headers inside ``root``."""
+        found: set[str] = set()
+        nodes = root.get_by_role("columnheader")
+        try:
+            count = min(nodes.count(), 40)
+        except Exception:
+            return found
+        for index in range(count):
+            node = nodes.nth(index)
+            try:
+                if not node.is_visible():
+                    continue
+                raw = node.inner_text(timeout=500) or ""
+            except Exception:
+                continue
+            found.update(self._header_folds(raw))
+        found.discard("")
+        return found
+
+    def _folds_cover_headers(self, found: set[str], headers: Sequence[str] | None) -> bool:
+        """True when ``found`` includes every schema header except ``רשות``."""
+        required = self._required_header_keys(headers)
+        if not required:
+            return False
+        for header in required:
+            if not (self._header_key_folds(header) & found):
+                return False
+        return True
+
+    def _visible_data_grids(self, root: Locator) -> list[Locator]:
+        """Visible grid, table, and treegrid nodes inside ``root``."""
+        found: list[Locator] = []
+        nodes = root.locator("[role='grid'], [role='table'], [role='treegrid']")
+        try:
+            count = min(nodes.count(), 40)
+        except Exception:
+            return found
+        for index in range(count):
+            node = nodes.nth(index)
+            try:
+                if node.is_visible():
+                    found.append(node)
+            except Exception:
+                continue
+        return found
+
+    def _box_covers_tab(self, region: dict, box: dict) -> bool:
+        """True when ``region`` is a page-level ancestor of the tab."""
+        tab_bottom = box["y"] + box["height"]
+        return region["y"] < box["y"] - 120 and region["y"] + region["height"] > tab_bottom
+
+    def _tab_box_and_scope(self, tab_name: str) -> tuple[dict | None, Locator | None]:
+        """Selected tab box, and a panel scope that is not a page ancestor.
+
+        The report frame is the scope when the tab has no tighter panel.
+        """
+        frame = self._report_frame()
+        selected = self._named_control(tab_name)
+        if selected is None:
+            return None, None
+        try:
+            box = selected.bounding_box()
+        except Exception:
+            box = None
+        if box is None:
+            return None, None
+        scope: Locator = frame
+        try:
+            controls = selected.get_attribute("aria-controls") or ""
+        except Exception:
+            controls = ""
+        control_id = controls.split()[0] if controls.split() else ""
+        if not control_id:
+            return box, scope
+        safe = control_id.replace("\\", "\\\\").replace("'", "\\'")
+        panel = frame.locator(f"[id='{safe}']")
+        try:
+            if panel.count() > 0 and panel.first.is_visible():
+                region = panel.first.bounding_box()
+                if region is not None and not self._box_covers_tab(region, box):
+                    scope = panel.first
+        except Exception:
+            pass
+        return box, scope
+
+    def _visuals_under_tab(self, tab_name: str) -> list[Locator]:
+        """Visible visuals under the tab, closest first.
+
+        A container whose box covers the tab from above is skipped. The
+        report frame itself is not a visual.
+        """
+        box, scope = self._tab_box_and_scope(tab_name)
+        if box is None or scope is None:
+            return []
+        containers = scope.locator("[class*='visualContainer']")
+        try:
+            count = min(containers.count(), 40)
+        except Exception:
+            return []
+        tab_bottom = box["y"] + box["height"]
+        tab_right = box["x"] + box["width"]
+        ranked: list[tuple[float, int, Locator]] = []
+        for index in range(count):
+            node = containers.nth(index)
+            try:
+                if not node.is_visible():
+                    continue
+                region = node.bounding_box()
+            except Exception:
+                continue
+            if region is None or self._box_covers_tab(region, box):
+                continue
+            below = region["y"] >= tab_bottom - 8
+            overlaps_x = (
+                region["x"] < tab_right + 8 and region["x"] + region["width"] > box["x"] - 8
+            )
+            if below:
+                if not overlaps_x:
+                    continue
+            elif region["y"] + region["height"] < tab_bottom - 4 or not overlaps_x:
+                continue
+            ranked.append((max(0.0, region["y"] - tab_bottom), index, node))
+        ranked.sort(key=lambda item: (item[0], item[1]))
+        return [node for _, _, node in ranked]
+
+    def _node_covers_headers(self, root: Locator, headers: Sequence[str] | None) -> bool:
+        """True when visible column headers in ``root`` cover ``headers``."""
+        return self._folds_cover_headers(self._visible_header_folds(root), headers)
+
+    def _read_target_for_headers(
+        self, root: Locator, headers: Sequence[str] | None
+    ) -> Locator | None:
+        """Grid to read inside a visual that covers ``headers``.
+
+        A single child grid that covers the set is that grid. When several
+        children cover it, the smallest one is the matrix and the wrapper
+        is not. When the headers are split across children, the visual
+        itself is the read target.
+        """
+        if not self._node_covers_headers(root, headers):
+            return None
+        covering = [
+            grid
+            for grid in self._visible_data_grids(root)
+            if grid != root and self._node_covers_headers(grid, headers)
+        ]
+        best: Locator | None = None
+        best_area: float | None = None
+        for grid in covering:
+            try:
+                region = grid.bounding_box()
+            except Exception:
+                continue
+            if region is None:
+                continue
+            area = float(region["width"] * region["height"])
+            if best_area is None or area < best_area:
+                best = grid
+                best_area = area
+        if best is not None:
+            return best
+        return root
+
+    def _active_tab_root(
+        self, tab_name: str, headers: Sequence[str] | None = None
+    ) -> Locator | None:
+        """Smallest visual under the tab that shows every schema header except ``רשות``.
+
+        The report frame is not this region. A container whose top sits
+        above the tab and whose box also covers the tab is a page-level
+        ancestor and is skipped. A shared panel is not returned merely
+        because it contains a grid. Headers may be split across child
+        grids. Among visuals in the closest band under the tab, the
+        smallest one wins.
+        """
+        box, _scope = self._tab_box_and_scope(tab_name)
+        if box is None:
+            return None
+        tab_bottom = box["y"] + box["height"]
+        ranked: list[tuple[float, float, Locator]] = []
+        for node in self._visuals_under_tab(tab_name):
+            if not self._node_covers_headers(node, headers):
+                continue
+            try:
+                region = node.bounding_box()
+            except Exception:
+                continue
+            if region is None:
+                continue
+            gap = max(0.0, region["y"] - tab_bottom)
+            area = float(region["width"] * region["height"])
+            ranked.append((gap, area, node))
+        if not ranked:
+            return None
+        closest = min(item[0] for item in ranked)
+        near = [item for item in ranked if item[0] <= closest + 24]
+        near.sort(key=lambda item: item[1])
+        return near[0][2]
+
+    def _covering_grid_below_tab(
+        self, tab_name: str, headers: Sequence[str] | None
+    ) -> Locator | None:
+        """Closest covering grid below the tab when no visual container qualifies.
+
+        A grid elsewhere in the frame is not selected. The smallest grid
+        in the closest band wins, so a page-level wrapper loses.
+        """
+        box, _scope = self._tab_box_and_scope(tab_name)
+        if box is None:
+            return None
+        tab_bottom = box["y"] + box["height"]
+        tab_right = box["x"] + box["width"]
+        ranked: list[tuple[float, float, Locator]] = []
+        for grid in self._visible_data_grids(self._report_frame()):
+            if not self._node_covers_headers(grid, headers):
+                continue
+            try:
+                region = grid.bounding_box()
+            except Exception:
+                continue
+            if region is None or self._box_covers_tab(region, box):
+                continue
+            overlaps_x = (
+                region["x"] < tab_right + 8 and region["x"] + region["width"] > box["x"] - 8
+            )
+            if not overlaps_x or region["y"] + region["height"] < tab_bottom - 4:
+                continue
+            gap = max(0.0, region["y"] - tab_bottom)
+            area = float(region["width"] * region["height"])
+            ranked.append((gap, area, grid))
+        if not ranked:
+            return None
+        closest = min(item[0] for item in ranked)
+        near = [item for item in ranked if item[0] <= closest + 24]
+        near.sort(key=lambda item: item[1])
+        return near[0][2]
+
+    def _tab_has_visual(self, tab_name: str) -> bool:
+        """True when a visual sits under the tab, before its grid has painted."""
+        return bool(self._visuals_under_tab(tab_name))
+
+    def _mark_tab_visuals(self, tab_name: str) -> Locator | None:
+        """Mark visuals under the tab so a later wait stays inside them."""
+        frame = self._report_frame()
+        try:
+            frame.locator("[data-authorities-tab-visual]").evaluate_all(
+                "(els) => els.forEach((el) => el.removeAttribute('data-authorities-tab-visual'))"
+            )
+        except Exception:
+            pass
+        marked = 0
+        for node in self._visuals_under_tab(tab_name):
+            try:
+                node.evaluate("(el) => el.setAttribute('data-authorities-tab-visual', '1')")
+                marked += 1
+            except Exception:
+                continue
+        if marked == 0:
+            return None
+        return frame.locator("[data-authorities-tab-visual]")
+
+    def _await_active_tab_root(
+        self, tab_name: str, headers: Sequence[str] | None
+    ) -> Locator | None:
+        """Wait inside the page timeout for one grid under ``tab_name``.
+
+        The grid must show every schema header except ``רשות``. The report
+        frame is not scanned. One matching header does not end the wait.
+        """
+        required = self._required_header_keys(headers)
+        scope = self._mark_tab_visuals(tab_name)
+        if scope is None or not required:
+            return None
+        grid = scope.locator("[role='grid'], [role='table'], [role='treegrid']")
+        frame = self._report_frame()
+        for header in required:
+            grid = grid.filter(
+                has=frame.get_by_role("columnheader").filter(
+                    has_text=self._header_line_pattern(header)
+                )
+            )
+        try:
+            expect(grid.first).to_be_visible(timeout=self.timeout)
+        except Exception:
+            return None
+        return self._active_tab_root(tab_name, headers)
+
+    def _grid_containing_header(
+        self, header: str, root: Locator | None = None
+    ) -> Locator | None:
+        """Nearest visible grid whose column header is this label."""
+        wanted = self._header_folds(self._filter_role_name(str(header)))
+        wanted.update(self._header_folds(str(header)))
+        if not wanted:
+            return None
+        scope = root if root is not None else self._report_frame()
+        nodes = scope.get_by_role("columnheader")
+        try:
+            count = nodes.count()
+        except Exception:
+            return None
+        for index in range(min(count, 80)):
+            node = nodes.nth(index)
+            try:
+                if not node.is_visible():
+                    continue
+                raw = node.inner_text(timeout=500) or ""
+            except Exception:
+                continue
+            if not (wanted & self._header_folds(raw)):
+                continue
+            grid = node.locator(
+                "xpath=ancestor::*[@role='grid' or @role='table' or @role='treegrid'][1]"
+            )
+            try:
+                if grid.count() > 0 and grid.first.is_visible():
+                    return grid.first
+            except Exception:
+                continue
+        return None
+
+    def _distinctive_headers(self, schema: dict) -> set[str]:
+        """Folded headers that are not an identity field. A null leaf is skipped."""
+        if not isinstance(schema, dict):
+            return set()
+        identity = set(self._identity_keys(schema))
+        found: set[str] = set()
+        for key, value in schema.items():
+            if key in identity or value is None:
+                continue
+            if key in {"type", "title", "tab_name", "active_tab"}:
+                continue
+            found.update(self._header_folds(str(key)))
+            found.update(self._header_folds(self._filter_role_name(str(key))))
+        found.discard("")
+        return found
+
+    def _header_candidate_texts(self, root: Locator) -> list[str]:
+        """Header texts inside ``root``, including a group header above the body."""
+        try:
+            texts = root.evaluate(
+                """(el) => {
+                  const plain = (value) => (value || '')
+                    .replace(/[\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]/g, '')
+                    .replace(/\\s+/g, ' ')
+                    .trim();
+                  const out = [];
+                  const push = (value) => {
+                    const text = plain(value).split('\\n')[0];
+                    if (!text || text.length > 80 || out.includes(text)) return;
+                    out.push(text);
+                  };
+                  const box = el.getBoundingClientRect();
+                  const host = el.closest("[class*='visualContainer']") || el;
+                  for (const node of host.querySelectorAll('*')) {
+                    const role = node.getAttribute('role') || '';
+                    if (role === 'gridcell' || role === 'cell' || role === 'rowheader') continue;
+                    const rect = node.getBoundingClientRect();
+                    if (rect.width < 4 || rect.height < 4 || rect.height > 120) continue;
+                    const above = rect.bottom >= box.top - 80 && rect.top <= box.top + 64;
+                    const overlaps = rect.right >= box.left - 8 && rect.left <= box.right + 8;
+                    if (!above || !overlaps) continue;
+                    const labelled = node.hasAttribute('aria-label') || node.hasAttribute('title');
+                    if (role !== 'columnheader' && !labelled && rect.top > box.top + 64) continue;
+                    push(node.getAttribute('aria-label'));
+                    push(node.getAttribute('title'));
+                    if (role === 'columnheader' || rect.top <= box.top + 64) push(node.innerText);
+                  }
+                  return out.slice(0, 80);
+                }"""
+            )
+        except Exception:
+            return []
+        if not isinstance(texts, list):
+            return []
+        return [str(item) for item in texts if item]
+
+    def _grid_matches_distinctive(self, grid: Locator, wanted: set[str]) -> bool:
+        """True when this grid shows one non-identity header."""
+        for text in self._header_candidate_texts(grid):
+            if wanted & self._header_folds(text):
+                return True
+        return False
+
+    def _mark_header_visual(self, schema: dict) -> Locator | None:
+        """Mark the visual that contains one distinctive header.
+
+        The header may sit above the grid role. A container that holds
+        several grids is skipped, so a page-level ancestor cannot select
+        the compliance table.
+        """
+        frame = self._report_frame()
+        try:
+            frame.locator("[data-authorities-header-visual]").evaluate_all(
+                "(els) => els.forEach((el) => el.removeAttribute('data-authorities-header-visual'))"
+            )
+        except Exception:
+            pass
+        identity = set(self._identity_keys(schema))
+        labels: list[str] = []
+        for key, value in schema.items():
+            if key in identity or value is None:
+                continue
+            if key in {"type", "title", "tab_name", "active_tab"}:
+                continue
+            label = self._filter_role_name(str(key))
+            if label and label not in labels:
+                labels.append(label)
+        for label in labels:
+            nodes = frame.get_by_text(label, exact=False)
+            try:
+                count = min(nodes.count(), 8)
+            except Exception:
+                continue
+            for index in range(count):
+                node = nodes.nth(index)
+                try:
+                    if not node.is_visible():
+                        continue
+                    shown = _fold_quotes(node.inner_text(timeout=500) or "")
+                except Exception:
+                    continue
+                if shown and len(shown) > len(label) + 24:
+                    continue
+                if shown and not (self._header_folds(shown) & self._header_folds(label)):
+                    continue
+                try:
+                    marked = node.evaluate(
+                        """(el) => {
+                          document.querySelectorAll('[data-authorities-header-visual]').forEach((node) => {
+                            node.removeAttribute('data-authorities-header-visual');
+                          });
+                          const mark = (target) => {
+                            target.setAttribute('data-authorities-header-visual', '1');
+                            return true;
+                          };
+                          const gridsOf = (host) => host.querySelectorAll(
+                            "[role='grid'], [role='table'], [role='treegrid']"
+                          );
+                          let parent = el;
+                          while (parent) {
+                            const cls = parent.className ? String(parent.className) : '';
+                            if (cls.includes('visualContainer')) {
+                              const grids = gridsOf(parent);
+                              if (grids.length === 1) return mark(grids[0]);
+                            }
+                            parent = parent.parentElement;
+                          }
+                          const grid = el.closest(
+                            "[role='grid'], [role='table'], [role='treegrid']"
+                          );
+                          if (grid) return mark(grid);
+                          parent = el;
+                          while (parent) {
+                            const cls = parent.className ? String(parent.className) : '';
+                            if (cls.includes('visualContainer')) {
+                              if (parent.querySelector("[class*='pivotTableCell'], [role='row']")) {
+                                return mark(parent);
+                              }
+                            }
+                            parent = parent.parentElement;
+                          }
+                          return false;
+                        }"""
+                    )
+                except Exception:
+                    marked = False
+                if not marked:
+                    continue
+                chosen = frame.locator("[data-authorities-header-visual='1']")
+                try:
+                    if chosen.count() > 0 and chosen.first.is_visible():
+                        return chosen.first
+                except Exception:
+                    continue
+        return None
+
+    def _visual_for_headers(self, schema: dict) -> Locator | None:
+        """Grid whose headers include a non-identity schema column.
+
+        A grid that only shares an identity field such as ``רשות`` is not
+        eligible. One matching header is enough, including a group header
+        in the top band that is not ``role=columnheader``.
+        """
+        wanted = self._distinctive_headers(schema)
+        if not wanted:
+            return None
+        frame = self._report_frame()
+        marked = self._mark_header_visual(schema)
+        if marked is not None:
+            return marked
+        for role in ("grid", "table", "treegrid"):
+            nodes = frame.get_by_role(role)
+            try:
+                count = min(nodes.count(), 40)
+            except Exception:
+                continue
+            for index in range(count):
+                grid = nodes.nth(index)
+                try:
+                    if not grid.is_visible():
+                        continue
+                except Exception:
+                    continue
+                if self._grid_matches_distinctive(grid, wanted):
+                    return grid
+        return None
+
+    def _schema_key_for_header(self, label: str, schema: dict) -> str:
+        """Schema key whose folded header equals ``label``."""
+        folds = self._header_folds(label)
+        if not folds or not isinstance(schema, dict):
+            return ""
+        for key, value in schema.items():
+            if isinstance(value, (dict, list)):
+                continue
+            if key in {"type", "title", "tab_name", "active_tab"}:
+                continue
+            key_folds = self._header_folds(str(key)) | self._header_folds(
+                self._filter_role_name(str(key))
+            )
+            if folds & key_folds:
+                return str(key)
+        return ""
+
+    def _read_header_viewport(self, visual: Locator, schema: dict) -> list[dict]:
+        """One viewport. The row header is the identity, not the first measure."""
+        try:
+            payload = visual.evaluate(
+                """(el) => {
+                  const plain = (value) => (value || '')
+                    .replace(/[\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]/g, '')
+                    .replace(/\\s+/g, ' ')
+                    .trim();
+                  const textOf = (node) => {
+                    const bits = [
+                      node.getAttribute('title'),
+                      node.getAttribute('aria-label'),
+                      node.innerText
+                    ];
+                    let best = '';
+                    for (const bit of bits) {
+                      const line = plain(bit).split('\\n')[0];
+                      if (line.length > best.length && line.length <= 120) best = line;
+                    }
+                    return best;
+                  };
+                  const headers = [...el.querySelectorAll("[role='columnheader']")]
+                    .filter((node) => {
+                      const rect = node.getBoundingClientRect();
+                      return rect.width > 4 && rect.height > 4;
+                    })
+                    .map(textOf);
+                  const body = [];
+                  for (const row of el.querySelectorAll("[role='row']")) {
+                    if (row.querySelector("[role='columnheader']")) continue;
+                    const rowHeaders = [...row.querySelectorAll("[role='rowheader']")]
+                      .map(textOf)
+                      .filter(Boolean);
+                    const cells = [...row.querySelectorAll("[role='gridcell'], [role='cell']")]
+                      .map(textOf);
+                    if (rowHeaders.length || cells.some(Boolean)) {
+                      body.push({ rowHeaders, cells, headers });
+                    }
+                  }
+                  if (body.length) return body;
+                  const pivot = [...el.querySelectorAll("[class*='pivotTableCell']")];
+                  const bands = new Map();
+                  for (const node of pivot) {
+                    const rect = node.getBoundingClientRect();
+                    if (rect.width < 8 || rect.height < 8) continue;
+                    const top = Math.round(rect.top / 4) * 4;
+                    if (!bands.has(top)) bands.set(top, []);
+                    bands.get(top).push({ x: rect.left, text: textOf(node) });
+                  }
+                  return [...bands.entries()]
+                    .sort((a, b) => a[0] - b[0])
+                    .map((entry) => entry[1].sort((a, b) => a.x - b.x).map((cell) => cell.text));
+                }"""
+            )
+        except Exception:
+            return []
+        if not isinstance(payload, list) or not payload:
+            return []
+        id_keys = self._identity_keys(schema)
+        id_key = id_keys[0] if id_keys else ""
+        distinctive = [
+            key
+            for key, value in schema.items()
+            if key not in set(id_keys)
+            and value is not None
+            and key not in {"type", "title", "tab_name", "active_tab"}
+        ]
+        found: list[dict] = []
+        if payload and isinstance(payload[0], dict):
+            for item in payload:
+                built: dict[str, str] = {}
+                row_headers = item.get("rowHeaders") or []
+                cells = item.get("cells") or []
+                headers = list(item.get("headers") or [])
+                if row_headers and id_key:
+                    built[id_key] = _plain(row_headers[0])
+                if headers and id_key:
+                    first_key = self._schema_key_for_header(str(headers[0]), schema)
+                    if first_key == id_key:
+                        headers = headers[1:]
+                for index, cell in enumerate(cells):
+                    label = headers[index] if index < len(headers) else ""
+                    key = self._schema_key_for_header(str(label), schema)
+                    if not key and len(cells) == 1 and len(distinctive) == 1:
+                        key = distinctive[0]
+                    if key and key != id_key and key not in built:
+                        built[key] = _plain(cell)
+                if any(_plain(value) for value in built.values()):
+                    found.append(self._align_record(built, schema))
+            return found
+        header_index = None
+        for index, line in enumerate(payload):
+            if not isinstance(line, list):
+                continue
+            folded = set()
+            for cell in line:
+                folded.update(self._header_folds(str(cell)))
+            if folded & self._distinctive_headers(schema):
+                header_index = index
+                break
+        if header_index is None:
+            return []
+        headers = [str(cell) for cell in payload[header_index]]
+        for line in payload[header_index + 1 :]:
+            if not isinstance(line, list):
+                continue
+            built = {}
+            offset = 0
+            if line and id_key and not _measure_text(str(line[0])):
+                built[id_key] = _plain(line[0])
+                offset = 1
+            values = line[offset:]
+            measure_headers = headers[offset:] if offset else headers
+            if headers and id_key and self._schema_key_for_header(headers[0], schema) == id_key:
+                measure_headers = headers[1:]
+            for index, cell in enumerate(values):
+                label = measure_headers[index] if index < len(measure_headers) else ""
+                key = self._schema_key_for_header(str(label), schema)
+                if not key and len(values) == 1 and len(distinctive) == 1:
+                    key = distinctive[0]
+                if key and key != id_key and key not in built:
+                    built[key] = _plain(cell)
+            if any(_plain(value) for value in built.values()):
+                found.append(self._align_record(built, schema))
+        return found
+
+    def _read_header_rows(self, visual: Locator, schema: dict) -> list[dict]:
+        """Body rows of ``visual``. A single body row is kept."""
+        id_keys = self._identity_keys(schema)
+        id_key = id_keys[0] if id_keys else ""
+
+        def read_view(current: Locator) -> list[dict]:
+            return self._read_header_viewport(current, schema)
+
+        try:
+            visual.scroll_into_view_if_needed(timeout=self.timeout)
+        except Exception:
+            pass
+        return collect_virtualized_rows(
+            visual,
+            read_view,
+            lambda row: _plain(row.get(id_key, ""))
+            or "\x1f".join(str(value) for value in row.values()),
+            timeout_ms=self.timeout,
+        )
+
+    def _grid_for_headers(
+        self, headers: Sequence[str], root: Locator | None = None
+    ) -> Locator | None:
+        """Visible grid that carries these folded headers.
+
+        A label shared by several tables, such as ``רשות``, is not enough.
+        A longer header picks its own grid first. ``root`` limits the
+        search to one tab region. The report frame is used when it is absent.
+        """
+        for header in sorted(headers, key=lambda item: len(str(item)), reverse=True):
+            if str(header) in {"רשות"}:
+                continue
+            grid = self._grid_containing_header(header, root=root)
+            if grid is not None:
+                return grid
         wanted = set()
         for header in headers:
             wanted.add(_fold_header(str(header)))
@@ -7465,14 +9061,16 @@ class AuthoritiesStatusPage(ReportShell):
         wanted.discard("")
         if not wanted:
             return None
-        frame = self._report_frame()
+        scope = root if root is not None else self._report_frame()
+        best = None
+        best_score = 0
         for role in ("grid", "table", "treegrid"):
-            nodes = frame.get_by_role(role)
+            nodes = scope.get_by_role(role)
             try:
                 count = nodes.count()
             except Exception:
                 continue
-            for index in range(min(count, 12)):
+            for index in range(min(count, 40)):
                 grid = nodes.nth(index)
                 try:
                     if not grid.is_visible():
@@ -7493,9 +9091,15 @@ class AuthoritiesStatusPage(ReportShell):
                     first = raw.splitlines()[0] if raw.splitlines() else raw
                     found.add(_fold_header(first))
                     found.add(_loose_header(first))
-                if wanted & found:
-                    return grid
-        return None
+                    joined = _fold_header(_join_cell(raw))
+                    if joined:
+                        found.add(joined)
+                        found.add(_loose_header(joined))
+                score = len(wanted & found)
+                if score > best_score:
+                    best = grid
+                    best_score = score
+        return best
 
     def _menu_host(self) -> Locator:
         """A grid, else the largest plot, to open Show as a table."""
@@ -7590,6 +9194,53 @@ class AuthoritiesStatusPage(ReportShell):
         """True when the row carries a detail identity rather than a totals line."""
         aligned = self._align_record(row, {key: "" for key in self._identity_keys(schema)})
         return any(_plain(aligned.get(key, "")) for key in self._identity_keys(schema))
+
+    def _measure_keys(self, schema: dict) -> list[str]:
+        """Schema columns that are neither identity nor a null leaf."""
+        if not isinstance(schema, dict):
+            return []
+        identity = set(self._identity_keys(schema))
+        return [
+            str(key)
+            for key, value in schema.items()
+            if key not in identity
+            and value is not None
+            and key not in {"type", "title", "tab_name", "active_tab"}
+        ]
+
+    def _rows_carry_measure(self, rows: list, schema: dict) -> bool:
+        """True when one row aligns onto a non-empty distinctive measure."""
+        keys = self._measure_keys(schema)
+        if not keys:
+            return bool(rows)
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            aligned = self._align_record(row, schema)
+            if any(_plain(aligned.get(key, "")) for key in keys):
+                return True
+        return False
+
+    def _rows_with_measure(self, rows: list, schema: dict) -> list[dict]:
+        """Export rows that carry the distinctive measure.
+
+        A row header kept as ``_label`` is copied onto the identity key.
+        A grid that only shares ``רשות`` is dropped.
+        """
+        if not isinstance(schema, dict):
+            return [row for row in rows if isinstance(row, dict)]
+        identity = self._identity_keys(schema)
+        identity_key = identity[0] if identity else ""
+        promoted: list[dict] = []
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            item = dict(row)
+            label = _plain(item.get("_label", ""))
+            if identity_key and label and not self._row_is_detail(item, schema):
+                item[identity_key] = label
+            promoted.append(item)
+        return [row for row in promoted if self._rows_carry_measure([row], schema)]
 
     def _read_pivot_rows(self, schema: dict) -> list[dict]:
         """Rows of a Power BI table whose cells are not ``columnheader`` roles.
@@ -9002,6 +10653,655 @@ class AuthoritiesStatusPage(ReportShell):
             rows.append({label_key: label, value_key: "0"})
         return rows
 
+    def _describe_tab_visuals(self, tab_name: str) -> str:
+        """Column headers and visuals under the tab when the header raise fires.
+
+        The string is diagnostic only. It does not click or choose a grid.
+        """
+        parts: list[str] = []
+        header_budget = 12
+        for visual in self._visuals_under_tab(tab_name)[:8]:
+            has_grid = False
+            for role in ("grid", "table", "treegrid"):
+                nodes = visual.get_by_role(role)
+                try:
+                    count = min(nodes.count(), 4)
+                except Exception:
+                    continue
+                for index in range(count):
+                    try:
+                        if nodes.nth(index).is_visible():
+                            has_grid = True
+                            break
+                    except Exception:
+                        continue
+                if has_grid:
+                    break
+            headers: list[str] = []
+            if header_budget > 0:
+                header_nodes = visual.get_by_role("columnheader")
+                try:
+                    header_count = min(header_nodes.count(), header_budget)
+                except Exception:
+                    header_count = 0
+                for index in range(header_count):
+                    try:
+                        node = header_nodes.nth(index)
+                        if not node.is_visible():
+                            continue
+                        raw = node.inner_text(timeout=300) or ""
+                    except Exception:
+                        continue
+                    first = raw.splitlines()[0].strip() if raw.splitlines() else raw.strip()
+                    if not first:
+                        continue
+                    headers.append(first)
+                    header_budget -= 1
+                    if header_budget <= 0:
+                        break
+            parts.append(f"grid={has_grid}, headers={headers}")
+        return "; ".join(parts)
+
+    def _schema_is_gap(self, schema: dict) -> bool:
+        """True for the gap-reasons schema, which has both gap columns."""
+        return (
+            isinstance(schema, dict)
+            and "פער" in schema
+            and "פער_מופיע" in schema
+        )
+
+    def _column_header_labels(self, root: Locator, limit: int = 12) -> list[str]:
+        """Visible column-header texts on ``root``, first line only."""
+        labels: list[str] = []
+        nodes = root.get_by_role("columnheader")
+        try:
+            count = min(nodes.count(), max(limit, 1))
+        except Exception:
+            return labels
+        for index in range(count):
+            try:
+                node = nodes.nth(index)
+                if not node.is_visible():
+                    continue
+                raw = node.inner_text(timeout=300) or ""
+            except Exception:
+                continue
+            first = raw.splitlines()[0].strip() if raw.splitlines() else raw.strip()
+            if not first or first in labels:
+                continue
+            labels.append(first)
+            if len(labels) >= limit:
+                break
+        return labels
+
+    def _split_grid_for_distinctive(self, wanted: set[str]) -> Locator | None:
+        """Lower visible grid in the open report view that exposes ``wanted``.
+
+        The search uses the same frames as the Back to report control.
+        A visual under the tab title is not this grid.
+        """
+        if not wanted:
+            return None
+        best: Locator | None = None
+        best_y = -1.0
+        for root in self._export_search_roots():
+            for role in ("grid", "table", "treegrid"):
+                nodes = root.get_by_role(role)
+                try:
+                    count = min(nodes.count(), 12)
+                except Exception:
+                    continue
+                for index in range(count):
+                    candidate = nodes.nth(index)
+                    try:
+                        if not candidate.is_visible():
+                            continue
+                        box = candidate.bounding_box()
+                    except Exception:
+                        continue
+                    if box is None or not self._grid_matches_distinctive(candidate, wanted):
+                        continue
+                    if best is None or box["y"] > best_y:
+                        best = candidate
+                        best_y = box["y"]
+        return best
+
+    def _await_split_grid(self, wanted: set[str]) -> Locator | None:
+        """Split grid once Show as a table has painted its column header."""
+        found = self._split_grid_for_distinctive(wanted)
+        if found is not None or not wanted:
+            return found
+        labels: list[str] = []
+        for label in sorted(wanted):
+            if not label:
+                continue
+            spaced = label.replace("_", " ")
+            for text in (label, spaced):
+                if text not in labels:
+                    labels.append(text)
+        pattern = re.compile("|".join(re.escape(label) for label in labels))
+        deadline = time.monotonic() + (self.timeout / 1000)
+        while time.monotonic() < deadline:
+            found = self._split_grid_for_distinctive(wanted)
+            if found is not None:
+                return found
+            remaining = int((deadline - time.monotonic()) * 1000)
+            if remaining <= 0:
+                break
+            for root in self._export_search_roots():
+                slice_ms = min(remaining, 1000)
+                try:
+                    root.get_by_role("columnheader").filter(has_text=pattern).first.wait_for(
+                        state="visible", timeout=slice_ms
+                    )
+                except Exception:
+                    remaining = int((deadline - time.monotonic()) * 1000)
+                    if remaining <= 0:
+                        break
+                    continue
+                break
+        return self._split_grid_for_distinctive(wanted)
+
+    def _open_view_column_headers(self, limit: int = 12) -> list[str]:
+        """Column headers visible while Show as a table is still open."""
+        found: list[str] = []
+        for root in self._export_search_roots():
+            for label in self._column_header_labels(root, limit=limit):
+                if label in found:
+                    continue
+                found.append(label)
+                if len(found) >= limit:
+                    return found
+        return found
+
+    def _frame_grid_covering_headers(self, headers: Sequence[str] | None) -> Locator | None:
+        """Smallest visible frame grid that shows every required header.
+
+        A grid with no column headers does not qualify. One shared header
+        is not enough.
+        """
+        best: Locator | None = None
+        best_area: float | None = None
+        for grid in self._visible_data_grids(self._report_frame()):
+            if not self._column_header_labels(grid):
+                continue
+            if not self._node_covers_headers(grid, headers):
+                continue
+            try:
+                region = grid.bounding_box()
+            except Exception:
+                continue
+            if region is None:
+                continue
+            area = float(region["width"] * region["height"])
+            if best_area is None or area < best_area:
+                best = grid
+                best_area = area
+        return best
+
+    def _nearest_grid_under_tab(self, tab_name: str) -> Locator | None:
+        """Closest visible grid under the tab, even when its headers do not match."""
+        for visual in self._visuals_under_tab(tab_name):
+            grids = self._visible_data_grids(visual)
+            if grids:
+                return grids[0]
+        box, _scope = self._tab_box_and_scope(tab_name)
+        if box is None:
+            return None
+        tab_bottom = box["y"] + box["height"]
+        best: Locator | None = None
+        best_gap: float | None = None
+        for grid in self._visible_data_grids(self._report_frame()):
+            try:
+                region = grid.bounding_box()
+            except Exception:
+                continue
+            if region is None or self._box_covers_tab(region, box):
+                continue
+            if region["y"] + region["height"] < tab_bottom - 4:
+                continue
+            gap = max(0.0, region["y"] - tab_bottom)
+            if best_gap is None or gap < best_gap:
+                best = grid
+                best_gap = gap
+        return best
+
+    def _identity_row_text(self, grid: Locator, identity: str) -> str:
+        """Cell text of the visible row that carries ``identity``."""
+        rows = self._read_screen3_visible(grid, matrix=True)
+        if not rows:
+            rows = self._read_screen3_visible(grid, matrix=False)
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            blob = " | ".join(f"{key}={value}" for key, value in row.items())
+            if identity in blob:
+                return blob
+        return ""
+
+    def _gap_mismatch_text(self, tab_name: str, grid: Locator | None) -> str:
+        """Headers and the gap identity row when the chosen grid is not the gap matrix."""
+        headers: list[str] = []
+        sample = ""
+        if grid is not None:
+            headers = self._column_header_labels(grid)
+            sample = self._identity_row_text(grid, "סיום לימודים")
+        return (
+            f"{tab_name}.table_data: gap grid mismatch "
+            f"(headers={headers}, row={sample}, chart={getattr(self, '_gap_chart_debug', '')})"
+        )
+
+    def _visuals_opening_below_tab(self, tab_name: str) -> list[Locator]:
+        """Visuals whose top sits at or below the tab, closest and smallest first.
+
+        ``_visuals_under_tab`` can be empty when the tab panel does not
+        contain the chart. Page-sized ancestors and visuals that start
+        above the tab are skipped.
+        """
+        found = self._visuals_under_tab(tab_name)
+        if found:
+            return found
+        box, _scope = self._tab_box_and_scope(tab_name)
+        if box is None:
+            return []
+        containers = self._report_frame().locator(
+            "[class*='visualContainer'], [class*='visual-container'], [class*='visualWrapper']"
+        )
+        try:
+            count = min(containers.count(), 40)
+        except Exception:
+            return []
+        tab_bottom = box["y"] + box["height"]
+        tab_right = box["x"] + box["width"]
+        ranked: list[tuple[float, float, int, Locator]] = []
+        for index in range(count):
+            node = containers.nth(index)
+            try:
+                if not node.is_visible():
+                    continue
+                region = node.bounding_box()
+            except Exception:
+                continue
+            if region is None or region["height"] > 640 or region["height"] < 40:
+                continue
+            if region["y"] + region["height"] < tab_bottom + 8:
+                continue
+            if region["y"] < box["y"] - 220:
+                continue
+            overlaps_x = (
+                region["x"] < tab_right + 80 and region["x"] + region["width"] > box["x"] - 80
+            )
+            if not overlaps_x:
+                continue
+            gap = abs((region["y"] + region["height"] / 2) - (tab_bottom + 80))
+            area = float(region["width"] * region["height"])
+            ranked.append((gap, area, index, node))
+        ranked.sort(key=lambda item: (item[0], item[1]))
+        return [node for _, _, _, node in ranked]
+
+    def _read_gap_column_chart(self, tab_name: str, schema: dict) -> list[dict]:
+        """Category values painted as columns under the gap tab.
+
+        The tab shows a column chart, not a matrix. The measure is the bar
+        height against the axis on that visual. Summary cards and another
+        tab's grid are not read. A missing number is not stored as zero.
+        """
+        identities = self._identity_keys(schema)
+        if len(identities) != 1:
+            return []
+        label_key = identities[0]
+        value_key = next(
+            (
+                key
+                for key in schema
+                if key != label_key and key not in {"type", "title", "tab_name"}
+            ),
+            "",
+        )
+        if not value_key:
+            return []
+        notes: list[str] = []
+        visuals = self._visuals_opening_below_tab(tab_name)
+        for visual in visuals:
+            pairs = self._column_pairs_in_visual(visual)
+            if not pairs:
+                continue
+            notes.append(", ".join(f"{label}={value}" for label, value in pairs[:12]))
+            self._gap_chart_debug = "; ".join(notes)
+            return [{label_key: label, value_key: value} for label, value in pairs]
+        band = self._column_band_below_tab(tab_name)
+        pairs = self._pairs_from_column_payload(band) if isinstance(band, dict) else []
+        if pairs:
+            self._gap_chart_debug = ", ".join(f"{label}={value}" for label, value in pairs[:12])
+            return [{label_key: label, value_key: value} for label, value in pairs]
+        sample = ""
+        bar_count = 0
+        if isinstance(band, dict):
+            bar_count = len(band.get("bars") or [])
+            bits = []
+            for item in band.get("texts") or []:
+                if isinstance(item, dict) and item.get("text"):
+                    bits.append(str(item["text"]))
+                if len(bits) >= 8:
+                    break
+            sample = "|".join(bits)
+        self._gap_chart_debug = (
+            self._describe_gap_chart(tab_name, visuals)
+            + f" band_bars={bar_count} sample={sample}"
+        )
+        return []
+
+    def _column_band_below_tab(self, tab_name: str) -> dict | None:
+        """Texts and bars in the strip directly under the gap tab title."""
+        try:
+            payload = self._report_content_frame().evaluate(
+                """(tabName) => {
+                  const plain = (value) => (value || '')
+                    .replace(/[\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]/g, '')
+                    .replace(/[\\u200b\\u200c\\u200d\\u2060\\ufeff\\u00ad]/g, '')
+                    .replace(/\\s+/g, ' ')
+                    .trim();
+                  const wanted = plain(tabName);
+                  let tab = null;
+                  for (const el of document.querySelectorAll('button, [role="tab"], [role="button"], span, div')) {
+                    if (el.childElementCount > 2) continue;
+                    const text = plain(el.innerText || el.textContent || '');
+                    if (text !== wanted) continue;
+                    const rect = el.getBoundingClientRect();
+                    if (rect.width < 24 || rect.height < 8 || rect.height > 48) continue;
+                    tab = rect;
+                    break;
+                  }
+                  if (!tab) return null;
+                  const top = tab.bottom + 4;
+                  const bottom = tab.bottom + 360;
+                  const left = tab.left - 320;
+                  const right = tab.right + 320;
+                  const inside = (rect) => {
+                    const x = rect.left + rect.width / 2;
+                    const y = rect.top + rect.height / 2;
+                    return x >= left && x <= right && y >= top && y <= bottom;
+                  };
+                  const texts = [];
+                  const bars = [];
+                  for (const node of document.querySelectorAll('text, tspan, span, div, [aria-label]')) {
+                    const rect = node.getBoundingClientRect();
+                    if (!inside(rect)) continue;
+                    const aria = node.getAttribute && node.getAttribute('aria-label');
+                    const text = plain(aria || (node.childElementCount ? '' : node.textContent)).split('\\n')[0];
+                    if (!text || text.length > 80 || texts.length >= 200) continue;
+                    texts.push({ text, x: rect.left + rect.width / 2, y: rect.top, bottom: rect.bottom });
+                  }
+                  for (const node of document.querySelectorAll('rect, path')) {
+                    const rect = node.getBoundingClientRect();
+                    if (!inside(rect)) continue;
+                    if (rect.width < 6 || rect.width > 160 || rect.height < 1 || rect.height > 320) continue;
+                    if (bars.length >= 80) break;
+                    bars.push({
+                      x: rect.left + rect.width / 2,
+                      top: rect.top,
+                      bottom: rect.bottom,
+                      h: rect.height,
+                      aria: plain((node.getAttribute('aria-label') || '') + ' ' + (node.getAttribute('title') || ''))
+                    });
+                  }
+                  return { texts, bars, top, bottom, left, width: right - left, height: bottom - top };
+                }""",
+                tab_name,
+            )
+        except Exception:
+            return None
+        return payload if isinstance(payload, dict) else None
+
+    def _column_pairs_in_visual(self, visual: Locator) -> list[tuple[str, str]]:
+        """Hebrew category and bar value inside one visual."""
+        try:
+            payload = visual.evaluate(
+                """(el) => {
+                  const plain = (value) => (value || '')
+                    .replace(/[\\u200e\\u200f\\u202a-\\u202e\\u2066-\\u2069]/g, '')
+                    .replace(/[\\u200b\\u200c\\u200d\\u2060\\ufeff\\u00ad]/g, '')
+                    .replace(/\\s+/g, ' ')
+                    .trim();
+                  const box = el.getBoundingClientRect();
+                  if (box.width < 120 || box.height < 80) return null;
+                  const texts = [];
+                  const pushText = (text, rect) => {
+                    if (texts.length >= 200) return;
+                    if (!text || text.length > 80) return;
+                    if (rect.width < 2 || rect.height < 2) return;
+                    if (rect.bottom < box.top || rect.top > box.bottom) return;
+                    texts.push({
+                      text,
+                      x: rect.left + rect.width / 2,
+                      y: rect.top,
+                      bottom: rect.bottom
+                    });
+                  };
+                  for (const node of el.querySelectorAll('text, tspan, span, div, [aria-label], [title]')) {
+                    const rect = node.getBoundingClientRect();
+                    const aria = node.getAttribute && (node.getAttribute('aria-label') || node.getAttribute('title'));
+                    if (aria) pushText(plain(aria).split('\\n')[0], rect);
+                    if (node.childElementCount === 0) pushText(plain(node.textContent).split('\\n')[0], rect);
+                  }
+                  const pushBar = (rect, aria) => {
+                    if (rect.width < 6 || rect.width > box.width * 0.45) return;
+                    if (rect.height < 1 || rect.height > box.height * 0.92) return;
+                    if (rect.bottom < box.top + 8 || rect.top > box.bottom - 8) return;
+                    bars.push({
+                      x: rect.left + rect.width / 2,
+                      top: rect.top,
+                      bottom: rect.bottom,
+                      h: rect.height,
+                      aria: plain(aria)
+                    });
+                  };
+                  const bars = [];
+                  for (const node of el.querySelectorAll('rect, path')) {
+                    pushBar(
+                      node.getBoundingClientRect(),
+                      (node.getAttribute('aria-label') || '') + ' ' + (node.getAttribute('title') || '')
+                    );
+                  }
+                  if (!bars.length) {
+                    for (const node of el.querySelectorAll('div')) {
+                      const style = window.getComputedStyle(node);
+                      const bg = style.backgroundColor || '';
+                      if (!bg || bg === 'transparent' || bg === 'rgba(0, 0, 0, 0)') continue;
+                      pushBar(node.getBoundingClientRect(), node.getAttribute('aria-label') || '');
+                    }
+                  }
+                  return {
+                    texts,
+                    bars,
+                    top: box.top,
+                    bottom: box.bottom,
+                    left: box.left,
+                    width: box.width,
+                    height: box.height
+                  };
+                }"""
+            )
+        except Exception:
+            return []
+        if not isinstance(payload, dict):
+            return []
+        return self._pairs_from_column_payload(payload)
+
+    def _describe_gap_chart(self, tab_name: str, visuals: list) -> str:
+        """Short inventory when the gap chart did not yield rows."""
+        box, _scope = self._tab_box_and_scope(tab_name)
+        tab = "none"
+        if box:
+            tab = f"y={int(box['y'])},h={int(box['height'])},x={int(box['x'])}"
+        samples: list[str] = []
+        if not visuals:
+            containers = self._report_frame().locator(
+                "[class*='visualContainer'], [class*='visual-container'], [class*='visualWrapper']"
+            )
+            try:
+                count = min(containers.count(), 8)
+            except Exception:
+                count = 0
+            samples.append(f"frame={count}")
+            for index in range(count):
+                node = containers.nth(index)
+                try:
+                    if not node.is_visible():
+                        continue
+                    region = node.bounding_box()
+                except Exception:
+                    continue
+                if not region:
+                    continue
+                samples.append(
+                    f"y={int(region['y'])},h={int(region['height'])},w={int(region['width'])}"
+                )
+        for visual in visuals[:3]:
+            try:
+                sample = visual.evaluate(
+                    """(el) => {
+                      const plain = (value) => (value || '').replace(/\\s+/g, ' ').trim();
+                      const bits = [];
+                      for (const node of el.querySelectorAll('text, tspan, span, div, [aria-label]')) {
+                        const aria = node.getAttribute && node.getAttribute('aria-label');
+                        const text = plain(aria || (node.childElementCount ? '' : node.textContent)).split('\\n')[0];
+                        if (!text || text.length > 40 || bits.includes(text)) continue;
+                        bits.push(text);
+                        if (bits.length >= 8) break;
+                      }
+                      return bits.join('|') + ' rects=' + el.querySelectorAll('rect').length;
+                    }"""
+                )
+            except Exception as exc:
+                sample = type(exc).__name__
+            samples.append(str(sample)[:180])
+        return f"under={len(visuals)} tab={tab} " + " || ".join(samples)
+
+    def _pairs_from_column_payload(self, payload: dict) -> list[tuple[str, str]]:
+        """Map axis labels to the column above them."""
+        texts = payload.get("texts") if isinstance(payload.get("texts"), list) else []
+        bars = payload.get("bars") if isinstance(payload.get("bars"), list) else []
+        try:
+            top = float(payload.get("top"))
+            height = float(payload.get("height"))
+            left = float(payload.get("left"))
+            width = float(payload.get("width"))
+        except (TypeError, ValueError):
+            return []
+        if height <= 0:
+            return []
+        valued = re.compile(r"^(?P<label>.+?)\s+(?P<num>-?\d+(?:\.\d+)?)$")
+        named: list[tuple[str, str]] = []
+        seen_named: set[str] = set()
+        sources = list(bars)
+        for item in texts:
+            if isinstance(item, dict):
+                sources.append({"aria": item.get("text", "")})
+        for source in sources:
+            if not isinstance(source, dict):
+                continue
+            match = valued.match(_plain(source.get("aria", source.get("text", ""))).strip(" .:"))
+            if match is None or not _HEBREW.search(match.group("label")):
+                continue
+            label = match.group("label").strip(" .:")
+            if label in {"כל הרשויות", "שינוי מגמה חיובי"} or label in seen_named:
+                continue
+            seen_named.add(label)
+            named.append((label, match.group("num")))
+        if len(named) >= 2:
+            return named
+        if not bars:
+            return named
+        axis: list[tuple[float, float]] = []
+        for item in texts:
+            if not isinstance(item, dict):
+                continue
+            text = _plain(item.get("text", ""))
+            if not _measure_text(text):
+                continue
+            try:
+                x = float(item.get("x"))
+                y = float(item.get("y"))
+                number = float(text.replace(",", ""))
+            except (TypeError, ValueError):
+                continue
+            if x > left + width * 0.35:
+                continue
+            axis.append((y, number))
+        if not axis:
+            return []
+        axis.sort(key=lambda item: item[0])
+        max_y, max_value = axis[0]
+        zero_y = next((y for y, number in axis if number == 0), top + height * 0.75)
+        span = zero_y - max_y
+        if span < 8:
+            return []
+        floor = top + height * 0.55
+        fragments: list[dict] = []
+        for item in texts:
+            if not isinstance(item, dict):
+                continue
+            text = _plain(item.get("text", "")).strip(" .:")
+            if not text or not _HEBREW.search(text) or _measure_text(text):
+                continue
+            if text in {"כל הרשויות", "שינוי מגמה חיובי"}:
+                continue
+            try:
+                y = float(item.get("y"))
+                x = float(item.get("x"))
+            except (TypeError, ValueError):
+                continue
+            if y < floor:
+                continue
+            fragments.append({"text": text, "x": x, "y": y})
+        groups: list[dict] = []
+        for item in fragments:
+            placed = False
+            for group in groups:
+                if abs(group["x"] - item["x"]) <= 16:
+                    group["parts"].append(item)
+                    placed = True
+                    break
+            if not placed:
+                groups.append({"x": item["x"], "parts": [item]})
+        pairs: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        for group in groups:
+            parts = sorted(group["parts"], key=lambda part: part["y"])
+            label = " ".join(part["text"] for part in parts)
+            label = " ".join(label.split())
+            if len(label) < 3 or label in seen:
+                continue
+            bar = None
+            best = None
+            for candidate in bars:
+                if not isinstance(candidate, dict):
+                    continue
+                try:
+                    distance = abs(float(candidate.get("x")) - group["x"])
+                    bar_h = float(candidate.get("h"))
+                    bar_top = float(candidate.get("top"))
+                except (TypeError, ValueError):
+                    continue
+                if distance > 42:
+                    continue
+                if best is None or distance < best:
+                    best = distance
+                    bar = (bar_h, bar_top)
+            if bar is None:
+                continue
+            bar_h, bar_top = bar
+            if bar_h < span * 0.12:
+                shown = "0"
+            else:
+                ratio = (zero_y - bar_top) / span
+                number = max(0.0, ratio) * max_value
+                shown = str(int(round(number))) if abs(number - round(number)) < 0.2 else f"{number:.2f}"
+            seen.add(label)
+            pairs.append((label, shown))
+        return pairs
+
     def _read_tab_section(self, expected: dict, block: dict) -> dict:
         """Each tab named in the block, then that tab's table and total."""
         found: dict = {}
@@ -9029,21 +11329,134 @@ class AuthoritiesStatusPage(ReportShell):
             if isinstance(spec.get("table_data"), list):
                 schema = spec["table_data"][0] if spec["table_data"] and isinstance(spec["table_data"][0], dict) else {}
                 headers = list(schema.keys()) if isinstance(schema, dict) else []
-                grid = self._grid_for_headers(headers)
-                if grid is not None:
-                    raw_rows = collect_virtualized_rows(
-                        grid,
-                        self._read_screen3_visible,
-                        lambda row: "\x1f".join(str(value) for value in row.values()),
-                        timeout_ms=self.timeout,
+                distinctive = (
+                    self._distinctive_headers(schema) if isinstance(schema, dict) else set()
+                )
+                use_header_visual = (
+                    isinstance(time_range, str) and bool(time_range) and bool(distinctive)
+                )
+                gap_schema = self._schema_is_gap(schema) if isinstance(schema, dict) else False
+                open_headers: list[str] = []
+                rejected_grid: Locator | None = None
+                gap_grid: Locator | None = None
+                if use_header_visual:
+                    # A grid already under this tab is the table. Show as a table
+                    # runs only when that grid is absent. The split table lives in
+                    # the open report view, so the tab title is not its locator.
+                    tab_name = str(spec["tab_name"])
+                    grid = None
+                    for visual in self._visuals_under_tab(tab_name):
+                        for role in ("grid", "table", "treegrid"):
+                            nodes = visual.get_by_role(role)
+                            try:
+                                count = min(nodes.count(), 8)
+                            except Exception:
+                                continue
+                            for index in range(count):
+                                candidate = nodes.nth(index)
+                                try:
+                                    if not candidate.is_visible():
+                                        continue
+                                except Exception:
+                                    continue
+                                if self._grid_matches_distinctive(candidate, distinctive):
+                                    grid = candidate
+                                    break
+                            if grid is not None:
+                                break
+                        if grid is not None:
+                            break
+                    if grid is not None:
+                        raw_rows = self._read_header_rows(grid, schema)
+                    else:
+                        try:
+                            self._open_show_as_table(self._open_tab_chart(), tab_name)
+                            open_headers = self._open_view_column_headers()
+                            if not self._export_back_visible(self.timeout):
+                                raise AssertionError(
+                                    f"{tab_name}: 'חזרה לדוח' was not visible after Show as a table"
+                                )
+                            split = self._await_split_grid(distinctive)
+                            if split is not None:
+                                raw_rows = self._rows_with_measure(
+                                    self._read_header_rows(split, schema),
+                                    schema,
+                                )
+                        finally:
+                            self._back_to_report(tab_name)
+                else:
+                    tab_name = str(spec["tab_name"])
+                    # Stay inside the tab region until its own grid is painted.
+                    root = self._active_tab_root(tab_name, headers)
+                    if root is None and self._tab_has_visual(tab_name):
+                        root = self._await_active_tab_root(tab_name, headers)
+                    grid = (
+                        self._read_target_for_headers(root, headers)
+                        if root is not None
+                        else None
                     )
-                if not raw_rows:
-                    raw_rows = self._read_menu_rows(self._menu_host(), str(spec["tab_name"]))
+                    if grid is None:
+                        grid = self._covering_grid_below_tab(tab_name, headers)
+                    if grid is None:
+                        grid = self._frame_grid_covering_headers(headers)
+                    if grid is not None and (
+                        not self._column_header_labels(grid)
+                        or not self._node_covers_headers(grid, headers)
+                    ):
+                        rejected_grid = grid
+                        grid = None
+                    if grid is not None:
+                        gap_grid = grid
+                        raw_rows = collect_virtualized_rows(
+                            grid,
+                            self._read_screen3_visible,
+                            lambda row: "\x1f".join(str(value) for value in row.values()),
+                            timeout_ms=self.timeout,
+                        )
+                    elif gap_schema:
+                        rejected_grid = rejected_grid or self._nearest_grid_under_tab(tab_name)
+                    elif not raw_rows:
+                        raw_rows = self._read_menu_rows(
+                            self._menu_host(), tab_name
+                        )
+                    if gap_schema and not raw_rows:
+                        raw_rows = self._read_gap_column_chart(tab_name, schema)
                 details = raw_rows
                 if isinstance(schema, dict) and self._identity_keys(schema):
                     details = [row for row in raw_rows if self._row_is_detail(row, schema)]
-                if spec["table_data"] and not details and isinstance(schema, dict):
+                if (
+                    spec["table_data"]
+                    and not details
+                    and isinstance(schema, dict)
+                    and not use_header_visual
+                    and not gap_schema
+                ):
                     details = self._read_labeled_bars(schema)
+                if use_header_visual and not details:
+                    export_keys: list[str] = []
+                    for row in raw_rows:
+                        if not isinstance(row, dict):
+                            continue
+                        for key in row:
+                            label = str(key)
+                            if label in export_keys:
+                                continue
+                            export_keys.append(label)
+                            if len(export_keys) >= 12:
+                                break
+                        if len(export_keys) >= 12:
+                            break
+                    raise AssertionError(
+                        f"{spec['tab_name']}.table_data: header was not visible "
+                        f"(export_keys={export_keys}, headers={open_headers})"
+                    )
+                if gap_schema and spec["table_data"] and not details:
+                    logged = rejected_grid or gap_grid
+                    if logged is None:
+                        logged = self._nearest_grid_under_tab(str(spec["tab_name"]))
+                    raise AssertionError(
+                        self._gap_mismatch_text(str(spec["tab_name"]), logged)
+                    )
                 if spec["table_data"] and not details:
                     raise AssertionError(
                         f"{spec['tab_name']}.table_data: table returned no rows"
