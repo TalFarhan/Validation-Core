@@ -2,7 +2,6 @@ credit_consumption_dashboard:
   screen_1_summary:
     dashboard_info:
       title: "תמ״צ צריכת אשראי"
-      last_updated: "01/11/2026 11:38"
 
     kpi_metrics:
       num_population: 10006812

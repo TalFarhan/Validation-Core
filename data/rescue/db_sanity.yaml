@@ -5,13 +5,13 @@ dashboard:
     tags: [screen_1]
     filters:
       district:
-        label: "מחוז"
+        label: "בחר/י מחוז"
         value: "מחוז דרום"
       sub_district:
-        label: "נפה"
+        label: "בחר/י נפה"
         value: "נפת הבשור"
       authority:
-        label: "רשות"
+        label: "בחר/י רשות"
         value: null
       unit:
         label: "בחר/י יחידה"
@@ -35,7 +35,7 @@ dashboard:
         units_breakdown:
           authority: 0
           ministerial: 0
-        note: "כפי 100% מהרשויות אין יחידת סער"
+        note: 'בכ- 100% מהרשויות אין יחידת סער'
         avg_readiness_score_planned_year: 50
         captions:
           active_units_planned: "יחידות פעילות"
@@ -52,8 +52,8 @@ dashboard:
         has_table: true
         active_units_planned:
           value: 1
-          breakdown_text: "רשותית | 0 ממשלתית | 0 צבאית"
-          note_text: "כפי 0% מהרשויות אין יחידת מחלץ"
+          breakdown_text: "1 רשותיות | 0 ממשלתיות | 0 צבאית"
+          note_text: "בכ- 0% מהרשויות אין יחידת מחלץ"
         avg_readiness_score_valid: 0
         captions:
           value: "יחידות פעילות"

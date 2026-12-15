@@ -10,7 +10,7 @@ description: "Task list for the rescue YAML sanity suite"
 
 **Tests**: This feature is the test suite. `tests/helpers/sanity_yaml/test_engine.py`, `tests/sanity/rescue_capabilities_dashboard/test_yaml_schema.py`, and `tests/sanity/rescue_capabilities_dashboard/test_screen_sanity.py` are required. Fleet smoke is not a gate: `core/portal/`, `core/components/`, and `navigate` are not edited. `tests/ui/rescue_capabilities_dashboard/` is not edited; its freshness command is a regression check because `pages/rescue_capabilities/page.py` gains methods.
 
-**Organization**: US1 (P1) is the offline schema check. US2 (P1) is the browser compare for `screen_1_national_status`. US3 (P2) adds `-k` ids and `--sanity-tag`. US2's browser gate waits for the reshaped golden file from US1. The page methods in US2 do not wait for US1.
+**Organization**: US1 (P1) is the offline schema check. US2 (P1) is the browser compare for `screen_1_national_status`. US3 (P2) adds `-k` ids and `--sanity-tag`. US2's browser gate waits for the reshaped golden file from US1. The page methods in US2 do not wait for US1. Phase 7 is the 2026-12-15 amendment: copy the Hosen and Authorities Smart Filter sequence onto the rescue page. The arrow probe is withdrawn. This amendment runs T027 and T028 only. Phases 1–6 stay as recorded.
 
 ## Format: `[ID] [P?] [Story] Description`
 
@@ -123,6 +123,22 @@ Do not switch git branches. Checkout stays `test/rescue-dashborad`. Comments add
 
 ---
 
+## Phase 7: User Story 2 - Smart Filter sequence (Priority: P1)
+
+**Goal**: `apply_screen_filters` on `pages/rescue_capabilities/page.py` selects each non-null rescue slicer with the Smart Filter sequence from `specs/072-yaml-sanity-suite/contracts/rescue-screen.md`. The sequence is the one `pages/hosen_status/page.py` uses in `_select_smart_filter` and `pages/authorities_status/page.py` uses in `_select_sandbox`. `summary_cards`, `tabs-saar`, `tabs-mihaletz_02`, `graph_1_2026`, and `graph_2_2027` get past filter application: the district chip is `מחוז דרום`, then the sub-district chip is `נפת הבשור`, and the canvas is no longer the unfiltered `17,243`. Do not add an icon, svg, chevron, or coordinate probe. A parent click opened `בחר/י נפה`. A box taller than 80px is the filter column.
+
+**Independent Test**: `.\venv\Scripts\python.exe -m pytest tests/sanity/rescue_capabilities_dashboard/test_screen_sanity.py -m sanity -k "summary_cards or tabs-saar or tabs-mihaletz_02 or graph_1_2026 or graph_2_2027" -v`
+
+### Implementation for User Story 2
+
+- [ ] T027 [US2] In `pages/rescue_capabilities/page.py` only, change filter selection to follow `specs/072-yaml-sanity-suite/contracts/rescue-screen.md` (`apply_screen_filters`). Copy the sequence from `pages/hosen_status/page.py` `_select_smart_filter` and `pages/authorities_status/page.py` `_select_sandbox`. Do not edit those pages. For each `screen["filters"]` entry in mapping order, skip `value is None`. In a sandbox frame, find `input[placeholder]` via `_quote_variants(label)`. The shell is `ancestor::ul[contains(@class, 'TokensContainer')]`. If the input is absent, use the `ul.TokensContainer` whose visible text contains `label`. Accept the shell only when its bounding box has `width <= 450` and `height <= 80`. A taller box is the filter column. Do not click it, and do not click its parent. If no single-field shell matches, raise `stage=input` and do not click. If the shell text already contains `value` (`_contains_value`), continue. Otherwise click that shell, force-click `shell.locator("input").first`, `fill` `value` with `force=True`, and press Enter. If no input exists inside the shell after the shell click, press Escape and raise `stage=input`. If the shell text still lacks `value`, click a visible `li` whose exact text equals `value`. If no such `li` exists, press Escape and raise `stage=option`, and include the clicked shell box as `x,y,width,height`. Then press Escape, call `wait_for_dashboard_idle`, and require the shell text to contain `value`. If it still lacks `value`, raise `stage=chip`. Keep `_filter_error`: `dashboard.filters.<id>: expected=<value> actual=missing stage=<input|option|chip> label=<label>` with `repr` on expected and label. Never click outside the accepted shell box. Do not add an icon, svg, chevron, or coordinate probe. Do not treat a popup opened while the shell has no active input as valid. Do not call `Slicer.select` or `_slicer_for`. Do not edit `core/`, `data/rescue/db_sanity.yaml`, or `tests/sanity/rescue_capabilities_dashboard/test_screen_sanity.py`. Do not write `מחוז דרום`, `נפת הבשור`, a tab caption, or `27` into the page. Comments stay English. No fixed sleep.
+- [ ] T028 [US2] From the repo root, run once `.\venv\Scripts\python.exe -m pytest tests/sanity/rescue_capabilities_dashboard/test_screen_sanity.py -m sanity -k "summary_cards or tabs-saar or tabs-mihaletz_02 or graph_1_2026 or graph_2_2027" -v`. Pass means all five nodes get past filter application: the district chip is `מחוז דרום`, then the sub-district chip is `נפת הבשור`, and the canvas is no longer the unfiltered `17,243`. If a node still fails, stop. Report the stage line and the clicked box. Do not invent a new selector in that run. Do not change a concrete golden number. Do not start a second browser run. Do not start T029, T018, or a separate `-k mihaletz_02` run.
+- [ ] T029 [US2] Not part of the Smart Filter amendment run. Start only after T028 passes. From the repo root, run `.\venv\Scripts\python.exe -m pytest tests/ui/rescue_capabilities_dashboard/ -m sanity -v`. Pass means freshness still succeeds with the unchanged ready locator in `pages/rescue_capabilities/page.py`. If it fails, fix only a regression from T027 and run the same command once more. Do not edit `tests/ui/rescue_capabilities_dashboard/`. Do not start a third run. Then run T018. T018 stays the full-screen gate.
+
+**Checkpoint**: T027 and T028 are this amendment. The five node ids apply the YAML filters through the single-field token shell. If T028 fails, stop and report the stage line and the clicked box. User Story 2's full-file gate is still T018, and freshness is still T029. Neither starts in this run. User Story 1 and User Story 3 need no new code.
+
+---
+
 ## Dependencies & Execution Order
 
 ### Phase Dependencies
@@ -130,20 +146,21 @@ Do not switch git branches. Checkout stays `test/rescue-dashborad`. Comments add
 - **Setup (Phase 1)**: No dependencies. Start immediately.
 - **Foundational (Phase 2)**: Depends on Setup. Blocks all user stories.
 - **User Story 1 (Phase 3)**: Depends on Foundational. No dependency on US2 or US3.
-- **User Story 2 (Phase 4)**: Page, normalizer, and engine tests can start after Foundational, in parallel with US1. The browser gate (T018) depends on T008 (labels) and T014 (comparer).
-- **User Story 3 (Phase 5)**: Depends on T016. The `-k` browser run depends on T018 having passed, or it is the first browser run of that tab.
-- **Polish (Phase 6)**: Depends on the user stories that were selected.
+- **User Story 2 (Phase 4)**: Page, normalizer, and engine tests can start after Foundational, in parallel with US1. The browser gate (T018) depends on T008 (labels), T014 (comparer), and Phase 7 (T027).
+- **User Story 3 (Phase 5)**: Depends on T016. The `-k` browser run depends on T027, because `tabs-mihaletz_02` applies the same filters.
+- **Polish (Phase 6)**: Depends on the user stories that were selected. T026 is already done and does not need to be repeated for Phase 7.
+- **Smart Filter sequence (Phase 7)**: Depends on T012 and T016, which are done. T028 depends on T027. This amendment stops after T028. T029 depends on T028 and does not start in this run. No dependency on US1 or US3 code changes.
 
 ### User Story Dependencies
 
 - **User Story 1 (P1)**: After Foundational. Independent offline test.
-- **User Story 2 (P1)**: Browser gate after US1's golden file. Independently testable with the full screen file.
+- **User Story 2 (P1)**: Browser gate after US1's golden file. The remaining work is Phase 7. Independently testable with the five node ids, then with the full screen file (T018).
 - **User Story 3 (P2)**: After the US2 test module exists. Adds selection without a new oracle.
 
 ### Within Each User Story
 
 - US1: schema rules, then the schema test, then the file reshape, then captions, then the pytest gate.
-- US2: normalizer, engine cases, page, and conftest can proceed together. Comparer follows the normalizer and the engine cases. Engine pytest follows the comparer. The screen module follows the page, conftest, comparer, and labeled YAML. Freshness follows the page edit. The screen pytest is last.
+- US2: normalizer, engine cases, page, and conftest can proceed together. Comparer follows the normalizer and the engine cases. Engine pytest follows the comparer. The screen module follows the page, conftest, comparer, and labeled YAML. Freshness follows the page edit. The screen pytest is last. Phase 7 edits `pages/rescue_capabilities/page.py` only (T027), then runs the five-node command once (T028), and stops. T029 and T018 wait until that command passes.
 - US3: parametrize, plugin, and tags can proceed together. Plugin registration follows the plugin file. Collection and the `-k` run are last.
 
 ### Parallel Opportunities
@@ -152,6 +169,7 @@ Do not switch git branches. Checkout stays `test/rescue-dashborad`. Comments add
 - After T004, T005 (schema) and T010 (normalizer) can run together.
 - T010, T011, T012, and T013 can run together.
 - T019, T020, and T021 can run together.
+- Phase 7 has no parallel tasks. This amendment runs T027, then T028 once, and stops. T029 starts only after T028 passes.
 
 ---
 
@@ -175,6 +193,8 @@ Task: "Create tests/sanity/rescue_capabilities_dashboard/conftest.py"
 3. Complete Phase 3: User Story 1
 4. **STOP and VALIDATE**: `pytest tests/sanity/rescue_capabilities_dashboard/test_yaml_schema.py -m sanity -v` passes without a browser
 
+Phases 1–3 are already checked. The next increment is Phase 7.
+
 ### Incremental Delivery
 
 1. Setup + Foundational → loader works
@@ -182,6 +202,7 @@ Task: "Create tests/sanity/rescue_capabilities_dashboard/conftest.py"
 3. User Story 2 → one rescue screen matches the file
 4. User Story 3 → one tab or one tag can run alone
 5. Polish → diff stays inside the slice
+6. Phase 7 → Smart Filter sequence on the rescue page, then the five node ids once. Stop on a filter-stage failure. Do not invent a selector in that run.
 
 ### Parallel Team Strategy
 
@@ -196,7 +217,8 @@ Task: "Create tests/sanity/rescue_capabilities_dashboard/conftest.py"
 - [P] tasks edit different files and do not need an unfinished task.
 - [US1], [US2], and [US3] map to spec.md.
 - User Story 1 is done when the schema command passes.
-- User Story 2 is done when the full screen command passes and freshness still passes.
+- User Story 2 is done when the full screen command passes and freshness still passes. This Smart Filter amendment is done when T028 passes. T029 is the later freshness check and does not start in this run.
+- Phase 7 does not change `data/rescue/db_sanity.yaml` or `core/`. Filter text stays the YAML `label` and `value` arguments. `Slicer.select` is not called. The arrow probe is not used. T028 is one run. A failure reports the stage line and the clicked box.
 - User Story 3 is done when `-k mihaletz_02` collects and passes only that tab, and `--sanity-tag screen_1` collects the screen.
 - Concrete golden values stay. `score` stays null. `"X"` stays a presence check. Representation `percentage: 1` stays the number 1.
 - Commit after each task or logical group only when the user asks for a commit.

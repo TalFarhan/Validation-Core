@@ -1,6 +1,6 @@
 # Implementation Plan: YAML Sanity Suite
 
-**Branch**: `test/rescue-dashborad` (planning does not switch the checkout; spec directory `072-yaml-sanity-suite`) | **Date**: 2026-12-14 | **Spec**: [spec.md](./spec.md)
+**Branch**: `test/rescue-dashborad` (planning does not switch the checkout; spec directory `072-yaml-sanity-suite`) | **Date**: 2026-12-14 | **Amended**: 2026-12-15 (Smart Filter sequence replaces the arrow probe) | **Spec**: [spec.md](./spec.md)
 
 **Input**: Feature specification from `specs/072-yaml-sanity-suite/spec.md`, plus the planning input that asks for a generic sanity suite against a YAML reference. The concrete file is `data/rescue/db_sanity.yaml`.
 
@@ -31,6 +31,128 @@ Schema checks run without a browser. Browser checks are parametrized
 so one screen, tab, component, or tag can run alone. Authorities,
 Marsal, Hasbara, credit, fleet, and hosen suites stay as they are.
 `core/` is not edited.
+
+## Smart Filter sequence (2026-12-15)
+
+This replaces the same-day arrow probe. That probe is withdrawn.
+Browser runs still fail inside `apply_screen_filters` on
+`pages/rescue_capabilities/page.py`, before the comparer runs. Every
+parametrized case applies the same non-null filters (`district`, then
+`sub_district`). `authority` and `unit` stay `null` and are skipped.
+Filter text comes from the YAML `label` and `value` arguments.
+`מחוז דרום`, `נפת הבשור`, and the tab captions are not written into
+the page.
+
+The control is the sandbox `ul.TokensContainer` that
+`pages/hosen_status/page.py` opens in `_select_smart_filter` and
+`pages/authorities_status/page.py` opens in `_select_sandbox`. Copy
+that sequence onto the rescue page. Do not add an icon, svg, chevron,
+or coordinate probe. A parent click is what opened `בחר/י נפה`. A box
+taller than one field is the filter column. Do not click either.
+
+`tabs-saar` and `tabs-mihaletz_02` type into the token input while the
+list stays closed, so the canvas stays on the unfiltered `17,243`.
+`summary_cards`, `graph_1_2026`, and `graph_2_2027` fail earlier
+because the placeholder input is not found on a single-field shell.
+`read_screen` is not the defect.
+
+### Fix
+
+Edit only `pages/rescue_capabilities/page.py`. Leave
+`data/rescue/db_sanity.yaml` and `core/` unchanged. Do not call
+`Slicer.select` or `_slicer_for` from `apply_screen_filters`. Do not
+edit the Hosen or Authorities pages. This amendment is T027 and T028
+only. Do not start freshness (T029), the full-screen gate (T018), or
+a separate `-k mihaletz_02` run.
+
+For each non-null `screen["filters"]` entry, in YAML order, using
+that entry's `label` and `value`:
+
+1. **Find the shell in a sandbox frame.** Find `input[placeholder]`
+   with the existing `_quote_variants` of `label`. The shell is that
+   input's ancestor `ul.TokensContainer`
+   (`ancestor::ul[contains(@class, 'TokensContainer')]`). If the input
+   is absent, use the `ul.TokensContainer` whose visible text contains
+   `label`.
+2. **Accept only a single-field shell.** The bounding box must be one
+   field: `width <= 450` and `height <= 80`, the same guard as
+   `_select_smart_filter`. A missing box fails the guard. A taller box
+   is the filter column. Do not click it, and do not click its parent.
+   Prefer the placeholder input's ancestor when that ancestor passes
+   the guard. Otherwise use the first single-field shell whose text
+   contains `label`. If no single-field shell matches, fail with
+   `stage=input`. Do not click anything.
+3. **Skip a chip that is already set.** If the shell text already
+   contains `value` (`_contains_value`), continue to the next filter.
+4. **Open, then search.** Click that shell. Then locate the input
+   inside it (`shell.locator("input").first`) and force-click it. The
+   `ul` intercepts an ordinary click. If no input exists inside that
+   shell after the shell click, press Escape and fail with
+   `stage=input`. `fill` that input with `value` and press Enter.
+   `fill` is the search, and it runs after the shell click. Use
+   `force=True` on the fill, as `_select_smart_filter` does.
+5. **Click a visible row only when Enter did not apply the chip.** If
+   the shell text still does not contain `value`, look for a visible
+   `li` whose text equals `value`, as `_select_sandbox` does
+   (`li` + exact text, visible). If no matching visible `li` exists,
+   press Escape and fail with `stage=option`, and include the clicked
+   shell box as `x,y,width,height`. Otherwise click that `li`. A popup
+   that opened while this shell has no active input is not a valid
+   list. Do not click it.
+6. **Commit the chip.** Press Escape, call `wait_for_dashboard_idle`,
+   and require the shell text to contain `value` before the next
+   filter. If the text still lacks `value` after the matching `li`
+   was clicked, or the chip that Enter applied is gone after Escape
+   and idle, fail with `stage=chip`.
+
+Never click outside the accepted shell's `<=450` by `<=80` box. No
+arrow button, no svg, no chevron class, no edge coordinate, and no
+filter-pane click on this path. Helpers that only served the arrow
+probe are not called from `_select_filter`.
+
+### Failure text
+
+Keep `_filter_error`. A miss is:
+
+`dashboard.filters.<id>: expected=<value> actual=missing stage=<input|option|chip> label=<label>`
+
+`expected` and `label` stay `repr`, as the helper writes them today.
+`stage=option` also appends the clicked shell box as
+`x,y,width,height`.
+
+| Stage | Meaning |
+|---|---|
+| `input` | No single-field shell for `label`, or the shell was clicked and it has no inner input. |
+| `option` | Enter did not apply the chip, and no matching visible `li` was found. |
+| `chip` | The matching `li` was clicked, or Enter had applied the chip, and the shell text still lacks `value` after Escape and idle. |
+
+### Verification
+
+Offline schema and walker tests stay the regression for the engine.
+They do not open a browser. This amendment does not re-run them.
+
+After the page edit, run this command once:
+
+```powershell
+.\venv\Scripts\python.exe -m pytest tests/sanity/rescue_capabilities_dashboard/test_screen_sanity.py -m sanity -k "summary_cards or tabs-saar or tabs-mihaletz_02 or graph_1_2026 or graph_2_2027" -v
+```
+
+Pass means all five nodes get past filter application: the district
+chip is `מחוז דרום`, then the sub-district chip is `נפת הבשור`, and
+the canvas is no longer the unfiltered `17,243`. If a node still
+fails, stop. Report the stage line and the clicked box. Do not invent
+a new selector in that run. Do not start a second browser run, freshness,
+the full-screen file, or `-k mihaletz_02` alone.
+
+`authority` and `unit` stay unselected because their YAML values are
+`null`.
+
+### Closed
+
+The arrow-node question is closed. There is no arrow selector. `17,243`
+is the unfiltered canvas left behind when the chip is never committed.
+`נפת הבשור` is selected only after the district chip is on the shell
+and `wait_for_dashboard_idle` has returned.
 
 ## Expected YAML structure
 
@@ -150,8 +272,8 @@ tests/helpers/sanity_yaml/
   plugin.py       # --sanity-tag, default off
   test_engine.py  # offline cases for the walker
 pages/rescue_capabilities/page.py
-  # EDIT: compose Slicer / KPI / Chart / VisualTable;
-  #       apply_screen_filters, read_screen, wait_for_dashboard_idle
+  # EDIT: Smart Filter sequence for non-null filters (no Slicer.select);
+  #       KPI / Chart / VisualTable reads; wait_for_dashboard_idle
 tests/sanity/rescue_capabilities_dashboard/
   conftest.py     # bind_dashboard(RescueCapabilitiesPage); register the plugin
   test_yaml_schema.py
@@ -168,9 +290,12 @@ Responsibilities:
   It records each `null` as unverified and each `"X"` as presence-only.
   It fails on any other placeholder token (`TODO`, `?`, `TBD`).
 - **Page.** The injection layer. It receives a screen block, sets
-  slicers whose `value` is not `null` through `core.components.Slicer`,
+  each slicer whose `value` is not `null` with the Smart Filter
+  sequence on this page (shell click, force-click the inner input,
+  `fill`, Enter, then a visible `li` when the chip is still absent),
   reads cards, tabs, charts, and tables into the same shape, and
-  returns that dict. It does not import the YAML loader.
+  returns that dict. It does not call `Slicer.select` for these token
+  fields. It does not import the YAML loader.
 - **Comparer.** Walks expected versus actual. View blocks are expanded
   to a concrete expected tree first, then walked by the same leaf
   rules. Tests do not contain a second walker for the drilldown.
@@ -288,7 +413,7 @@ No other leaf needs a new rule. `score: null` stays unverified.
 
 **Constraints**:
 
-- Leave `core/portal/` and `core/components/` unchanged. Compose `Slicer`, `KPI`, `Chart`, and `VisualTable` from the rescue page.
+- Leave `core/portal/` and `core/components/` unchanged. Compose `KPI`, `Chart`, and `VisualTable` from the rescue page. Do not call `Slicer.select` for the sandbox token filters. The Smart Filter sequence stays on `pages/rescue_capabilities/page.py`.
 - Leave `navigate`, `_report_ready_locator`, and `DASHBOARD_SEARCH_TERM` as they are.
 - Leave root `conftest.py` free of `RescueCapabilitiesPage`.
 - Leave `tests/sanity/authorities_status_dashboard/`, `tests/sanity/marsal_dashboard/`, and the other sanity packages unchanged.
@@ -311,7 +436,7 @@ No other leaf needs a new rule. `score: null` stays unverified.
 | `tests/helpers/sanity_yaml/plugin.py` | NEW | Optional `--sanity-tag`. |
 | `tests/helpers/sanity_yaml/test_engine.py` | NEW | Offline walker cases. |
 | `tests/helpers/sanity_yaml/__init__.py` | NEW | Package. |
-| `pages/rescue_capabilities/page.py` | EDIT | Apply filters and read a screen. Ready locator unchanged. |
+| `pages/rescue_capabilities/page.py` | EDIT | Apply filters and read a screen. Ready locator unchanged. 2026-12-15 amendment: copy the Hosen/Authorities Smart Filter sequence. Single-field `ul.TokensContainer` only (`width <= 450`, `height <= 80`). No arrow, svg, chevron, parent, or coordinate click. |
 | `tests/sanity/rescue_capabilities_dashboard/conftest.py` | NEW | `bind_dashboard` plus the plugin. |
 | `tests/sanity/rescue_capabilities_dashboard/test_yaml_schema.py` | NEW | Schema test, no browser fixture. |
 | `tests/sanity/rescue_capabilities_dashboard/test_screen_sanity.py` | NEW | Parametrized UI compare. |
@@ -325,7 +450,7 @@ No other leaf needs a new rule. `score: null` stays unverified.
 
 *GATE: Must pass before Phase 0 research. Re-check after Phase 1 design.*
 
-- **Layered portal (I)**: PASS. `RescueCapabilitiesPage` already subclasses `ReportShell`. Login, catalog search, and iframe wait stay the Layer 0 methods. Filter interaction uses Layer 2 `Slicer`. The five new read methods sit on the domain page.
+- **Layered portal (I)**: PASS with a recorded exception. `RescueCapabilitiesPage` already subclasses `ReportShell`. Login, catalog search, and iframe wait stay the Layer 0 methods. The sandbox token filters copy the Hosen and Authorities sequence onto this page. `Slicer.select` is not called. Complexity Tracking records that copy. Card, chart, and table reads stay on the domain page.
 - **Zero domain leakage (II, NON-NEGOTIABLE)**: PASS. Rescue titles, captions, and expected numbers stay in `data/rescue/db_sanity.yaml` and on the rescue page. `tests/helpers/sanity_yaml/` has no rescue string. `core/` is not edited and does not load the file. Root `conftest.py` does not import the rescue page.
 - **Existing tests are the contract (III, NON-NEGOTIABLE)**: PASS. `navigate` and the ready locator stay. Fleet smoke is required when Layer 0 or the fleet navigation surface changes. This plan changes neither. The rescue freshness module is not edited. Its smoke run is a regression check because the page class gains methods. Other sanity packages are not edited.
 - **Page object discipline (IV)**: PASS. Tests call `RescueCapabilitiesPage`. Locators stay on that page. The comparer sees dicts, not Playwright locators.
@@ -334,6 +459,8 @@ No other leaf needs a new rule. `score: null` stays unverified.
 - **Extract shared behavior only (VII)**: PASS. The walker is the generic engine `tests/helpers/` is for, next to the parity engine. Report tables and filter captions stay on the rescue page and in `data/rescue/`. The existing per-suite `yaml_screen.py` copies stay until a later slice moves them. They are not imported by the new engine.
 
 **Post-design re-check**: PASS. The design adds the helper package and the rescue sanity package, and edits the rescue page plus `data/rescue/db_sanity.yaml`. It does not edit `core/`, root `conftest.py`, the rescue freshness tests, other sanity suites, or spec 065. Placeholder policy is `null` skips, `"X"` is presence, `0` and `""` compare. Views project one source row. Failure text carries path, expected, actual, and context.
+
+**2026-12-15 re-check (Smart Filter sequence)**: PASS, with the copy of the token click recorded in Complexity Tracking. The arrow probe is withdrawn. Selection stays on `RescueCapabilitiesPage` and follows `_select_smart_filter` (shell click, force-click the inner input, `fill`, Enter, `width <= 450` and `height <= 80`) plus the visible `li` click from `_select_sandbox`. A taller box and its parent are not clicked. `core/` and `data/rescue/db_sanity.yaml` stay unchanged. `Slicer.select` is not called. Failure text keeps `actual=missing`, `stage`, and `label`. `stage=option` adds the clicked shell box. `navigate` and the ready locator stay. This amendment's run is T027 then T028 once. Freshness, the full-screen gate, and a separate `-k mihaletz_02` run stay later tasks. Fleet and other sanity packages stay. No new YAML field.
 
 ## Project Structure
 
@@ -373,11 +500,11 @@ browser fixture.
 
 ## Complexity Tracking
 
-No constitution violations. The table is empty.
+Principle I says a domain page composes `Slicer` and does not copy click-and-retry logic into another report. This amendment copies the existing token sequence instead. The exception is limited to `pages/rescue_capabilities/page.py`.
 
 | Violation | Why Needed | Simpler Alternative Rejected Because |
 |-----------|------------|-------------------------------------|
-| | | |
+| I. Copy the Hosen `_select_smart_filter` shell click and the Authorities `_select_sandbox` visible-`li` click onto `RescueCapabilitiesPage`. | The rescue district control is that same sandbox `ul.TokensContainer`. `Slicer.select` opens a named combobox and does not operate this shell. The planning input forbids `core/` edits and forbids `Slicer.select`. | A new Layer 2 token helper. Rejected for this slice because `core/` stays unchanged and the sequence is copied, not generalized. |
 
 ## Agent context
 

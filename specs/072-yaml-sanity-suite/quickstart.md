@@ -23,6 +23,23 @@ One tab:
 .\venv\Scripts\python.exe -m pytest tests/sanity/rescue_capabilities_dashboard/test_screen_sanity.py -m sanity -k mihaletz_02 -v
 ```
 
+This amendment, after the Smart Filter edit in
+`pages/rescue_capabilities/page.py`, runs the five nodes once. It does
+not run the full-screen command above, the one-tab command, or the
+freshness command below.
+
+```powershell
+.\venv\Scripts\python.exe -m pytest tests/sanity/rescue_capabilities_dashboard/test_screen_sanity.py -m sanity -k "summary_cards or tabs-saar or tabs-mihaletz_02 or graph_1_2026 or graph_2_2027" -v
+```
+
+Pass means all five nodes get past filter application. The district
+chip is `מחוז דרום`, then the sub-district chip is `נפת הבשור`, and
+the canvas is no longer the unfiltered `17,243`. If a node fails,
+stop. Report the stage line and the clicked box. Do not invent a
+selector in that run. A filter failure uses `actual=missing` with
+`stage` of `input`, `option`, or `chip`. `stage=option` includes the
+clicked shell box as `x,y,width,height`.
+
 One tag, once a block sets `tags`:
 
 ```powershell

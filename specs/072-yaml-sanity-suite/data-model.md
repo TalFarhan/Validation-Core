@@ -27,9 +27,18 @@ and the screen test load it and pass a screen block into
 
 | Field | Type | Rule |
 |---|---|---|
-| key | `district`, `sub_district`, `authority`, `unit` | Slicer id passed to `SlicerDefinition`. |
+| key | `district`, `sub_district`, `authority`, `unit` | Filter id. It is the `<id>` segment in a filter `actual=missing` path. |
 | `label` | string | Required when `value` is not `null`. Visible caption. |
 | `value` | string, number, or `null` | `null` means do not change the slicer. `"X"` is not a filter value. |
+
+The 2026-12-15 Smart Filter amendment adds no field. `label` still
+identifies the sandbox `ul.TokensContainer`. `value` is still the chip
+text. The page accepts a shell only when its box has `width <= 450`
+and `height <= 80`. A taller box is the filter column and is not a
+second entity. A filter miss is not a comparer leaf. It is
+`dashboard.filters.<id>` with `actual=missing`, `stage` (`input`,
+`option`, or `chip`), and `label`. `stage=option` also carries the
+clicked shell box as `x,y,width,height`.
 
 Applied context on a failure is the map of ids whose `value` is not
 `null`.

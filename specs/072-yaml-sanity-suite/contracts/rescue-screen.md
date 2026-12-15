@@ -18,15 +18,59 @@ gone, using the existing visual-load timeout. No fixed sleep.
 
 ### `apply_screen_filters(screen: dict) -> None`
 
-For each entry in `screen["filters"]`:
+For each entry in `screen["filters"]`, in mapping order:
 
 - `value is None`: leave that slicer as it is.
-- otherwise: build a `Slicer` from `core.components.slicer` with
-  `SlicerDefinition(id=key, role_name=label, kind="dropdown")` and
-  select `value`. The settle hook calls `wait_for_dashboard_idle`.
+- otherwise: select `value` in the sandbox `ul.TokensContainer`
+  identified by `label`. Both strings are the arguments from the
+  block. The page does not embed them.
 
-A slicer that is not visible raises with the filter path
-`dashboard.<screen>.filters.<id>` and `actual=missing`.
+Selection copies `pages/hosen_status/page.py` `_select_smart_filter`
+and `pages/authorities_status/page.py` `_select_sandbox`. No icon,
+svg, chevron, parent click, or coordinate probe.
+
+1. In a sandbox frame, find `input[placeholder]` using
+   `_quote_variants(label)`. The shell is
+   `ancestor::ul[contains(@class, 'TokensContainer')]`. If the input
+   is absent, use the `ul.TokensContainer` whose visible text contains
+   `label`.
+2. Accept that shell only when its bounding box is one field:
+   `width <= 450` and `height <= 80`. A missing box is rejected. A
+   taller box is the filter column. Do not click it, and do not click
+   its parent. Prefer the input's ancestor when it passes the guard.
+   Otherwise use the first single-field shell whose text contains
+   `label`. If none matches, fail with `stage=input` and do not click.
+3. If the shell text already contains `value` (`_contains_value`),
+   continue to the next filter.
+4. Click that shell. Then force-click `shell.locator("input").first`.
+   The `ul` intercepts an ordinary click. If that input is absent
+   after the shell click, press Escape and fail with `stage=input`.
+   `fill` the input with `value` (`force=True`) and press Enter.
+   `fill` is the search, and it runs after the shell click.
+5. If the shell text still does not contain `value`, look for a
+   visible `li` whose text equals `value`
+   (`li` + exact text, visible), as `_select_sandbox` does. If no
+   matching visible `li` exists, press Escape and fail with
+   `stage=option`, including the clicked shell box as
+   `x,y,width,height`. Otherwise click that `li`. A popup opened
+   while this shell has no active input is not a valid list.
+6. Press Escape, call `wait_for_dashboard_idle`, and require the
+   shell text to contain `value` before the next filter. If it still
+   lacks `value`, fail with `stage=chip`.
+
+Clicks stay inside the accepted shell's `<=450` by `<=80` box.
+
+`Slicer.select` is not called. A miss keeps the current `_filter_error`
+text:
+
+`dashboard.filters.<id>: expected=<value> actual=missing stage=<input|option|chip> label=<label>`
+
+`expected` and `label` stay `repr`. `stage=option` appends the clicked
+shell box. `stage=input` means no single-field shell, or no inner
+input after the shell click. `stage=option` means Enter did not apply
+the chip and no matching visible `li` was found. `stage=chip` means
+the matching `li` was clicked, or Enter had applied the chip, and the
+shell text still lacks `value`.
 
 ### `read_screen(screen: dict, section: str) -> dict`
 

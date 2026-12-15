@@ -44,7 +44,7 @@
 
 ## Filter and tab labels
 
-- **Decision**: Each operated filter and every tab stores `label` in the YAML. Implementation copies the caption from the live report. The engine and the test bodies do not contain those strings. `null` filter values are not applied, matching Marsal's `selected_value is None` skip. The page composes `core.components.Slicer` the way `pages/marsal/page.py` does (`SlicerDefinition` plus a settle hook).
+- **Decision**: Each operated filter and every tab stores `label` in the YAML. Implementation copies the caption from the live report. The engine and the test bodies do not contain those strings. `null` filter values are not applied, matching Marsal's `selected_value is None` skip. Token selection does not call `Slicer.select`. The Smart Filter sequence below is the operator.
 - **Rationale**: The request forbids hardcoded regions and field names in assertions, and constitution II forbids those strings in a shared helper. The current rescue YAML has ids (`district`, `saar`) and no captions. Inventing `מחוז` or `סער` in the plan would freeze a guess.
 - **Alternatives considered**: A caption dict on the page class. Legal for a domain page, and rejected as the primary source because a new tab would then require a Python edit for a string the golden file can hold. Hardcode the four filter captions in the test. Rejected by the request.
 
@@ -65,6 +65,16 @@
 - **Decision**: Compare `representation_table[].percentage: 1` as 1 and `percentage: 100.0` on the graph as 100. Do not cross-check them.
 - **Rationale**: The file stores both. Collapsing them would hide a real disagreement if the table cell is a count.
 - **Alternatives considered**: Treat `1` as 100% or as 1%. Rejected until the screen shows which glyph is in that cell. The first browser failure will show the actual cell if the assumption is wrong.
+
+## Token dropdown open (2026-12-15)
+
+Superseded by the Smart Filter sequence below. The arrow, svg, chevron, parent, and coordinate probe are withdrawn. A parent click opened `בחר/י נפה`. A box taller than 80px is the filter column, not the field.
+
+## Smart Filter sequence (2026-12-15)
+
+- **Decision**: On `RescueCapabilitiesPage`, replace the district opener with the sequence already used by `pages/hosen_status/page.py` `_select_smart_filter` and `pages/authorities_status/page.py` `_select_sandbox`. Edit only `pages/rescue_capabilities/page.py`. Leave `data/rescue/db_sanity.yaml` and `core/` unchanged. Do not call `Slicer.select`. For each non-null filter, in YAML order: find `input[placeholder]` in a sandbox frame via `_quote_variants(label)` and take its ancestor `ul.TokensContainer`; if the input is absent, use the `ul.TokensContainer` whose visible text contains `label`. Accept the shell only when its box is one field (`width <= 450` and `height <= 80`). If the shell text already contains `value`, continue. Otherwise click that shell, force-click `shell.locator("input").first`, `fill` `value`, and press Enter. If the shell text still lacks `value`, click a visible `li` whose text equals `value`. Then Escape, `wait_for_dashboard_idle`, and require the shell text to contain `value`. Failures stay `dashboard.filters.<id>: expected=<value> actual=missing stage=<input|option|chip> label=<label>`. `stage=option` includes the clicked shell box as `x,y,width,height`. This amendment runs T027 and then T028 once. It does not start freshness, the full-screen gate, or a separate `-k mihaletz_02` run. A failed node stops the slice. No new selector is invented in that run.
+- **Rationale**: The same sandbox token shell already opens on Hosen and Authorities by clicking the `ul`, force-clicking the inner input (the `ul` intercepts an ordinary click), filling, and pressing Enter, then clicking a visible `li` when the chip is still absent. The Hosen guard rejects a shell wider than 450 or taller than 80, which is what keeps the click off the filter column. `Slicer.select` still targets a named combobox. Copying the working sequence onto the rescue page matches the planning input and keeps report labels out of `core/`. The copy is the Principle I exception in the plan's Complexity Tracking table.
+- **Alternatives considered**: Keep the arrow probe. Rejected because the parent click opened `בחר/י נפה` and a tall box is the column. Call `Slicer.select`. Rejected because these slicers are token shells, and the planning input forbids that call. Add a Layer 2 token helper under `core/components/`. Rejected for this slice because `core/` is unchanged. Invent another icon, svg, chevron, or coordinate selector after one failed run. Rejected. The run stops and reports the stage line and the clicked box.
 
 ## Warehouse
 
