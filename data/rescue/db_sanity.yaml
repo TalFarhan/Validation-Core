@@ -2,11 +2,25 @@ dashboard:
   screen_1_national_status:
     title: 'כשירויות חילוץ במרחב האזרחי - תמ"צ כללי'
     view_code: "02"
+    tags: [screen_1]
     filters:
-      district: "מחוז דרום"
-      sub_district: "נפת הבשור"
-      authority: null
-      unit: null
+      district:
+        label: "מחוז"
+        value: "מחוז דרום"
+      sub_district:
+        label: "נפה"
+        value: "נפת הבשור"
+      authority:
+        label: "רשות"
+        value: null
+      unit:
+        label: "בחר/י יחידה"
+        value: null
+
+    card_titles:
+      total_units: "סך הכל מחלצים"
+      saar_units: 'מחלצי סע"ר'
+      units_02: "מחלצי 02"
 
     summary_cards:
       total_units: 27
@@ -15,6 +29,7 @@ dashboard:
 
     tabs:
       saar:
+        label: 'סע"ר'
         has_table: false
         active_units_planned: 0
         units_breakdown:
@@ -22,18 +37,27 @@ dashboard:
           ministerial: 0
         note: "כפי 100% מהרשויות אין יחידת סער"
         avg_readiness_score_planned_year: 50
+        captions:
+          active_units_planned: "יחידות פעילות"
+          authority: "רשותיות"
+          ministerial: "ממשלתיות"
+          avg_readiness_score_planned_year: "ציון כשירות ממוצע"
         chart:
           units_readiness:
             ready: null
             not_ready: null
 
       mihaletz_02:
+        label: "מחלץ 02"
         has_table: true
         active_units_planned:
           value: 1
           breakdown_text: "רשותית | 0 ממשלתית | 0 צבאית"
           note_text: "כפי 0% מהרשויות אין יחידת מחלץ"
         avg_readiness_score_valid: 0
+        captions:
+          value: "יחידות פעילות"
+          avg_readiness_score_valid: "ציון כשירות ממוצע"
         chart:
           units_readiness:
             total_label: 1
@@ -41,34 +65,45 @@ dashboard:
             ready: null
             not_ready: null
         table:
-          # עמודות המופיעות בטבלה המרכזית (מימין לשמאל בלוח, מוצגות כאן כשדות מובנים)
-          row_1:
-            district: "מחוז דרום"
-            sub_district: "נפת הבשור"
-            authority: "אשכול"
-            unit: "מועצה אזורית אשכול"
-            establishment_year: 2024
-            unit_size: 27
-            current_year_event: "טרם בוצע מופע"
-            execution_status: "X"
-            next_year_event: "ביקורת חטיבה"
-            score: 
-          drilldown_table_summary:
-            next_year_event_path: "ביקורת חטיבה, מועצה אזורית אשכול, אשכול, נפת הבשור, מחוז דרום"
-            execution_status: "X"
-            current_year_event: "טרם בוצע מופע"
-            unit_size: "X"
-            establishment_year: 2024
-            score: 
-            total_row:
-              label: "סך הכל"
-              execution_status: "X"
-              current_year_event: "טרם בוצע מופע"
-              unit_size: "X"
+          columns:
+            district: "מחוז"
+            sub_district: "נפה"
+            authority: "רשות"
+            unit: "יחידה"
+            establishment_year: "שנת הקמה"
+            unit_size: "גודל היחידה"
+            current_year_event: "מופע שנה נוכחית"
+            execution_status: "סטטוס ביצוע"
+            next_year_event: "מופע שנה הבאה"
+            score: "ציון"
+          rows:
+            - district: "מחוז דרום"
+              sub_district: "נפת הבשור"
+              authority: "אשכול"
+              unit: "מועצה אזורית אשכול"
               establishment_year: 2024
-              score: 
+              unit_size: 27
+              current_year_event: "טרם בוצע מופע"
+              execution_status: "X"
+              next_year_event: "ביקורת חטיבה"
+              score: null
+          views:
+            show_as_table:
+              kind: composed_path
+              path_field: combined_path
+              parts:
+                - next_year_event
+                - unit
+                - authority
+                - sub_district
+                - district
+              join: ", "
+              overrides:
+                total_row_present: true
+                total_row_unit_size: "X"
+                total_row_score: "X"
 
-    event_breakdown: # פילוח מופעים
+    event_breakdown:
       graph_1_2026:
         year: 2026
         legend:
@@ -78,7 +113,7 @@ dashboard:
         percentage: 100.0
         representation_table:
           - event: "אימון רענון חטיבה/גדוד"
-            percentage: 1
+            value: 1
       graph_2_2027:
         year: 2027
         legend:
@@ -88,4 +123,4 @@ dashboard:
         percentage: 100.0
         representation_table:
           - event: "ביקורת חטיבה"
-            percentage: 1
+            value: 1
