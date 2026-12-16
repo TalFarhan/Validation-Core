@@ -130,13 +130,77 @@ class MarsalPage(ReportShell):
             pass
         expect(self._report_ready_locator()).to_be_visible(timeout=self.timeout)
 
+    def _filter_dropdown_name(self, caption: str) -> str:
+        """Accessible name of the dropdown owned by a ``span.textRun`` caption.
+
+        The caption is a ``span.textRun``. The returned string is the dropdown
+        ``aria-label`` that ``Slicer`` already matches on the combobox and the listbox.
+        """
+        script = """(node) => {
+            const sel = "div.slicer-dropdown-menu[role='combobox'][data-testid='slicer-dropdown']";
+            const visible = (el) => {
+                const style = window.getComputedStyle(el);
+                if (!style || style.visibility === 'hidden' || style.display === 'none') {
+                    return false;
+                }
+                const rect = el.getBoundingClientRect();
+                return rect.width > 0 && rect.height > 0;
+            };
+            let current = node.parentElement;
+            while (current) {
+                const drops = Array.from(current.querySelectorAll(sel)).filter((el) => {
+                    if ((el.getAttribute('aria-label') || '') === 'SlicerDate') {
+                        return false;
+                    }
+                    return visible(el);
+                });
+                if (drops.length === 1) {
+                    return drops[0].getAttribute('aria-label') || '';
+                }
+                if (drops.length > 1) {
+                    return null;
+                }
+                current = current.parentElement;
+            }
+            return null;
+        }"""
+        for frame in self.page.frames:
+            for variant in self._quote_variants(caption):
+                try:
+                    spans = frame.locator("span.textRun").get_by_text(variant, exact=True)
+                    count = spans.count()
+                except Exception:
+                    continue
+                for index in range(count):
+                    span = spans.nth(index)
+                    try:
+                        if not span.is_visible():
+                            continue
+                        text = _plain(span.inner_text(timeout=1000))
+                    except Exception:
+                        continue
+                    if _fold(text) != _fold(variant):
+                        continue
+                    try:
+                        found = span.evaluate(script)
+                    except Exception:
+                        continue
+                    if not found:
+                        continue
+                    live = _plain(found)
+                    if live:
+                        return live
+        return ""
+
     def _slicer_for(self, slicer_id: str, role_name: str) -> Slicer:
         def settle(kind: str = "after_select", **_kwargs) -> bool:
             if kind == "after_select":
                 self.wait_for_dashboard_idle()
             return False
 
-        live_name = self._combobox_name_for_caption(role_name) or role_name
+        live_name = self._filter_dropdown_name(role_name)
+        if not live_name:
+            raise _anchor(f"dashboard.right_sidebar.filters[{slicer_id}]")
         return Slicer(
             page=self.page,
             frame=self._frame_for_role("combobox", live_name),
