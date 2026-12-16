@@ -147,10 +147,7 @@ class CreditConsumptionPage(ReportShell):
         "expense_amount": ("סכום הוצאות", "Expense amount"),
         "transactions_count": ("מספר עסקאות", "Transactions count"),
     }
-    _VIZ_NAMES = {
-        "line": ("גרף קו", "Line"),
-        "bar": ("גרף עמודות", "Bar"),
-    }
+    _TRENDS_TITLE = "סכום הוצאות לפי יום בשבוע"
     _EXPORT_HEADERS = {
         "transaction_date": ("תאריך עסקה", "תאריך", "Transaction date"),
         "authority_name": ("שם רשות", "רשות", "Authority"),
@@ -698,10 +695,76 @@ class CreditConsumptionPage(ReportShell):
 
     def set_visualization(self, kind: str) -> None:
         """Select line or bar for the Screen 1 trends visual."""
-        names = self._VIZ_NAMES[kind]
-        self._click_bilingual(*names)
+        self._click_chart_type(kind)
         self._active_visualization = kind
         self.page.wait_for_timeout(400)
+
+    def _click_chart_type(self, kind: str) -> None:
+        """Click the line or bar bookmark on the trends visual title row.
+
+        Those controls are image bookmarks in the report frame. The clickable
+        node is a link named ``סימניה . לחץ כאן כדי מעקב`` inside a
+        ``visualContainerGroup``. It has no accessible name ``גרף קו`` or
+        ``גרף עמודות``. On the title row of ``סכום הוצאות לפי יום בשבוע``
+        the right-hand group is the line chart and the group beside it is
+        the bar chart.
+        """
+        if kind not in ("line", "bar"):
+            raise KeyError(kind)
+        frame = self._report_frame()
+        title = (
+            frame.locator("h3.preTextWithEllipsis")
+            .filter(has_text=self._TRENDS_TITLE)
+            .filter(visible=True)
+        )
+        expect(title).to_have_count(1, timeout=self.timeout)
+        title_box = title.bounding_box()
+        if title_box is None:
+            raise AssertionError(f"{self._TRENDS_TITLE!r} title has no box")
+        groups = frame.locator(
+            ".visualContainerGroup:has([role='link'][aria-label^='סימניה'])"
+        )
+        hits: list[tuple[float, Locator]] = []
+        try:
+            count = groups.count()
+        except Error:
+            count = 0
+        for index in range(count):
+            group = groups.nth(index)
+            try:
+                box = group.bounding_box()
+            except Error:
+                box = None
+            if box is None or not self._on_trends_title_row(title_box, box):
+                continue
+            hits.append((box["x"], group))
+        hits.sort(key=lambda item: item[0])
+        if len(hits) < 2:
+            raise AssertionError(
+                f"{self._TRENDS_TITLE!r} title row has {len(hits)} chart bookmarks"
+            )
+        chosen = hits[-1][1] if kind == "line" else hits[-2][1]
+        link = chosen.locator(
+            "[role='link'][aria-label^='סימניה']:has(img)"
+        )
+        expect(link).to_have_count(1, timeout=self.timeout)
+        link.click(force=True)
+
+    def _on_trends_title_row(self, title_box: dict, group_box: dict) -> bool:
+        """True when a bookmark group sits on the trends visual title row."""
+        if group_box["width"] > 120 or group_box["height"] > 80:
+            return False
+        on_row = (
+            title_box["y"] - 16
+            <= group_box["y"]
+            <= title_box["y"] + title_box["height"] + 20
+        )
+        in_span = (
+            title_box["x"] - 8
+            <= group_box["x"]
+            <= title_box["x"] + title_box["width"] + 8
+        )
+        return on_row and in_span
 
     def _click_bilingual(self, hebrew: str, english: str) -> None:
         """Click a button, tab, or labeled control under either language."""
