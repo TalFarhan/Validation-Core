@@ -11,7 +11,11 @@ From the repo root, with the project virtualenv:
 That command does not open a browser. It checks the walker and
 `data/rescue/db_sanity.yaml`.
 
-After `label` captions are in the golden file:
+The browser gate expects the contracted view shape: `views.drilldown`,
+`views.total`, and representation `percentage: 1`. Labels are already
+in the file.
+
+After that shape is restored:
 
 ```powershell
 .\venv\Scripts\python.exe -m pytest tests/sanity/rescue_capabilities_dashboard/test_screen_sanity.py -m sanity -v

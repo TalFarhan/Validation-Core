@@ -15,13 +15,156 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from config.settings import settings
 from core.components.kpi import KPI
 from core.components.slicer import Slicer, SlicerDefinition
+from core.components.virtual_grid import collect_virtualized_rows
 from core.components.visual_table import VisualTable
 from core.portal.page import ReportShell
 
 _BIDI_MARKS = ("\u200f", "\u200e", "\u202a", "\u202b", "\u202c")
 _DATE_RANGE = re.compile(r"(\d{2}/\d{2}/\d{4})\s*-\s*(\d{2}/\d{2}/\d{4})")
 _DURATION = re.compile(r"\d{2}:\d{2}:\d{2}:\d{2}")
-_HOUR_LABEL = re.compile(r"\d{2}:\d{2}")
+_HOUR_LABEL = re.compile(r"\d{1,2}:\d{2}")
+_SHOW_TABLE_PATTERN = re.compile(r"הצג\s*כ?\s*טבלה|Show as a table", re.IGNORECASE)
+_BACK_TO_REPORT_PATTERN = re.compile(r"חזרה\s*לדוח|Back to report")
+_GRID_DATA_JS = """
+(el) => {
+  const textOf = (node) => (node.innerText || "")
+    .replace(/[\\u200e\\u200f\\u202a-\\u202c]/g, "")
+    .replace(/\\s+/g, " ")
+    .trim();
+  const headers = el.querySelectorAll("[role='columnheader']").length;
+  const scopes = [];
+  const mid = el.querySelector(".mid-viewport");
+  if (mid) scopes.push(mid);
+  scopes.push(el);
+  for (const scope of scopes) {
+    for (const cell of scope.querySelectorAll("[role='gridcell'], [role='cell'], td")) {
+      if (textOf(cell)) return {headers, data: true};
+    }
+    if (scope === mid) {
+      for (const wrap of scope.querySelectorAll(".pivotTableCellWrap")) {
+        if (textOf(wrap)) return {headers, data: true};
+      }
+    }
+  }
+  return {headers, data: false};
+}
+"""
+_GRID_CELLS_JS = """
+(el) => {
+  const rawText = (node) => ((node.innerText || node.textContent || "").split("\\n")[0]);
+  const attr = (node, name) => node.getAttribute(name) || "";
+  const colAttr = (node) => attr(node, "column-index") || attr(node, "data-col-index");
+  const visible = (node) => {
+    const style = window.getComputedStyle(node);
+    if (style.display === "none" || style.visibility === "hidden") return false;
+    const rect = node.getBoundingClientRect();
+    return rect.width >= 2 && rect.height >= 2;
+  };
+  const box = (node) => {
+    const rect = node.getBoundingClientRect();
+    return {left: rect.left, right: rect.right, top: rect.top, width: rect.width, height: rect.height};
+  };
+  const intersects = (rect, view) => (
+    rect.right > view.left + 1 && rect.left < view.right - 1
+    && (rect.top + rect.height) > view.top + 1 && rect.top < (view.top + view.height) - 1
+  );
+  const view = box(el);
+  const extraY = (node) => node.scrollHeight - node.clientHeight;
+  const scrollsY = (node) => {
+    const value = window.getComputedStyle(node).overflowY;
+    return value === "auto" || value === "scroll" || value === "overlay";
+  };
+  const family = [];
+  const push = (node) => { if (node && family.indexOf(node) === -1) family.push(node); };
+  const host = el.parentElement || el;
+  push(host);
+  host.querySelectorAll("*").forEach(push);
+  let scroller = null;
+  let room = 0;
+  for (const node of family) {
+    const gap = extraY(node);
+    if (gap > 1 && scrollsY(node) && gap > room) {
+      scroller = node;
+      room = gap;
+    }
+  }
+  if (!scroller) {
+    for (const node of family) {
+      const gap = extraY(node);
+      if (gap > room) {
+        scroller = node;
+        room = gap;
+      }
+    }
+  }
+  const scrollTop = scroller ? scroller.scrollTop : 0;
+  const cellOf = (node) => {
+    const rect = box(node);
+    return {
+      text: rawText(node),
+      queryRef: attr(node, "data-query-ref"),
+      columnIndex: colAttr(node),
+      ariaCol: attr(node, "aria-colindex"),
+      centerX: (rect.left + rect.right) / 2
+    };
+  };
+  const headers = [];
+  for (const node of el.querySelectorAll("[role='columnheader']")) {
+    if (!visible(node)) continue;
+    const rect = box(node);
+    if (!intersects(rect, view)) continue;
+    headers.push({
+      text: rawText(node),
+      queryRef: attr(node, "data-query-ref"),
+      columnIndex: colAttr(node),
+      ariaCol: attr(node, "aria-colindex"),
+      left: rect.left,
+      right: rect.right
+    });
+  }
+  const rows = [];
+  const pushRow = (ariaRow, top, nodes) => {
+    const cells = [];
+    for (const node of nodes) {
+      if (!visible(node)) continue;
+      const rect = box(node);
+      if (!intersects(rect, view)) continue;
+      cells.push(cellOf(node));
+    }
+    if (!cells.length) return;
+    rows.push({ariaRow: ariaRow || "", top: top, cells: cells});
+  };
+  let roleCount = 0;
+  for (const row of el.querySelectorAll("[role='row']")) {
+    if (!visible(row)) continue;
+    if (row.querySelector("[role='columnheader']")) continue;
+    const rect = box(row);
+    if (!intersects(rect, view)) continue;
+    let nodes = row.querySelectorAll("[role='rowheader'], [role='gridcell'], [role='cell'], td");
+    if (!nodes.length) nodes = row.querySelectorAll(".pivotTableCellWrap");
+    const before = rows.length;
+    pushRow(attr(row, "aria-rowindex"), rect.top, nodes);
+    if (rows.length > before) roleCount += 1;
+  }
+  if (!roleCount) {
+    const mid = el.querySelector(".mid-viewport") || el;
+    const groups = new Map();
+    for (const node of mid.querySelectorAll(".pivotTableCellWrap")) {
+      if (!visible(node)) continue;
+      if (node.closest("[role='columnheader']")) continue;
+      const rect = box(node);
+      if (!intersects(rect, view)) continue;
+      const band = Math.round((scrollTop + rect.top) / 8);
+      if (!groups.has(band)) groups.set(band, {ariaRow: "", top: rect.top, cells: []});
+      groups.get(band).cells.push(cellOf(node));
+    }
+    for (const group of groups.values()) {
+      if (group.cells.length) rows.push(group);
+    }
+  }
+  return {scrollTop: scrollTop, headers: headers, rows: rows};
+}
+"""
 _FEEDBACK_HEADER = re.compile(r"שליחת הסקר")
 _CANVAS_COUNT_PERCENT = re.compile(
     r"(\d[\d,]*)\s*\(\s*(\d+(?:[.,]\d+)?%)\s*\)"
@@ -92,9 +235,9 @@ _INQUIRY_SETTLED_JS = """() => {
     window.__vcInquiryToken = token;
     return false;
 }"""
-# Runs in the report iframe. Returns true only when each survey card shows the
-# same visible metric on two polls and that metric is not inside a tooltip.
-_SURVEY_SETTLED_JS = """() => {
+# Runs in the report iframe. Returns one state per survey section. A spinner
+# counts only inside the card that does not also contain another section title.
+_SURVEY_REGION_JS = """() => {
     const norm = (value) => (value || "").replace(/[\\u200e\\u200f\\u202a\\u202b\\u202c]/g, "").replace(/\\s+/g, " ").trim();
     const visible = (el) => {
         if (!el || el.getAttribute("aria-hidden") === "true") return false;
@@ -105,16 +248,55 @@ _SURVEY_SETTLED_JS = """() => {
         return box.width >= 1 && box.height >= 1;
     };
     const groups = [
-        ["מוקד טלפוני"],
-        ["מענה כתוב"],
-        ["אחוז תקינות", "שיחות שנבדקו", "בקרת איכות"],
+        ["phone_center", ["מוקד טלפוני"]],
+        ["written_response", ["מענה כתוב"]],
+        ["quality_control", ["בקרת איכות", "אחוז תקינות", "שיחות שנבדקו"]],
     ];
     const metricOf = (el) => {
         const label = norm(el.getAttribute && el.getAttribute("aria-label") || "");
-        const labelled = label.match(/(\\d[\\d,]*|לא ידוע|אין מידע)\\s*\\.?$/);
+        const labelled = label.match(/(\\d[\\d,]*(?:\\.\\d+)?%?|לא ידוע|אין מידע)\\s*\\.?$/);
         if (labelled) return labelled[1];
         const text = norm(el.innerText || el.textContent || "");
-        return /^(?:\\d[\\d,]*|לא ידוע|אין מידע)$/.test(text) ? text : "";
+        return /^(?:\\d[\\d,]*(?:\\.\\d+)?%?|לא ידוע|אין מידע)$/.test(text) ? text : "";
+    };
+    const findTitle = (aliases) => {
+        const headingSelector = "h1,h2,h3,h4,h5,h6,[role='heading']";
+        for (const title of aliases) {
+            const headings = Array.from(document.body.querySelectorAll(headingSelector)).filter((el) => {
+                if (!visible(el) || (el.closest && el.closest("a"))) return false;
+                const text = norm(el.innerText || el.textContent || "");
+                return text === title || text.includes(title);
+            });
+            headings.sort((left, right) => {
+                const a = left.getBoundingClientRect();
+                const b = right.getBoundingClientRect();
+                return (a.width * a.height) - (b.width * b.height);
+            });
+            if (headings.length) return headings[0];
+            const exact = Array.from(document.body.querySelectorAll("div,span,p,text")).filter((el) => {
+                if (!visible(el) || (el.closest && el.closest("a"))) return false;
+                const text = norm(el.innerText || el.textContent || "");
+                return text === title;
+            });
+            exact.sort((left, right) => {
+                const a = left.getBoundingClientRect();
+                const b = right.getBoundingClientRect();
+                return (a.width * a.height) - (b.width * b.height);
+            });
+            if (exact.length) return exact[0];
+        }
+        return null;
+    };
+    const cardOf = (titleNode, foreign) => {
+        let chosen = titleNode;
+        let node = titleNode.parentElement;
+        while (node && node !== document.body) {
+            const text = norm(node.innerText || node.textContent || "");
+            if (foreign.some((title) => text.includes(title))) break;
+            chosen = node;
+            node = node.parentElement;
+        }
+        return chosen;
     };
     const metricUnder = (titleNode) => {
         const label = titleNode.getBoundingClientRect();
@@ -138,48 +320,26 @@ _SURVEY_SETTLED_JS = """() => {
         }
         return best;
     };
-    const parts = [];
-    for (const aliases of groups) {
-        let titleNode = null;
-        for (const title of aliases) {
-            const nodes = Array.from(document.body.querySelectorAll("h1,h2,h3,h4,h5,h6,[role='heading']")).filter((el) => {
-                if (!visible(el) || (el.closest && el.closest("a"))) return false;
-                const text = norm(el.innerText || el.textContent || "");
-                return text.includes(title);
-            });
-            nodes.sort((left, right) => {
-                const a = left.getBoundingClientRect();
-                const b = right.getBoundingClientRect();
-                return (a.width * a.height) - (b.width * b.height);
-            });
-            if (nodes.length) {
-                titleNode = nodes[0];
-                break;
-            }
-        }
+    const result = {};
+    for (const [key, aliases] of groups) {
+        const foreign = groups
+            .filter(([other]) => other !== key)
+            .map(([, otherAliases]) => otherAliases[0]);
+        const titleNode = findTitle(aliases);
         if (!titleNode) {
-            window.__vcSurveyToken = "";
-            return false;
+            result[key] = "absent";
+            continue;
         }
-        const card = titleNode.closest("[class*='visualContainer'], [class*='visual-container']") || titleNode.parentElement;
-        if (card) {
-            const spinning = Array.from(card.querySelectorAll("[class*='spinner'], [aria-busy='true']")).some(visible);
-            if (spinning) {
-                window.__vcSurveyToken = "";
-                return false;
-            }
+        const card = cardOf(titleNode, foreign);
+        const spinning = Array.from(card.querySelectorAll("[class*='spinner'], [aria-busy='true']")).some(visible);
+        if (spinning) {
+            result[key] = "loading";
+            continue;
         }
         const metric = metricUnder(titleNode);
-        if (!metric) {
-            window.__vcSurveyToken = "";
-            return false;
-        }
-        parts.push(metric);
+        result[key] = metric ? ("settled:" + metric) : "empty";
     }
-    const token = parts.join("|");
-    if (window.__vcSurveyToken === token) return true;
-    window.__vcSurveyToken = token;
-    return false;
+    return result;
 }"""
 _VISUAL_HOST_SELECTOR = (
     "[class*='visualContainerHost'], [class*='visual-container-host'], "
@@ -206,6 +366,291 @@ def _plain(raw: str) -> str:
         if text[:half] == text[half:]:
             return text[:half]
     return text
+
+
+# Seen by virtual_grid._store as already filled: strip() keeps this, and a later
+# non-blank from another paint cannot replace an in-view empty cell.
+_LOCKED_EMPTY = "\x00"
+_HEADER_MARK = "\x00hdr\x1f"
+
+
+def _normalize_cell(raw: str) -> str:
+    """Trim one cell. A non-breaking space or a literal ``&nbsp;`` is empty."""
+    text = "" if raw is None else str(raw)
+    if text == _LOCKED_EMPTY:
+        return ""
+    text = text.replace("\u00a0", " ").replace("&nbsp;", " ").replace("&NBSP;", " ")
+    return _plain(text)
+
+
+def _content_band(scroll_top: float, row_top: float) -> int:
+    """8px band of a row's top inside the scrolled grid."""
+    try:
+        content_y = float(scroll_top) + float(row_top)
+    except (TypeError, ValueError):
+        content_y = 0.0
+    return int(content_y / 8.0 + 0.5)
+
+
+def _column_key(*, query_ref: str, column_index: str, aria_col: str) -> str:
+    """Column id from query ref, then column-index, then aria-colindex."""
+    query = _plain(str(query_ref or ""))
+    if query:
+        return "q:" + query
+    index = _plain(str(column_index or ""))
+    if index:
+        return "i:" + index
+    aria = _plain(str(aria_col or ""))
+    if aria.isdigit() and int(aria) > 0:
+        return "a:" + str(int(aria))
+    return ""
+
+
+class _RowKeyState:
+    """Row ids for one grid walk.
+
+    ``aria-rowindex`` is the id while that index stays on one 8px band, allowing
+    one band of jitter. A repeated index on a distant band leaves the first row
+    on its original id and keys the new row by content Y.
+    """
+
+    def __init__(self) -> None:
+        self._bands: dict[str, set[int]] = {}
+        self._key_for_band: dict[tuple[str, int], str] = {}
+
+    def row_key(self, aria: str, band: int) -> str:
+        ykey = f"y:{int(band)}"
+        text = _plain(str(aria or ""))
+        if text.isdigit():
+            text = str(int(text))
+        else:
+            text = ""
+        if not text:
+            return ykey
+        known = self._bands.setdefault(text, set())
+        close = [prev for prev in known if abs(prev - band) <= 1]
+        if close:
+            prev = min(close, key=lambda item: abs(item - band))
+            known.add(band)
+            self._key_for_band[(text, band)] = self._key_for_band[(text, prev)]
+            return self._key_for_band[(text, prev)]
+        if known:
+            known.add(band)
+            self._key_for_band[(text, band)] = ykey
+            return ykey
+        known.add(band)
+        key = f"a:{text}"
+        self._key_for_band[(text, band)] = key
+        return key
+
+
+def _header_index_at_x(headers: list[tuple[str, dict]], center_x) -> int | None:
+    """Index of the narrowest in-view header whose x-range contains ``center_x``."""
+    try:
+        x = float(center_x)
+    except (TypeError, ValueError):
+        return None
+    best: int | None = None
+    best_width: float | None = None
+    for index, (key, header) in enumerate(headers):
+        if not key:
+            continue
+        try:
+            left = float(header.get("left"))
+            right = float(header.get("right"))
+        except (TypeError, ValueError):
+            continue
+        if right < left:
+            left, right = right, left
+        if left - 1 <= x <= right + 1:
+            width = right - left
+            if best_width is None or width < best_width:
+                best = index
+                best_width = width
+    return best
+
+
+def _prepared_headers(payload: dict) -> list[tuple[str, dict]]:
+    prepared: list[tuple[str, dict]] = []
+    for header in payload.get("headers") or []:
+        if not isinstance(header, dict):
+            continue
+        key = _column_key(
+            query_ref=str(header.get("queryRef") or ""),
+            column_index=str(header.get("columnIndex") or ""),
+            aria_col=str(header.get("ariaCol") or ""),
+        )
+        if not key:
+            label = _normalize_cell(str(header.get("text") or ""))
+            key = f"h:{label}" if label else ""
+        prepared.append((key, header))
+    return prepared
+
+
+def _is_painted_header_row(cells: list[dict], headers: list[tuple[str, dict]]) -> bool:
+    labels = [
+        _normalize_cell(str(header.get("text") or ""))
+        for _, header in headers
+    ]
+    labels = [label for label in labels if label]
+    texts = [_normalize_cell(str(cell.get("text") or "")) for cell in cells]
+    texts = [text for text in texts if text]
+    return bool(labels) and texts == labels
+
+
+def _bind_viewport(payload: dict, state: _RowKeyState) -> list[dict[str, str]]:
+    """Place one viewport on row and column ids. An in-view hole stays locked empty."""
+    if not isinstance(payload, dict):
+        return []
+    try:
+        scroll_top = float(payload.get("scrollTop") or 0)
+    except (TypeError, ValueError):
+        scroll_top = 0.0
+    headers = _prepared_headers(payload)
+    found: list[dict[str, str]] = []
+    for raw_row in payload.get("rows") or []:
+        if not isinstance(raw_row, dict):
+            continue
+        cells = [cell for cell in (raw_row.get("cells") or []) if isinstance(cell, dict)]
+        if _is_painted_header_row(cells, headers):
+            continue
+        try:
+            top = float(raw_row.get("top") or 0)
+        except (TypeError, ValueError):
+            top = 0.0
+        row_key = state.row_key(str(raw_row.get("ariaRow") or ""), _content_band(scroll_top, top))
+        item: dict[str, str] = {"\x00row": row_key}
+        for cell in cells:
+            own = _column_key(
+                query_ref=str(cell.get("queryRef") or ""),
+                column_index=str(cell.get("columnIndex") or ""),
+                aria_col=str(cell.get("ariaCol") or ""),
+            )
+            at_x = _header_index_at_x(headers, cell.get("centerX"))
+            if own:
+                col = own
+            elif at_x is not None and headers[at_x][0]:
+                col = headers[at_x][0]
+            else:
+                continue
+            text = _normalize_cell(str(cell.get("text") or ""))
+            stored = text if text else _LOCKED_EMPTY
+            current = item.get(col)
+            if current is None or (current == _LOCKED_EMPTY and stored != _LOCKED_EMPTY):
+                item[col] = stored
+            label = ""
+            for key, header in headers:
+                if key == col:
+                    label = _normalize_cell(str(header.get("text") or ""))
+                    break
+            if not label and at_x is not None and not own:
+                label = _normalize_cell(str(headers[at_x][1].get("text") or ""))
+            if label:
+                item.setdefault(f"{_HEADER_MARK}{col}", label)
+        for key, header in headers:
+            if not key:
+                continue
+            label = _normalize_cell(str(header.get("text") or ""))
+            if label:
+                item.setdefault(f"{_HEADER_MARK}{key}", label)
+            item.setdefault(key, _LOCKED_EMPTY)
+        if any(
+            not str(key).startswith("\x00") and value != _LOCKED_EMPTY
+            for key, value in item.items()
+        ):
+            found.append(item)
+    return found
+
+
+def _project_bound_row(row: dict) -> dict[str, str]:
+    """Header labels. A locked empty cell is ``''``."""
+    labels: dict[str, str] = {}
+    for key, value in row.items():
+        name = str(key)
+        if name.startswith(_HEADER_MARK):
+            labels[name[len(_HEADER_MARK) :]] = _normalize_cell(str(value))
+    item: dict[str, str] = {}
+    for key, value in row.items():
+        name = str(key)
+        if name.startswith("\x00"):
+            continue
+        label = labels.get(name) or name
+        text = "" if value == _LOCKED_EMPTY else _normalize_cell(str(value))
+        if label in item:
+            label = f"{label}\x00{name}"
+        item[label] = text
+    return item
+
+
+def _match_header_field(
+    header: str, header_map: dict[str, tuple[str, ...]]
+) -> str | None:
+    text = _plain(header)
+    if not text:
+        return None
+    for field, aliases in header_map.items():
+        if text in aliases:
+            return field
+    best = None
+    best_len = 0
+    for field, aliases in header_map.items():
+        for alias in aliases:
+            if len(alias) >= 4 and alias in text and len(alias) > best_len:
+                best = field
+                best_len = len(alias)
+    return best
+
+
+def _map_bound_rows(
+    rows: list[dict[str, str]],
+    header_map: dict[str, tuple[str, ...]],
+) -> list[dict]:
+    """Map header labels onto fields. An empty cell stays empty. The full tuple dedupes."""
+    seen: set[tuple[str, ...]] = set()
+    ordered: list[dict] = []
+    fields = tuple(header_map)
+    for row in rows:
+        data = [
+            (str(key), value)
+            for key, value in row.items()
+            if not str(key).startswith("\x00")
+        ]
+        values = [
+            "" if value == _LOCKED_EMPTY else _normalize_cell(str(value))
+            for _, value in data
+        ]
+        first = values[0] if values else ""
+        if first.startswith('סה"כ') or first.startswith("סה״כ"):
+            continue
+        item = {field: "" for field in fields}
+        bound: set[str] = set()
+        for header, cell in data:
+            key = _plain(str(header).split("\x00", 1)[0])
+            field = _match_header_field(key, header_map)
+            if field and field not in bound:
+                item[field] = "" if cell == _LOCKED_EMPTY else _normalize_cell(str(cell))
+                bound.add(field)
+        if not any(item.values()):
+            continue
+        identity = tuple(item[field] for field in fields)
+        if identity in seen:
+            continue
+        seen.add(identity)
+        ordered.append(item)
+    return ordered
+
+
+class _SatisfactionView(dict):
+    """Lazy satisfaction map. Chart keys do not classify survey cards."""
+
+    def __init__(self, page: "PublicInquiriesPage"):
+        super().__init__()
+        self._page = page
+
+    def __getitem__(self, key: str):
+        if key not in self:
+            dict.__setitem__(self, key, self._page._satisfaction_section(key))
+        return dict.__getitem__(self, key)
 
 
 class PublicInquiriesPage(ReportShell):
@@ -305,7 +750,7 @@ class PublicInquiriesPage(ReportShell):
     _SURVEY_SECTIONS = {
         "phone_center": ("מוקד טלפוני",),
         "written_response": ("מענה כתוב",),
-        "quality_control": ("אחוז תקינות", "שיחות שנבדקו", "בקרת איכות"),
+        "quality_control": ("בקרת איכות", "אחוז תקינות", "שיחות שנבדקו"),
     }
     _SURVEY_LABELS = {
         "surveys_sent": ("סקרים שנשלחו", "נשלחו"),
@@ -326,22 +771,22 @@ class PublicInquiriesPage(ReportShell):
         "initial_response_time": ("זמן מענה ראשוני", "מועד מענה ראשוני"),
         "opening_time": ("זמן פתיחה", "מועד פתיחה"),
         "language": ("שפה",),
-        "agent_name": ("שם נציג", "נציג"),
+        "agent_name": ("שם נציג", "נציג", "שם מטפל"),
         "customer_name": ("שם לקוח", "לקוח"),
         "chat_id": ("מזהה צ'אט", "מזהה צ׳אט", "מזהה שיחה"),
     }
     _FEEDBACK_HEADERS = {
-        "inquiry_id": ("מזהה פנייה", "מזהה פניה", "מזהה בירור"),
+        "request_id": ("מזהה פנייה", "מזהה פניה", "מזהה בירור"),
         "comments": ("הערות", "הערה"),
         "opening_time": ("זמן פתיחה", "מועד פתיחה"),
         "initial_response_time": ("זמן מענה ראשוני", "מועד מענה ראשוני"),
         "platform": ("פלטפורמה",),
         "customer_name": ("שם לקוח", "לקוח"),
-        "agent_name": ("שם נציג", "נציג"),
-        "survey_sent_time": ("זמן שליחת סקר", "מועד שליחת סקר"),
-        "is_service_courteous": ("האם השירות היה אדיב", "אדיב"),
-        "is_service_professional": ("האם השירות היה מקצועי", "מקצועי"),
-        "did_info_help": ("האם המידע סייע", "המידע סייע"),
+        "agent_name": ("שם נציג", "נציג", "שם מטפל"),
+        "survey_sent_time": ("זמן שליחת סקר", "מועד שליחת סקר", "מועד שליחת הסקר"),
+        "service_courteous": ("האם השירות היה אדיב", "האם השירות אדיב", "אדיב"),
+        "service_professional": ("האם השירות היה מקצועי", "האם השירות מקצועי", "מקצועי"),
+        "info_helpful": ("האם המידע סייע", "המידע סייע", "האם מידע סייע"),
         "phone_number": ("מספר טלפון", "טלפון"),
     }
 
@@ -350,7 +795,8 @@ class PublicInquiriesPage(ReportShell):
     def __init__(self, page: Page):
         super().__init__(page)
         self._current_screen_id = "screen_1"
-        self.url = settings.LOGIN_URL or settings.DASHBOARD_URL
+        self._row_key_state = _RowKeyState()
+        self.url = settings.PORTAL_CATALOG_URL
         frame = page.frame_locator("main iframe")
         self._kpi = KPI(page=page, frame=frame, timeout_ms=self.timeout)
         self._charts = VisualTable(page=page, frame=frame, timeout_ms=self.timeout)
@@ -369,8 +815,37 @@ class PublicInquiriesPage(ReportShell):
         )
 
     def phrase_is_visible(self, phrase: str, timeout_ms: int = 2_000) -> bool:
-        """True when the report iframe shows this phrase."""
-        if not phrase:
+        """True when the report iframe shows this phrase.
+
+        An exact phrase and a `` - `` header match before any comma split.
+        A comma-separated string is checked item by item only after both fail.
+        """
+        if not isinstance(phrase, str) or not phrase:
+            return False
+        if self._single_phrase_visible(phrase, timeout_ms):
+            return True
+        core = re.sub(r"\s*\([^)]*\)\s*$", "", phrase).strip()
+        parts = [part.strip() for part in core.split(" - ") if part.strip()]
+        if len(parts) > 1 and all(self._body_contains(part) for part in parts):
+            return True
+        tokens = [token.strip() for token in core.split(", ") if token.strip()]
+        if len(tokens) > 1:
+            return self.items_are_visible(tokens, timeout_ms)
+        return False
+
+    def items_are_visible(self, items, timeout_ms: int = 2_000) -> bool:
+        """True when every item is visible as its own phrase. Items are not split."""
+        if isinstance(items, str) or not items:
+            return False
+        return all(
+            self._single_phrase_visible(str(item), timeout_ms)
+            for item in items
+            if str(item).strip()
+        )
+
+    def _single_phrase_visible(self, phrase: str, timeout_ms: int = 2_000) -> bool:
+        """Exact locator or collapsed body text. Does not split on dashes or commas."""
+        if not isinstance(phrase, str) or not phrase:
             return False
         locator = self._iframe_phrase_locator(phrase)
         try:
@@ -378,12 +853,7 @@ class PublicInquiriesPage(ReportShell):
                 return True
         except Error:
             pass
-        if self._body_contains(phrase):
-            return True
-        # The live header omits a trailing parenthetical and splits the rest on " - ".
-        core = re.sub(r"\s*\([^)]*\)\s*$", "", phrase).strip()
-        parts = [part.strip() for part in core.split(" - ") if part.strip()]
-        return bool(parts) and all(self._body_contains(part) for part in parts)
+        return self._body_contains(phrase)
 
     def visual_is_rendered(self, title: str) -> bool:
         """True when a chart or card title is visible. Does not open a table."""
@@ -521,7 +991,11 @@ class PublicInquiriesPage(ReportShell):
         return self._read_grid(self._INVESTIGATION_HEADERS)
 
     def read_feedback_rows(self) -> list[dict]:
-        """Feedback grid rows, including comments. Blank cells are ''."""
+        """Feedback grid rows, including comments. Blank cells are ''.
+
+        A ``visual-tableEx`` that has column headers and no data cells is an
+        empty table. That is ``[]``, not a missing table.
+        """
         return self._read_grid(self._FEEDBACK_HEADERS)
 
     def select_satisfaction_tab(self, label: str) -> None:
@@ -590,7 +1064,7 @@ class PublicInquiriesPage(ReportShell):
             box = None
         fill = self._button_fill_over(box) if box is not None else None
         if fill is not None:
-            fill.click()
+            fill.click(force=True)
             return
         label_node.click(force=True)
 
@@ -603,6 +1077,8 @@ class PublicInquiriesPage(ReportShell):
             return None
         center_x = box["x"] + box["width"] / 2
         center_y = box["y"] + box["height"] / 2
+        best = None
+        best_area = None
         for index in range(count):
             fill = fills.nth(index)
             try:
@@ -613,9 +1089,13 @@ class PublicInquiriesPage(ReportShell):
                 continue
             inside_x = fill_box["x"] <= center_x <= fill_box["x"] + fill_box["width"]
             inside_y = fill_box["y"] <= center_y <= fill_box["y"] + fill_box["height"]
-            if inside_x and inside_y:
-                return fill
-        return None
+            if not inside_x or not inside_y:
+                continue
+            area = fill_box["width"] * fill_box["height"]
+            if best_area is None or area < best_area:
+                best = fill
+                best_area = area
+        return best
 
     def _hide_satisfaction_spinner(self) -> None:
         """Hide a visible spinner in the service-reception section.
@@ -635,22 +1115,35 @@ class PublicInquiriesPage(ReportShell):
             return
 
     def _wait_for_survey_cards(self) -> None:
-        """Wait until each survey section has finished painting a visible metric.
+        """Classify each survey card. A titled card that is still loading raises."""
+        self._wait_for_survey_regions()
 
-        The three section titles must be visible. A visible spinner inside a
-        card must be hidden. The metric under each title must then be unchanged
-        on two successive reads. Golden display strings are not the ready signal.
+    def _wait_for_survey_regions(self) -> None:
+        """Poll per-card states until two reads match.
+
+        ``absent`` and ``empty`` may stabilize. ``loading``, a changing metric,
+        or a missing report frame raises ``Survey cards did not settle``.
         """
-        frame = self._report_frame()
-        for _section, titles in self._SURVEY_SECTIONS.items():
-            pattern = re.compile("|".join(re.escape(title) for title in titles))
-            expect(
-                self._first_outside_tooltip(
-                    frame.get_by_role("heading", name=pattern).filter(visible=True)
-                )
-            ).to_be_visible(timeout=self.timeout)
-            self._hide_card_spinner(titles[0])
-        self._expect_survey_metrics_settled()
+        body = self._report_frame().locator("body")
+        deadline = time.monotonic() + (self.timeout / 1000)
+        previous = None
+        latest = None
+        while True:
+            try:
+                latest = body.evaluate(_SURVEY_REGION_JS)
+            except Error:
+                latest = None
+            stable = (
+                isinstance(latest, dict)
+                and latest == previous
+                and all(not str(value).startswith("loading") for value in latest.values())
+            )
+            if stable:
+                return
+            if time.monotonic() >= deadline:
+                raise AssertionError("Survey cards did not settle")
+            previous = latest
+            time.sleep(0.25)
 
     def _hide_card_spinner(self, title: str) -> None:
         """Hide a visible spinner inside the visual that contains this title."""
@@ -666,31 +1159,40 @@ class PublicInquiriesPage(ReportShell):
             return
 
     def _expect_survey_metrics_settled(self) -> None:
-        """Poll the iframe body until two reads of the visible survey metrics match."""
-        self._poll_body_script(
-            "() => { window.__vcSurveyToken = ''; }",
-            _SURVEY_SETTLED_JS,
-            "Survey cards did not settle",
-        )
+        """Poll until each survey card is stable. A loading card still raises."""
+        self._wait_for_survey_regions()
 
     def read_satisfaction(self) -> dict:
-        """Survey cards plus the distributions and channel charts currently on screen."""
-        self._wait_for_survey_cards()
-        return {
-            "surveys_summary": self._read_surveys_summary(),
-            "message_reception": {
+        """Survey cards plus the distributions and channel charts currently on screen.
+
+        Chart keys do not wait for the survey cards. The summary key classifies
+        each card and raises when a titled card is still loading.
+        """
+        return _SatisfactionView(self)
+
+    def _satisfaction_section(self, key: str):
+        """One satisfaction block. Only the summary waits on survey cards."""
+        if key == "surveys_summary":
+            self._wait_for_survey_regions()
+            return self._read_surveys_summary()
+        if key == "message_reception":
+            return {
                 "question": "האם המידע שהתקבל סייע",
                 "responses": self._read_category_chart("message_reception", "level"),
-            },
-            "service_reception": {
-                "question": "האם השירות שהתקבל היה אדיב",
+            }
+        if key == "service_reception":
+            question = getattr(self, "_selected_satisfaction_question", None) or (
+                "האם השירות שהתקבל היה אדיב"
+            )
+            return {
+                "question": question,
                 "responses": self._read_category_chart("service_reception", "level"),
-            },
-            "leading_contact_channels": self._read_category_chart(
-                "leading_contact_channels", "channel"
-            ),
-            "platforms_breakdown": self._read_category_chart("platforms_breakdown", "platform"),
-        }
+            }
+        if key == "leading_contact_channels":
+            return self._read_category_chart("leading_contact_channels", "channel")
+        if key == "platforms_breakdown":
+            return self._read_category_chart("platforms_breakdown", "platform")
+        raise KeyError(key)
 
     def _wait_until_ready(self, screen_id: str) -> None:
         """Wait on a screen-specific locator. The full title is split across text runs."""
@@ -709,7 +1211,6 @@ class PublicInquiriesPage(ReportShell):
                     frame.get_by_text("ניתוח משובי שביעות רצון", exact=False).filter(visible=True)
                 )
             ).to_be_visible(timeout=self.timeout)
-            self._wait_for_survey_cards()
             return
         if screen_id == "screen_4":
             # Headers can show before the October range is applied. Do not wait
@@ -1118,7 +1619,7 @@ class PublicInquiriesPage(ReportShell):
         if title is None:
             return []
         try:
-            container = self._visual_container(title)
+            container = self._visual_container(title, charts_only=True)
             try:
                 canvas = _plain(container.inner_text(timeout=2_000))
             except Error:
@@ -1140,13 +1641,13 @@ class PublicInquiriesPage(ReportShell):
             "platform": ("פלטפורמה", "מדיה", "ערוץ", "Platform"),
             "language": ("שפה", "Language"),
             "type": ("סוג", "Type"),
-            "topic": ("נושא", "Topic"),
+            "topic": ("נושא", "Topic", "ConversationLabels"),
             "level": ("רמה", "תשובה", "Level"),
             "channel": ("ערוץ", "ערוץ יצירת קשר", "Channel"),
         }
         header_map = {
             label_field: label_aliases.get(label_field, (label_field,)),
-            "count": ("כמות", "מספר", "ספירה", "Count", "פניות"),
+            "count": ("כמות", "מספר", "ספירה", "Count", "פניות", "#CountTicketLabelID"),
             "percentage": ("אחוז", "Percentage", "%"),
         }
         item = {label_field: "", "count": "", "percentage": ""}
@@ -1207,7 +1708,9 @@ class PublicInquiriesPage(ReportShell):
         if title is None:
             return {"series": [], "x_axis_labels": []}
         try:
-            rows = self._charts.read_rows(self._visual_container(title), name=title)
+            rows = self._charts.read_rows(
+                self._visual_container(title, charts_only=True), name=title
+            )
         except (Error, PlaywrightTimeoutError, AssertionError):
             return {"series": [], "x_axis_labels": []}
         return self._hourly_from_rows(rows)
@@ -1230,7 +1733,10 @@ class PublicInquiriesPage(ReportShell):
         if time_header is not None:
             for row in rows:
                 label = _plain(row.get(time_header, ""))
-                if _HOUR_LABEL.fullmatch(label) and label not in labels:
+                if _HOUR_LABEL.fullmatch(label):
+                    hour, minute = label.split(":", 1)
+                    label = f"{int(hour):02d}:{minute}"
+                if label and label not in labels and _HOUR_LABEL.fullmatch(label):
                     labels.append(label)
             series = [
                 header
@@ -1381,21 +1887,466 @@ class PublicInquiriesPage(ReportShell):
         return None
 
     def _read_grid(self, header_map: dict[str, tuple[str, ...]]) -> list[dict]:
-        """Open Show as a table on the grid visual and map rows onto header_map.
+        """Read the on-canvas grid, or open Show as a table when that grid has no rows.
 
-        The canvas grid is not a fallback. A missing menu, back button, or data
-        cell raises. After the data view closes, the screen ready locator must
-        be visible again.
+        Column headers plus data cells are read in place, so the cell context
+        menu is never opened on a table that is already visible. Show as a
+        table is the fallback. After it opens, Back to report always runs.
+        Headers with zero data cells are an empty table. A visual with no
+        headers and no table raises.
         """
-        grid = self._visible_grid()
-        if grid is None:
-            return []
-        host = self._grid_visual_host(grid)
-        name = "feedback grid" if "inquiry_id" in header_map else "investigation grid"
-        rows = self._charts.read_rows(host, name=name)
+        name = "feedback grid" if "survey_sent_time" in header_map else "investigation grid"
+        host = self._grid_read_host(header_map, name)
+        self._settle_grid_host(host)
+        self._poll_grid_data(host)
+        grid = self._on_canvas_grid(host, header_map)
+        state = self._grid_state(grid) if grid is not None else {"headers": 0, "data": False}
+        # A body that paints fewer cells than column headers, or that still
+        # scrolls sideways, is not the full table. Show as a table is that read.
+        if (
+            grid is not None
+            and state["data"]
+            and self._canvas_rows_complete(grid)
+            and not self._horizontally_virtualized(grid)
+        ):
+            rows = self._collect_grid_rows(grid)
+        elif int(state["headers"]) > 0:
+            try:
+                rows = self._read_via_show_as_table(host, name)
+            except AssertionError as exc:
+                if "חזרה לדוח" in str(exc) or "Back to report" in str(exc):
+                    raise
+                rows = []
+        else:
+            rows = self._read_via_show_as_table(host, name)
         mapped = self._map_table_rows(rows, header_map)
+        if not mapped:
+            pivot = self._map_table_rows(self._read_pivot_body(host), header_map)
+            if pivot:
+                mapped = pivot
         self._wait_until_ready(self._current_screen_id)
         return mapped
+
+    def _grid_read_host(self, header_map: dict[str, tuple[str, ...]], name: str) -> Locator:
+        """Visual that owns this grid. Screen 4 is the survey-sent tableEx."""
+        if "survey_sent_time" in header_map:
+            return self._feedback_table_host()
+        grid = self._visible_grid()
+        if grid is None:
+            raise AssertionError(f"{name!r} has no accessible table")
+        return self._grid_visual_host(grid)
+
+    def _settle_grid_host(self, host: Locator) -> None:
+        """Scroll the visual into view and wait until its spinner is gone."""
+        try:
+            host.scroll_into_view_if_needed(timeout=self.timeout)
+        except Error:
+            pass
+        for scope in (host, self._report_frame()):
+            spinner = scope.locator("[class*='spinner'], [aria-busy='true']").filter(
+                visible=True
+            )
+            try:
+                if spinner.count() > 0:
+                    expect(spinner.first).to_be_hidden(timeout=self.timeout)
+            except Error:
+                pass
+
+    def _poll_grid_data(self, node: Locator, timeout_ms: int = 4000) -> None:
+        """Wait until a data cell is painted. A header-only body stays header-only.
+
+        The wait is the next paint, bounded by a few seconds. ``.mid-viewport``
+        box height is not treated as a row.
+        """
+        try:
+            node.wait_for_function(
+                """(el) => {
+                  const textOf = (node) => (node.innerText || "")
+                    .replace(/[\\u200e\\u200f\\u202a-\\u202c]/g, "")
+                    .replace(/\\s+/g, " ")
+                    .trim();
+                  const mid = el.querySelector(".mid-viewport");
+                  const scopes = mid ? [mid, el] : [el];
+                  for (const scope of scopes) {
+                    for (const cell of scope.querySelectorAll("[role='gridcell'], [role='cell'], td")) {
+                      if (textOf(cell)) return true;
+                    }
+                    if (scope === mid) {
+                      for (const wrap of scope.querySelectorAll(".pivotTableCellWrap")) {
+                        if (textOf(wrap)) return true;
+                      }
+                    }
+                  }
+                  return false;
+                }""",
+                timeout=timeout_ms,
+            )
+        except (Error, PlaywrightTimeoutError):
+            return
+
+    def _grid_state(self, node: Locator) -> dict:
+        """Header count and whether a non-header cell has text."""
+        try:
+            raw = node.evaluate(_GRID_DATA_JS)
+        except Error:
+            return {"headers": 0, "data": False}
+        if not isinstance(raw, dict):
+            return {"headers": 0, "data": False}
+        return {"headers": int(raw.get("headers") or 0), "data": bool(raw.get("data"))}
+
+    def _on_canvas_grid(
+        self, host: Locator, header_map: dict[str, tuple[str, ...]]
+    ) -> Locator | None:
+        """Visible grid inside this visual whose headers match header_map."""
+        best: Locator | None = None
+        best_score = 0
+        for role in ("grid", "table", "treegrid"):
+            nodes = host.get_by_role(role)
+            try:
+                count = nodes.count()
+            except Error:
+                continue
+            for index in range(count):
+                candidate = nodes.nth(index)
+                try:
+                    if not candidate.is_visible():
+                        continue
+                except Error:
+                    continue
+                score = self._header_overlap(candidate, header_map)
+                if score > best_score:
+                    best = candidate
+                    best_score = score
+        if best is not None:
+            return best
+        if self._header_overlap(host, header_map) > 0:
+            return host
+        return None
+
+    def _header_overlap(
+        self, node: Locator, header_map: dict[str, tuple[str, ...]]
+    ) -> int:
+        """How many column headers map onto header_map."""
+        try:
+            raw = node.get_by_role("columnheader").evaluate_all(
+                "nodes => nodes.map(node => (node.innerText || '').trim())"
+            )
+        except Error:
+            return 0
+        count = 0
+        for text in raw:
+            if self._field_for_header(_plain(str(text).split("\n", 1)[0]), header_map):
+                count += 1
+        return count
+
+    def _canvas_rows_complete(self, grid: Locator) -> bool:
+        """True when a visible data row has a cell for every column header."""
+        try:
+            return bool(
+                grid.evaluate(
+                    """(el) => {
+                      const headers = el.querySelectorAll("[role='columnheader']").length;
+                      if (!headers) return false;
+                      let maxCells = 0;
+                      for (const row of el.querySelectorAll("[role='row']")) {
+                        const cells = row.querySelectorAll(
+                          "[role='rowheader'], [role='gridcell'], [role='cell'], td"
+                        ).length;
+                        if (cells > maxCells) maxCells = cells;
+                      }
+                      return maxCells >= headers;
+                    }"""
+                )
+            )
+        except Error:
+            return False
+
+    def _horizontally_virtualized(self, grid: Locator) -> bool:
+        """True when a column is outside the painted viewport."""
+        try:
+            return bool(
+                grid.evaluate(
+                    """(el) => {
+                      const nodes = [el, ...el.querySelectorAll("*")];
+                      return nodes.some((node) => node.scrollWidth - node.clientWidth > 8);
+                    }"""
+                )
+            )
+        except Error:
+            return False
+
+    def _collect_grid_rows(self, grid: Locator) -> list[dict[str, str]]:
+        """Virtualized rows. Each cell stays on its own row band and column."""
+        self._row_key_state = _RowKeyState()
+        rows = collect_virtualized_rows(
+            grid,
+            self._visible_grid_rows,
+            self._grid_row_id,
+            timeout_ms=self.timeout,
+        )
+        if rows:
+            return [_project_bound_row(row) for row in rows]
+        return self._read_pivot_body(grid)
+
+    def _visible_grid_rows(self, grid: Locator) -> list[dict[str, str]]:
+        """One viewport. In-view empty cells are locked so a later pass cannot fill them."""
+        try:
+            raw = grid.evaluate(_GRID_CELLS_JS)
+        except Error:
+            return []
+        if not isinstance(raw, dict):
+            return []
+        return _bind_viewport(raw, self._row_key_state)
+
+    def _grid_row_id(self, row: dict[str, str]) -> str:
+        """Content-Y band, or aria-rowindex while that index stays on one band.
+
+        A repeated aria-rowindex, chat id, or other cell text is not a row id.
+        An empty id is skipped by the collector instead of joining another row.
+        """
+        return _plain(str(row.get("\x00row") or ""))
+
+    def _read_via_show_as_table(self, host: Locator, name: str) -> list[dict[str, str]]:
+        """Open Show as a table, read it, and always return to the report."""
+        opened = False
+        error: Exception | None = None
+        rows: list[dict[str, str]] = []
+        try:
+            self._open_show_as_table(host, name)
+            opened = True
+            self._wait_for_back_button(name)
+            export = self._export_grid() or host
+            self._poll_grid_data(export)
+            export = self._export_grid() or export
+            state = self._grid_state(export)
+            if state["data"]:
+                rows = self._collect_grid_rows(export)
+            elif int(state["headers"]) > 0:
+                rows = []
+            else:
+                raise AssertionError(f"{name!r} has no accessible table")
+        except Exception as exc:
+            error = exc
+            if not opened:
+                self._dismiss_menu()
+        finally:
+            if opened:
+                try:
+                    self._back_to_report(name)
+                except Exception as leave_exc:
+                    if error is None:
+                        error = leave_exc
+        if error is not None:
+            if isinstance(error, AssertionError):
+                raise error
+            raise AssertionError(f"{name!r} has no accessible table") from error
+        return rows
+
+    def _open_show_as_table(self, visual: Locator, name: str) -> None:
+        """Open Show as a table without a single center-cell right-click.
+
+        Order: header strip, 70% height, center, Shift+F10, then the visual
+        header More options button. Labels are ``הצג כטבלה``, ``הצג טבלה``,
+        and ``Show as a table``.
+        """
+        try:
+            visual.scroll_into_view_if_needed(timeout=self.timeout)
+        except Error:
+            pass
+        try:
+            box = visual.bounding_box()
+        except Error:
+            box = None
+        if box is None:
+            raise AssertionError(f"{name!r} has no box to right-click")
+        gestures = (
+            (box["x"] + box["width"] / 2, box["y"] + min(28, box["height"] * 0.08)),
+            (box["x"] + box["width"] / 2, box["y"] + box["height"] * 0.7),
+            (box["x"] + box["width"] / 2, box["y"] + box["height"] / 2),
+        )
+        for x, y in gestures:
+            self.page.mouse.click(x, y, button="right")
+            if self._click_show_table():
+                return
+            self._dismiss_menu()
+        try:
+            visual.click(
+                position={
+                    "x": max(8, box["width"] / 2),
+                    "y": max(8, min(24, box["height"] * 0.08)),
+                },
+                force=True,
+                timeout=3000,
+            )
+            self.page.keyboard.press("Shift+F10")
+            if self._click_show_table():
+                return
+            self._dismiss_menu()
+        except Error:
+            pass
+        more = visual.get_by_role("button", name=re.compile(r"אפשרויות|More options"))
+        for x in (box["x"] + 18, box["x"] + max(18, box["width"] - 18)):
+            self.page.mouse.move(x, box["y"] + 14)
+            try:
+                if more.count() > 0:
+                    more.first.click(force=True, timeout=2000)
+                    if self._click_show_table():
+                        return
+            except Error:
+                pass
+        try:
+            visual.hover(timeout=2000)
+            button = visual.locator(
+                "[class*='visualHeader'] button, [class*='vcHeader'] button, "
+                "[class*='visualTitle'] button"
+            ).filter(visible=True)
+            if button.count() > 0:
+                button.first.click(timeout=2000)
+                if self._click_show_table():
+                    return
+                self._dismiss_menu()
+        except Error:
+            pass
+        raise AssertionError(f"{name!r} has no show-as-table menu item")
+
+    def _click_show_table(self) -> bool:
+        """Click whichever frame painted Show as a table."""
+        try:
+            self._report_frame().get_by_text(_SHOW_TABLE_PATTERN).filter(
+                visible=True
+            ).first.wait_for(state="visible", timeout=800)
+        except (Error, PlaywrightTimeoutError):
+            pass
+        for root in list(self.page.frames) + [self.page]:
+            finders = (
+                root.get_by_role("menuitem", name=_SHOW_TABLE_PATTERN),
+                root.get_by_role("button", name=_SHOW_TABLE_PATTERN),
+                root.get_by_text(_SHOW_TABLE_PATTERN),
+            )
+            for finder in finders:
+                item = finder.filter(visible=True)
+                try:
+                    if item.count() == 0:
+                        continue
+                    item.first.click(timeout=2000)
+                    return True
+                except Error:
+                    continue
+        return False
+
+    def _dismiss_menu(self) -> None:
+        """Close a context menu that did not offer Show as a table."""
+        try:
+            self.page.keyboard.press("Escape")
+        except Error:
+            return
+
+    def _export_grid(self) -> Locator | None:
+        """Visible grid in the Show as a table view. A data grid wins."""
+        best: Locator | None = None
+        best_headers = 0
+        best_data = False
+        for root in (self._report_frame(), self.page):
+            for role in ("grid", "table", "treegrid"):
+                nodes = root.get_by_role(role)
+                try:
+                    count = nodes.count()
+                except Error:
+                    continue
+                for index in range(count):
+                    candidate = nodes.nth(index)
+                    try:
+                        if not candidate.is_visible():
+                            continue
+                    except Error:
+                        continue
+                    state = self._grid_state(candidate)
+                    headers = int(state["headers"])
+                    if headers <= 0:
+                        continue
+                    if state["data"] and not best_data:
+                        best = candidate
+                        best_headers = headers
+                        best_data = True
+                        continue
+                    if best_data:
+                        continue
+                    if headers > best_headers:
+                        best = candidate
+                        best_headers = headers
+        return best
+
+    def _wait_for_back_button(self, name: str) -> None:
+        """Wait until Back to report is visible. That means the data view is open."""
+        deadline = time.monotonic() + (self.timeout / 1000)
+        while time.monotonic() < deadline:
+            if self._find_back_button() is not None:
+                return
+            try:
+                self._report_frame().locator("body").evaluate(
+                    "() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
+                )
+            except Error:
+                pass
+        raise AssertionError(
+            f"{name}: 'חזרה לדוח' was not visible after Show as a table"
+        )
+
+    def _find_back_button(self) -> Locator | None:
+        """Smallest visible Back to report control. A long paragraph is not it."""
+        for root in list(self.page.frames) + [self.page]:
+            for finder in (
+                root.get_by_role("button", name=_BACK_TO_REPORT_PATTERN),
+                root.get_by_text(_BACK_TO_REPORT_PATTERN),
+            ):
+                nodes = finder.filter(visible=True)
+                try:
+                    count = min(nodes.count(), 6)
+                except Error:
+                    continue
+                for index in range(count):
+                    node = nodes.nth(index)
+                    try:
+                        box = node.bounding_box()
+                    except Error:
+                        continue
+                    if box is None or box["width"] < 8 or box["height"] < 8:
+                        continue
+                    if box["width"] > 360 or box["height"] > 48:
+                        continue
+                    return node
+        return None
+
+    def _back_to_report(self, name: str) -> None:
+        """Click Back to report and wait until that control is gone."""
+        button = self._find_back_button()
+        if button is None:
+            return
+        try:
+            box = button.bounding_box()
+        except Error:
+            box = None
+        if box is not None:
+            self.page.mouse.click(
+                box["x"] + box["width"] / 2,
+                box["y"] + box["height"] / 2,
+            )
+        else:
+            button.click(timeout=2000)
+        deadline = time.monotonic() + min(self.timeout, 8000) / 1000
+        while time.monotonic() < deadline:
+            if self._find_back_button() is None:
+                return
+            try:
+                self._report_frame().locator("body").evaluate(
+                    "() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
+                )
+            except Error:
+                break
+        if self._find_back_button() is not None:
+            raise AssertionError(
+                f"{name}: 'חזרה לדוח' stayed visible after Show as a table"
+            )
 
     def _grid_visual_host(self, grid: Locator) -> Locator:
         """Smallest visual container around this grid, so the right-click hits it."""
@@ -1436,29 +2387,8 @@ class PublicInquiriesPage(ReportShell):
         rows: list[dict[str, str]],
         header_map: dict[str, tuple[str, ...]],
     ) -> list[dict]:
-        """Map expanded-grid headers onto header_map and keep the first id."""
-        id_field = "inquiry_id" if "inquiry_id" in header_map else "request_id"
-        found: dict[str, dict] = {}
-        order: list[str] = []
-        for row in rows:
-            values = [_plain(str(value)) for value in row.values()]
-            first = values[0] if values else ""
-            if first.startswith('סה"כ') or first.startswith("סה״כ"):
-                continue
-            item = {field: "" for field in header_map}
-            for header, cell in row.items():
-                key = _plain(str(header).split("\x00", 1)[0])
-                field = self._field_for_header(key, header_map)
-                if field and not item[field]:
-                    item[field] = _plain(str(cell))
-            if not any(item.values()):
-                continue
-            row_id = str(item.get(id_field, "") or "").strip()
-            if not row_id or row_id in found:
-                continue
-            found[row_id] = item
-            order.append(row_id)
-        return [found[key] for key in order]
+        """Map headers onto header_map. Identical scroll copies collapse. Distinct rows stay."""
+        return _map_bound_rows(rows, header_map)
 
     def _feedback_comments_header(self) -> Locator:
         """Visible survey-sent header. The live grid shows this column, not הערות."""
@@ -1474,23 +2404,50 @@ class PublicInquiriesPage(ReportShell):
         except Error:
             return False
 
+    def _feedback_table_host(self) -> Locator:
+        """visual-tableEx that contains the survey-sent header."""
+        frame = self._report_frame()
+        hosts = (
+            frame.locator("[class*='visual-tableEx']")
+            .filter(has_text="שליחת הסקר")
+            .filter(visible=True)
+        )
+        best: Locator | None = None
+        best_area: float | None = None
+        try:
+            count = hosts.count()
+        except Error:
+            count = 0
+        for index in range(min(count, 6)):
+            host = hosts.nth(index)
+            box = self._paintable_box(host)
+            if box is None or box["width"] < 160 or box["height"] < 80:
+                continue
+            area = box["width"] * box["height"]
+            if best_area is None or area < best_area:
+                best = host
+                best_area = area
+        if best is not None:
+            return best
+        return self._grid_visual_host(self._feedback_comments_header())
+
+    def _read_pivot_body(self, host: Locator) -> list[dict[str, str]]:
+        """Same row and column binding when the body has no role rows for the collector."""
+        try:
+            raw = host.evaluate(_GRID_CELLS_JS)
+        except Error:
+            return []
+        if not isinstance(raw, dict):
+            return []
+        return [
+            _project_bound_row(row)
+            for row in _bind_viewport(raw, _RowKeyState())
+        ]
+
     def _field_for_header(
         self, header: str, header_map: dict[str, tuple[str, ...]]
     ) -> str | None:
-        text = _plain(header)
-        if not text:
-            return None
-        for field, aliases in header_map.items():
-            if text in aliases:
-                return field
-        best = None
-        best_len = 0
-        for field, aliases in header_map.items():
-            for alias in aliases:
-                if len(alias) >= 4 and alias in text and len(alias) > best_len:
-                    best = field
-                    best_len = len(alias)
-        return best
+        return _match_header_field(header, header_map)
 
     def _visible_grid(self) -> Locator | None:
         frame = self._report_frame()
@@ -1509,8 +2466,17 @@ class PublicInquiriesPage(ReportShell):
                     continue
         return None
 
-    def _visual_container(self, title: str) -> Locator:
-        """Smallest visual host that contains this title, so the right-click hits that chart."""
+    def _visual_container(self, title: str, *, charts_only: bool = False) -> Locator:
+        """Smallest visual host that contains this title.
+
+        Chart reads pass ``charts_only`` so a title chip under 160×80 and the
+        report chrome are skipped. Courtesy tabs, survey-card spinners, and
+        duration widgets keep the 40×40 host. Those widgets are smaller than
+        a chart, and the duration reader already falls back to the report body
+        when the host has no duration text.
+        """
+        if charts_only:
+            return self._chart_visual_container(title)
         frame = self._report_frame()
         hosts = (
             frame.locator(
@@ -1560,6 +2526,180 @@ class PublicInquiriesPage(ReportShell):
             if node.count() > 0:
                 return node.first
         return title_node
+
+    def _chart_visual_container(self, title: str) -> Locator:
+        """Chart body for a title. Skips a title chip and the report chrome.
+
+        A host that already contains measure digits stays, even when it is
+        smaller than 160×80. That is the message and hourly charts. A title
+        chip with no digits is replaced by the smallest 160×80 host that
+        contains the title, or by the chart just under a detached title.
+        """
+        legacy = self._visual_container(title, charts_only=False)
+        box = self._paintable_box(legacy)
+        chrome = self._report_chrome_box()
+        covers = box is not None and self._covers_report(box, chrome)
+        if (
+            box is not None
+            and not covers
+            and not self._is_title_chip(legacy, title)
+            and not self._hosts_another_chart(legacy, title)
+        ):
+            return legacy
+        sibling = self._chart_below_title(title, chrome)
+        if sibling is not None:
+            return sibling
+        frame = self._report_frame()
+        hosts = (
+            frame.locator(
+                "[class*='visualContainerHost'], [class*='visual-container-host'], "
+                "[class*='visualContainer'], [class*='visual-container']"
+            )
+            .filter(has_text=title)
+            .filter(visible=True)
+        )
+        chart = self._smallest_chart_host(hosts, chrome, limit=12)
+        if chart is not None:
+            return chart
+        return legacy
+
+    def _hosts_another_chart(self, host: Locator, title: str) -> bool:
+        """True when this host also contains a different chart title.
+
+        A parent card that holds the message chart and the platform title is
+        not the platform visual. Short aliases that sit inside ``title`` do
+        not count.
+        """
+        try:
+            text = _plain(host.inner_text(timeout=1_000))
+        except Error:
+            return False
+        for titles in self._CHART_TITLES.values():
+            for other in titles:
+                if len(other) < 8:
+                    continue
+                if other == title or other in title or title in other:
+                    continue
+                if other in text:
+                    return True
+        return False
+
+    def _is_title_chip(self, host: Locator, title: str) -> bool:
+        """True when the host is a title with no measure digits."""
+        try:
+            text = _plain(host.inner_text(timeout=1_000))
+        except Error:
+            return False
+        collapsed = re.sub(r"\s+", " ", text).strip()
+        if any(character.isdigit() for character in collapsed):
+            return False
+        return len(collapsed) <= len(title) + 80
+
+    def _smallest_chart_host(
+        self, hosts: Locator, chrome: dict | None, *, limit: int
+    ) -> Locator | None:
+        """Smallest host at least 160×80 that does not cover the report."""
+        best: Locator | None = None
+        best_area: float | None = None
+        try:
+            count = hosts.count()
+        except Error:
+            return None
+        for index in range(min(count, limit)):
+            host = hosts.nth(index)
+            box = self._paintable_box(host)
+            if box is None or self._covers_report(box, chrome):
+                continue
+            if box["width"] < 160 or box["height"] < 80:
+                continue
+            area = box["width"] * box["height"]
+            if best_area is None or area < best_area:
+                best = host
+                best_area = area
+        return best
+
+    def _chart_below_title(self, title: str, chrome: dict | None) -> Locator | None:
+        """Chart-sized visual just under a detached title, overlapping it on x."""
+        frame = self._report_frame()
+        visible = frame.get_by_text(title, exact=False).filter(visible=True)
+        try:
+            if visible.count() == 0:
+                return None
+        except Error:
+            return None
+        title_node = self._first_outside_tooltip(visible)
+        try:
+            title_box = title_node.bounding_box(timeout=500)
+        except Error:
+            return None
+        if title_box is None:
+            return None
+        hosts = frame.locator(
+            "[class*='visualContainer'], [class*='visual-container']"
+        ).filter(visible=True)
+        try:
+            count = hosts.count()
+        except Error:
+            return None
+        title_bottom = title_box["y"] + title_box["height"]
+        title_left = title_box["x"]
+        title_right = title_left + title_box["width"]
+        best: Locator | None = None
+        best_key: tuple[float, float] | None = None
+        for index in range(min(count, 40)):
+            host = hosts.nth(index)
+            box = self._paintable_box(host)
+            if box is None or self._covers_report(box, chrome):
+                continue
+            if box["width"] < 160 or box["height"] < 80:
+                continue
+            if self._hosts_another_chart(host, title):
+                continue
+            overlap = min(title_right, box["x"] + box["width"]) - max(title_left, box["x"])
+            if overlap < min(title_box["width"], box["width"]) * 0.5:
+                continue
+            gap = box["y"] - title_bottom
+            if gap < -8 or gap > 80:
+                continue
+            key = (abs(gap), box["width"] * box["height"])
+            if best_key is None or key < best_key:
+                best = host
+                best_key = key
+        return best
+
+    def _paintable_box(self, host: Locator) -> dict | None:
+        """Bounding box of a painted node, or None when it cannot be measured."""
+        if not self._node_is_paintable(host):
+            return None
+        try:
+            box = host.bounding_box(timeout=500)
+        except Error:
+            return None
+        if box is None or box["width"] < 1 or box["height"] < 1:
+            return None
+        return box
+
+    def _report_chrome_box(self) -> dict | None:
+        """Report iframe body box. Used to reject a host that wraps the page."""
+        try:
+            return self._report_frame().locator("body").bounding_box(timeout=500)
+        except Error:
+            return None
+
+    def _covers_report(self, box: dict, chrome: dict | None) -> bool:
+        """True when this host is the report chrome rather than one visual.
+
+        A scrolled iframe body is taller than the visual, so a width-and-height
+        floor is required. Chart bodies on this report stay under 1200px wide.
+        """
+        if box["width"] >= 1200 and box["height"] >= 600:
+            return True
+        if chrome and chrome.get("width") and chrome.get("height"):
+            return (
+                box["width"] >= chrome["width"] * 0.85
+                and box["height"] >= chrome["height"] * 0.7
+            )
+        return False
 
     def _visible_block_text(self, node: Locator) -> str:
         """Visible text of one node, skipping tooltips and aria-hidden descendants."""

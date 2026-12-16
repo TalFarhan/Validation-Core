@@ -1,18 +1,20 @@
 ---
-description: "Task list for the Hasbara screen 3 satisfaction sub-tab locator"
+description: "Task list for the Hasbara chart-host, hourly-label, and Screen 4 deferred-table revision"
 ---
 
-# Tasks: Hasbara Dashboard UI Sanity Validation (satisfaction sub-tab locator)
+# Tasks: Hasbara Dashboard UI Sanity Validation (chart host, hourly labels, Screen 4 body)
 
 **Input**: Design documents from `/specs/049-hasbara-ui-validation/`
 
-**Prerequisites**: plan.md (required), spec.md (required), research.md, data-model.md, contracts/hasbara-ui-validation.md, contracts/virtual-grid.md, quickstart.md
+**Prerequisites**: plan.md revision 2026-12-16 remaining failures (required), spec.md (required), research.md R23–R25, data-model.md revision 2026-12-16 remaining mismatches, contracts/hasbara-ui-validation.md revision 2026-12-16, quickstart.md revision 2026-12-16
 
-**Tests**: No new test module. `test_hasbara_screen3_distributions_match_golden` already calls `select_satisfaction_tab(service["active_tab"])` and compares `service_reception.responses`. This revision does not edit `tests/sanity/public_inquiries_dashboard/test_data_validation.py` and does not edit `data/hasbara/db_sanity.yaml`. `core/` is not edited, so fleet smoke is not a new gate (Constitution III).
+**Tests**: No new test module and no new test names. The ten functions in `tests/sanity/public_inquiries_dashboard/test_data_validation.py` stay. Browser checks are the five pytest commands in Phase 9. `core/` is not edited, so fleet smoke is not a gate.
 
-**Already shipped**: Date range and `הכל` filters, duration widgets, the inquiries body settle and visible KPI locators, survey-card waits, screen 1 chart reads, the virtualized-grid collector, Show as a table for screen 2 and screen 4 (including the data-view grid choice), the screen 4 rendered gate, and the `last_updated` removal. Do not rewrite `_read_grid`, `_read_duration_widget`, `_expect_inquiry_counts_settled`, `_wait_for_survey_cards`, `apply_date_range`, `read_satisfaction`, `_click_tab`, or `_tab_locator`. Do not change the ten test names.
+**Supersedes**: The metadata, survey-settle, and platform-list checklist previously in this file (that revision's T001–T021), which is already implemented. `select_satisfaction_tab`, `_dashboard_info`, `items_are_visible`, and the Screen 3 per-region settle stay as shipped. This revision edits `pages/public_inquiries/page.py`, `tests/sanity/public_inquiries_dashboard/test_data_validation.py`, and three surgical spots in `data/hasbara/db_sanity.yaml`. It does not edit Screen 4 golden cells.
 
-**Organization**: Tasks follow the six user stories in spec.md. User Story 4 is the open work: `select_satisfaction_tab` must click the visible courtesy sub-tab. The other stories stay as they shipped.
+**Working tree**: Edit files in place. Do not `git checkout`, `git restore`, or otherwise revert uncommitted work. Do not run `/speckit-git-commit`. Do not start these tasks until this list is approved. This file is the tasks phase. It does not change production code, tests, or YAML by itself.
+
+**Organization**: Tasks follow the six user stories in spec.md. The chart-host rule and the row-identity rule block the stories that read charts and grids. YAML edits share one file and stay sequential.
 
 ## Format: `[ID] [P?] [Story] Description`
 
@@ -22,134 +24,151 @@ description: "Task list for the Hasbara screen 3 satisfaction sub-tab locator"
 
 ## Path Conventions
 
-- Page edit: `pages/public_inquiries/page.py` (`select_satisfaction_tab` and a new `_satisfaction_tab_locator`)
-- Sanity test (unchanged): `tests/sanity/public_inquiries_dashboard/test_data_validation.py`
-- Golden record (read-only): `data/hasbara/db_sanity.yaml` root `hasbara_dashboard` → `screen_3_satisfaction_feedback.service_reception`
-- Contract: `specs/049-hasbara-ui-validation/contracts/hasbara-ui-validation.md` section `select_satisfaction_tab`
-- Research: `specs/049-hasbara-ui-validation/research.md` decision R18
-- OFF-LIMITS: `core/portal/page.py`, `core/components/`, `pages/alerts_analysis/`, `pages/credit_consumption/`, `pages/fleet_dashboard/`, `pages/status_picture/`, `db/`, root `conftest.py`, `data/hasbara/db_sanity.yaml`, `tests/ui/public_inquiries_dashboard/`, `tests/sanity/public_inquiries_dashboard/test_data_validation.py`, `tests/unit/test_visual_table_rows.py`, `docs/PROJECT_GUIDE.md`, `specs/048-fleet-table-extraction/`
+- Sanity test: `tests/sanity/public_inquiries_dashboard/test_data_validation.py`
+- Page: `pages/public_inquiries/page.py`
+- Golden record: `data/hasbara/db_sanity.yaml` root `hasbara_dashboard`
+- Contract: `specs/049-hasbara-ui-validation/contracts/hasbara-ui-validation.md`
+- Research: `specs/049-hasbara-ui-validation/research.md` decisions R23, R24, R25
+- OFF-LIMITS: `core/portal/`, `core/components/` (including `core/components/visual_table.py`), `pages/fleet_dashboard/`, `db/`, root `conftest.py`, `tests/ui/public_inquiries_dashboard/test_dashboard_smoke.py`, `specs/072-yaml-sanity-suite/`
 
-Do not add `pages/public_inquiries/__init__.py`. In-function comments, locator variable names, wait conditions, method names, and docstrings stay English (FR-010). Hebrew stays in the section-title constant and in the label string the test already passes. Do not call `page.wait_for_timeout` or `page.wait_for_load_state("networkidle")`. Do not load the YAML from the page.
+Do not add `pages/public_inquiries/__init__.py`. New comments, docstrings, method names, and wait names stay English. Hebrew stays in YAML and in existing page constants. Do not call `page.wait_for_timeout` or `page.wait_for_load_state("networkidle")`. The page does not load the YAML. A wait has a deadline of `self.timeout`.
 
 ---
 
 ## Phase 1: Setup (Shared Infrastructure)
 
-**Purpose**: Confirm the page-rail click is what times out, and confirm the label the test passes
+**Purpose**: Confirm the five remaining failures and the three guardrails without writing code
 
-- [X] T001 Read `select_satisfaction_tab`, `_click_tab`, `_tab_locator`, `_open_tab`, `_report_frame`, `_first_outside_tooltip`, `_visual_container`, and `_iframe_phrase_locator` in `pages/public_inquiries/page.py`, the `select_satisfaction_tab` call in `tests/sanity/public_inquiries_dashboard/test_data_validation.py` (`test_hasbara_screen3_distributions_match_golden`), and `service_reception` in `data/hasbara/db_sanity.yaml`. Confirm `select_satisfaction_tab` calls `_click_tab`, and that `_tab_locator` matches only `ניווט בין עמודים . {label}` on a visible link, image, or button. Confirm a `yaml.safe_load` of the golden file keeps the last `active_tab`, which is `אופן מקצועי`. Do not edit any file in this task (plan.md "satisfaction sub-tab locator", research.md R18).
+- [X] T001 Read `_visual_container`, `_read_category_chart`, `_map_category_row`, `_hourly_from_rows`, `_HOUR_LABEL`, `_read_grid`, `_map_table_rows`, `_INVESTIGATION_HEADERS`, `_FEEDBACK_HEADERS`, `_wait_until_ready` for `screen_4`, and `read_feedback_rows` in `pages/public_inquiries/page.py`. Read `assert_rows` and `test_hasbara_screen4_feedback_rows_match_golden` in `tests/sanity/public_inquiries_dashboard/test_data_validation.py`. Read `kpi_metrics.inquiries_summary.total_conversations`, the `customer_name` on request ids `124485` and `124484`, `leading_contact_channels` channel `מידע מהרשויות המקומיות`, and `feedback_investigation_table_data` in `data/hasbara/db_sanity.yaml`. Confirm the approved plan: the topics reader clicks the title chip, hourly labels drop `0:00`–`9:00`, Screen 4 is a deferred `visual-tableEx` with a header-only `.mid-viewport`, and the golden edits are the KPI key, the two customer spellings, and the one channel label. Do not edit any file (plan.md revision 2026-12-16 remaining failures, research.md R23–R25).
 
-**Checkpoint**: The distributions test clicks `אופן מקצועי` through the page-rail locator. The courtesy sub-tabs above the chart are not that rail. No file has changed.
+**Checkpoint**: The five failures and the three guardrails match the approved plan. No file has changed.
 
 ---
 
 ## Phase 2: Foundational (Blocking Prerequisites)
 
-**Purpose**: Keep the four-screen page rail, and name the helpers the new locator will reuse
+**Purpose**: Chart-body selection and scroll-safe row identity, shared by Screens 1, 2, 3, and 4
 
 **⚠️ CRITICAL**: No user story work can begin until this phase is complete
 
-- [X] T002 In `pages/public_inquiries/page.py`, confirm `_click_tab` and `_tab_locator` stay the only navigation for `open_screen` and `_open_tab`, and that the accessible-name pattern stays `ניווט בין עמודים . {label}` anchored at the end. Confirm `_report_frame()` returns the report `FrameLocator`, `_first_outside_tooltip` skips `[role='tooltip']` and non-paintable nodes, and `_visual_container` returns the smallest visible host for a title or raises `AssertionError` when that title has no host. Do not edit `_click_tab`, `_tab_locator`, `core/portal/page.py`, or `core/components/`. Depends on T001 (research.md R18, AC-001).
+- [X] T002 Replace the host choice in `_visual_container` in `pages/public_inquiries/page.py`. Ignore a host that wraps the report chrome (the host that also contains the report title, or a host nearly the size of the iframe). Among the remaining visible hosts that contain the title and are chart-sized (height at least 80 and width at least 160), return the smallest. When no chart-sized host contains the title, treat the title as a detached text box: return the chart-sized visual that overlaps the title horizontally and whose top is at or just below the title bottom. For `נושאים מובילים` that host is the body of about 611×354, not the 164×43 title chip. For `פילוח פלטפורמות` that host is the sibling body under the 34px title, not the report host. Do not edit `core/components/visual_table.py`. Do not edit the sanity test or the YAML in this task. Depends on T001 (research.md R23, contract `_visual_container`).
 
-**Checkpoint**: Screen 1–4 tab clicks still use the page rail. The satisfaction locator will be a separate method on the same page.
+- [X] T003 Change `_map_table_rows` in `pages/public_inquiries/page.py` so a row is kept or dropped by its full normalized tuple, not by `request_id` alone. Build each item from `header_map` as today, and still skip a total row whose first cell starts with `סה"כ` or `סה״כ`. The identity is the tuple of stripped field values in `header_map` key order. A tuple already stored is a virtual-scroll repeat and is dropped. A new tuple is appended even when `request_id` is blank or already present on a different tuple. Delete the branch that `continue`s when the id is empty or already in `found`. Keep first-seen order. Screen 2 identical re-reads collapse to one row. Screen 4 rows that share a blank or repeated `request_id` and differ in `phone_number` or any other field all stay. Do not key Screen 2 on `phone_number`. Do not edit `core/components/visual_table.py`, the sanity test, or the YAML in this task. Depends on T002 (research.md R25).
+
+**Checkpoint**: A title chip and the report chrome are not chart hosts. Two different feedback rows with the same `request_id` both survive. Two identical scroll copies become one row.
 
 ---
 
 ## Phase 3: User Story 1 - Date range and default filters on every tab (Priority: P1) 🎯 MVP
 
-**Goal**: The four filter tests still apply each screen's `dashboard_info.date_range` and read `הכל`. This revision does not change the date fill or the slicer asserts.
+**Goal**: The four filter tests stay green. This revision does not change date apply or slicer reads.
 
-**Independent Test**: `pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -k filters_match_golden`
+**Independent Test**: `pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -k "screen1_filters or screen2_filters or screen3_filters or screen4_filters"` in Phase 9.
 
 ### Implementation for User Story 1
 
-- [X] T003 [P] [US1] Leave `apply_date_range`, `_click_period_toggle`, and the date-input helpers in `pages/public_inquiries/page.py`, and leave the four `test_hasbara_screen*_filters_match_golden` functions in `tests/sanity/public_inquiries_dashboard/test_data_validation.py`, as they shipped. Do not click the period toggle a second time. Do not pass `הכל` to `Slicer.select`. Do not edit the test file or `data/hasbara/db_sanity.yaml` (FR-001, FR-002, FR-003).
+- [X] T004 [US1] Leave `apply_date_range`, `_assert_date_and_filters`, `_apply_screen`, and `test_hasbara_screen1_filters_match_golden`, `test_hasbara_screen2_filters_match_golden`, `test_hasbara_screen3_filters_match_golden`, and `test_hasbara_screen4_filters_match_golden` unchanged in `pages/public_inquiries/page.py` and `tests/sanity/public_inquiries_dashboard/test_data_validation.py`. This revision does not add a task that edits those functions. Depends on T001 (spec.md User Story 1).
 
-**Checkpoint**: US1 stays the shipped date-and-filter compare.
+**Checkpoint**: Filter behavior is the behavior that already passes. Phase 9 rechecks it.
 
 ---
 
-## Phase 4: User Story 2 - Written Response KPIs and charts (Priority: P1)
+## Phase 4: User Story 2 - Written Response matches the golden KPIs and charts (Priority: P1)
 
-**Goal**: Screen 1 KPI, duration, and chart readers stay as shipped.
+**Goal**: Screen 1 KPI keys match the reader, `leading_topics` returns the 10 golden rows, and hourly labels are `00:00` through `23:00`.
 
-**Independent Test**: `pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -k "test_hasbara_screen1_kpi_match_golden or test_hasbara_screen1_charts_match_golden"`
+**Independent Test**: `pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -k "screen1_filters or screen1_kpi or screen1_charts"`.
 
 ### Implementation for User Story 2
 
-- [X] T004 [P] [US2] Leave `read_kpi_metrics`, `_read_duration_widget`, `_expect_inquiry_counts_settled`, `_read_category_chart`, and `_read_hourly_trend` in `pages/public_inquiries/page.py` as they shipped. Do not edit `core/components/visual_table.py` or `tests/sanity/public_inquiries_dashboard/test_data_validation.py`. Do not hard-code `1324`, `1,324`, or `49` (FR-004, FR-005).
+- [X] T005 [US2] In `_hourly_from_rows` in `pages/public_inquiries/page.py`, accept an hour cell of `H:MM` as well as `HH:MM`, and emit `HH:MM` (`0:00` becomes `00:00`, `9:00` becomes `09:00`, `10:00` stays `10:00`). Update `_HOUR_LABEL` only as far as this padding needs. Series names stay `מקסימום פניות` and `ממוצע פניות`. Do not compare or rewrite the golden series arrays. Do not edit the YAML in this task. Depends on T002 (research.md R24).
 
-**Checkpoint**: Screen 1 readers are untouched.
+- [X] T006 [US2] In `_map_category_row` in `pages/public_inquiries/page.py`, add `ConversationLabels` to the `topic` aliases and `#CountTicketLabelID` to the `count` aliases. A numeric topic is still not required. Do not drop the existing Hebrew and English aliases. Do not edit the YAML in this task. Depends on T005 (research.md R23).
+
+- [X] T007 [P] [US2] In `data/hasbara/db_sanity.yaml`, under `hasbara_dashboard.screen_1_written_response.kpi_metrics.inquiries_summary` only, rename the key `total_conversations` to `total_chats`. Leave the value `779`. Leave `total_requests: 1234`, `open_requests: 0`, `closed_requests: 1234`, and both duration widgets byte-for-byte. Do not edit `pages/public_inquiries/page.py` in this task. Depends on T001 (data-model.md revision 2026-12-16).
+
+**Checkpoint**: Screen 1 filters, KPI, and charts pass. Language zero-count extras stay ignored. Golden topic counts and hourly series arrays are unchanged.
 
 ---
 
-## Phase 5: User Story 3 - Written investigation rows (Priority: P1)
+## Phase 5: User Story 3 - Written investigation rows match the golden sample (Priority: P1)
 
-**Goal**: Investigation rows stay on the shipped Show as a table path, including `handling_time`.
+**Goal**: Requests `124485` and `124484` use the live customer spelling, and `124480` still reads `agent_name` `Admin` from the header `שם מטפל`.
 
-**Independent Test**: `pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -k test_hasbara_screen2_investigation_rows_match_golden`
+**Independent Test**: `pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -k "screen2_investigation"`.
 
 ### Implementation for User Story 3
 
-- [X] T005 [US3] Leave `_read_grid`, `read_investigation_rows`, and `_INVESTIGATION_HEADERS` in `pages/public_inquiries/page.py` as they shipped. Do not point `_read_grid` back at the canvas grid. Do not edit `core/components/visual_table.py`, `core/components/virtual_grid.py`, or `tests/sanity/public_inquiries_dashboard/test_data_validation.py` (FR-006).
+- [X] T008 [US3] Add `שם מטפל` to the `agent_name` aliases in `_INVESTIGATION_HEADERS` in `pages/public_inquiries/page.py`. Keep `שם נציג` and `נציג`. Do not change Screen 2's `assert_rows` key. It stays `request_id` in `tests/sanity/public_inquiries_dashboard/test_data_validation.py`. Do not edit the YAML in this task. Depends on T003 (research.md R25).
 
-**Checkpoint**: Screen 2 still reads the expanded grid. This revision does not touch that reader.
+- [X] T009 [P] [US3] In `data/hasbara/db_sanity.yaml`, change `customer_name` from `Sureshbhadur Kunwar` to `Sureshbahadur Kunwar` on the two investigation rows whose `request_id` is `124485` and `124484`. Leave every other field on those rows, and leave the other 12 investigation rows, unchanged. Leave `124480` `agent_name: "Admin"`. Depends on T007 (data-model.md revision 2026-12-16).
+
+**Checkpoint**: The 14 golden investigation rows match. Extra UI rows stay ignored. `124480` agent stays `Admin` because the header alias maps `שם מטפל`.
 
 ---
 
-## Phase 6: User Story 4 - Satisfaction cards and bars (Priority: P1)
+## Phase 6: User Story 4 - Satisfaction feedback matches the golden cards and bars (Priority: P1)
 
-**Goal**: `select_satisfaction_tab` clicks the visible courtesy sub-tab whose exact text is the loaded `active_tab` (`אופן מקצועי`), inside the report frame, preferably under `התקבלות השירות`.
+**Goal**: The contact-channel label matches the live singular form. Platform counts stay the golden numbers. The chart body comes from T002.
 
-**Independent Test**: `pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -k test_hasbara_screen3_distributions_match_golden`
+**Independent Test**: `pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -k "screen3_filters or screen3_surveys or screen3_distributions"`.
 
 ### Implementation for User Story 4
 
-- [X] T006 [US4] In `pages/public_inquiries/page.py`, add an English-named class constant for the section title `התקבלות השירות` next to the other screen 3 title constants, and add `_satisfaction_tab_locator(self, label: str) -> Locator`. Build candidates on a scope in this order, each with `exact=True` and `.filter(visible=True)`: `get_by_role("tab", name=label)`, `get_by_role("button", name=label)`, `get_by_role("link", name=label)`, then `get_by_text(label)`. Do not combine them with `.or_().first` (DOM order can pick a text node ahead of the control). Walk that order and return `_first_outside_tooltip` of the first candidate whose visible count is greater than zero. Try the scope from `_visual_container` for the section title first. If that call raises `AssertionError` or `Error`, or the host has no visible match, repeat the same walk on `self._report_frame()`. If nothing matches, return the frame `get_by_text(label, exact=True).filter(visible=True)` passed through `_first_outside_tooltip`, so the caller still has a locator to expect. Do not use the `ניווט בין עמודים` pattern. Do not substring-match (`אופן מקצועי` is not `מקצועיות`). Do not change `select_satisfaction_tab` in this task. Depends on T002 (research.md R18, FR-010).
+- [X] T010 [US4] In `data/hasbara/db_sanity.yaml`, under `hasbara_dashboard.screen_3_satisfaction_feedback.leading_contact_channels`, change the channel `מידע מהרשויות המקומיות` to `מידע מהרשות המקומית`. Leave `count: 9`. Leave the other five channels, `surveys_summary`, `message_reception`, both `service_reception.questions` blocks, and `platforms_breakdown` unchanged, including `Whatsapp`, `129`, `76.79%`, `33`, and `19.64%`. Do not edit `pages/public_inquiries/page.py` in this task. Depends on T009 (data-model.md revision 2026-12-16, research.md R23).
 
-- [X] T007 [US4] In `pages/public_inquiries/page.py`, rewrite `select_satisfaction_tab` so it does not call `_click_tab`. Call `_satisfaction_tab_locator(label)`, `expect` that locator to be visible with `timeout=self.timeout`, then click the visible `.ui-role-button-fill` whose box contains the label center. If no fill covers the label, `click(force=True)` the label. A normal click on the text run times out because that path intercepts the pointer. If `_visual_container` for the section title returns a host, hide a visible spinner inside that host with `locator("[class*='spinner'], [aria-busy='true']").filter(visible=True)` and `expect(...).to_be_hidden(timeout=self.timeout)` when the count is greater than zero; swallow `Error` the same way `_hide_card_spinner` does. If the host cannot be resolved, hide a visible spinner on the report frame the same way `_wait_for_report_settled` does. Then keep `expect(self._iframe_phrase_locator(label)).to_be_visible(timeout=self.timeout)`. The docstring stays English and still says the method does not load YAML. Do not edit `read_satisfaction`, `_wait_for_survey_cards`, `_wait_until_ready`, `_click_tab`, `_tab_locator`, `tests/sanity/public_inquiries_dashboard/test_data_validation.py`, or `data/hasbara/db_sanity.yaml`. Do not call `wait_for_timeout` or `networkidle`. Depends on T006 (FR-007, FR-009, FR-010, contract `select_satisfaction_tab`).
-
-**Checkpoint**: The distributions test can click `אופן מקצועי`. A chart that still disagrees fails later with `ui=` and `golden=`, not with a missing page-rail element. Screen 1–4 navigation is unchanged.
+**Checkpoint**: Screen 3 filters and surveys stay green. Distributions pass, including `platforms_breakdown`, with no platform count edited.
 
 ---
 
-## Phase 7: User Story 5 - Feedback investigation rows (Priority: P1)
+## Phase 7: User Story 5 - Feedback investigation rows match the golden sample (Priority: P1)
 
-**Goal**: Feedback rows stay on the shipped Show as a table path, including `comments`.
+**Goal**: Screen 4 waits for the deferred table body, reads distinct rows including blank and repeated ids, and looks those rows up by `request_id` or `phone_number`. A genuinely empty visual fails with a diagnostic. Golden Screen 4 cells stay.
 
-**Independent Test**: `pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -k test_hasbara_screen4_feedback_rows_match_golden`
+**Independent Test**: `pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -k "screen4_feedback"`.
 
 ### Implementation for User Story 5
 
-- [X] T008 [US5] Leave `read_feedback_rows`, `_FEEDBACK_HEADERS`, and `_wait_until_ready("screen_4")` in `pages/public_inquiries/page.py` as they shipped. Do not replace the screen 4 rendered gate. Do not edit `tests/sanity/public_inquiries_dashboard/test_data_validation.py` or `data/hasbara/db_sanity.yaml` (FR-008).
+- [X] T011 [US5] In `_FEEDBACK_HEADERS` in `pages/public_inquiries/page.py`, rename the id field from `inquiry_id` to `request_id` and keep its aliases `מזהה פנייה`, `מזהה פניה`, and `מזהה בירור`. Rename `is_service_courteous` to `service_courteous`, `is_service_professional` to `service_professional`, and `did_info_help` to `info_helpful`. Add alias `שם מטפל` on `agent_name`, `מועד שליחת הסקר` on `survey_sent_time`, and `האם מידע סייע` on `info_helpful`. Keep the existing aliases. In `_read_grid`, choose the name `feedback grid` when `survey_sent_time` is in `header_map` (the check is no longer `"inquiry_id" in header_map`). Investigation grids still use the name `investigation grid`. Do not edit the YAML. Depends on T003 (research.md R25, contract revision 2026-12-16).
 
-**Checkpoint**: Screen 4 is unchanged. The satisfaction locator does not run on this screen.
+- [X] T012 [US5] Add a Screen 4 body wait in `pages/public_inquiries/page.py` and call it from `read_feedback_rows` before `_read_grid`. Do not run this wait for Screen 2. On the `visual-tableEx` host that contains `שליחת הסקר`: scroll that host into view; wait until any visible `[class*='spinner']` or `[aria-busy='true']` inside that host only is hidden (a missing spinner is success; do not wait on an iframe-wide spinner); then wait until `.mid-viewport` inside that host contains a non-header row or is taller than the header viewport. Bound every wait by `self.timeout`. Do not use `wait_for_timeout` or `networkidle`. If the deadline passes and the visual still has zero data rows (no `gridcell`, no `td`, no body `pivotTableCellWrap` beyond the header, `.mid-viewport` still header-sized), raise `AssertionError` with the message `Screen 4 feedback table rendered zero data rows for the applied date range` and do not call `VisualTable.read_rows`. When data cells exist, call `read_rows` as today. Call a page-local `pivotTableCellWrap` reader only when those cells exist in the DOM and `read_rows` raises `has no accessible table`. Map them with `_FEEDBACK_HEADERS` and then `_map_table_rows`. Do not use the pivot path on an empty body. Do not edit `core/components/visual_table.py` or `data/hasbara/db_sanity.yaml`. Depends on T011 (research.md R25).
+
+- [X] T013 [US5] In `tests/sanity/public_inquiries_dashboard/test_data_validation.py`, add `_assert_feedback_rows(yaml_path, actual_rows, golden_rows)` and call it from `test_hasbara_screen4_feedback_rows_match_golden` instead of `assert_rows(..., "inquiry_id")`. Leave `assert_rows` unchanged for every other test, including Screen 2. The helper counts `request_id` in the golden rows. A golden row whose `request_id` is non-empty and appears once is found on `request_id`. A golden row whose `request_id` is blank or appears more than once is found on `phone_number`. Compare every golden field with `assert_value`. Extra UI rows do not fail. A missing key fails with `yaml_path`, the key that was used, and the golden value. Update the test docstring so it says `request_id`, with `phone_number` for a blank or repeated id. Do not rename the test. Do not edit `data/hasbara/db_sanity.yaml`, including `feedback_investigation_table_data`. Depends on T011 (research.md R25).
+
+**Checkpoint**: Screen 4 either matches the golden rows, including the five blank ids and both `124386` rows, or it fails with the zero-row diagnostic. No Screen 4 golden cell is edited in either case.
 
 ---
 
-## Phase 8: User Story 6 - Freshness smoke stays green (Priority: P2)
+## Phase 8: User Story 6 - Existing freshness smoke stays green (Priority: P2)
 
-**Goal**: `test_dashboard_updated_within_24_hours` still calls `verify_freshness`. This revision does not add a caption parser.
+**Goal**: The smoke test and `core/` stay untouched. Fleet smoke is not run.
 
-**Independent Test**: Read `tests/ui/public_inquiries_dashboard/test_dashboard_smoke.py` and confirm it still calls only `dashboard.verify_freshness()`.
+**Independent Test**: `git diff --name-only` is empty for `core/`, `tests/ui/public_inquiries_dashboard/`, and `pages/fleet_dashboard/`.
 
 ### Implementation for User Story 6
 
-- [X] T009 [P] [US6] Leave `tests/ui/public_inquiries_dashboard/test_dashboard_smoke.py` unchanged. `PublicInquiriesPage` in `pages/public_inquiries/page.py` must not define `verify_freshness` or parse `הדשבורד עודכן לאחרונה ב:` while the satisfaction locator is added (FR-014, FR-016).
+- [X] T014 [US6] Confirm this revision's diff does not include `core/`, `tests/ui/public_inquiries_dashboard/test_dashboard_smoke.py`, `pages/fleet_dashboard/`, or `specs/072-yaml-sanity-suite/`. Do not edit those paths. Do not run fleet smoke. Do not add a Hasbara label to `core/components/visual_table.py`. Depends on T012 and T013 (spec.md User Story 6, constitution Principle II).
 
-**Checkpoint**: The smoke module stays the freshness gate.
+**Checkpoint**: Off-limits paths are clean.
 
 ---
 
 ## Phase 9: Polish & Cross-Cutting Concerns
 
-**Purpose**: English comments, a page-only diff, and the distributions gate
+**Purpose**: Run the approved pytest sequence. Report a Screen 4 field diff. Do not rewrite it into the golden file.
 
-- [X] T010 [P] Review `_satisfaction_tab_locator` and `select_satisfaction_tab` in `pages/public_inquiries/page.py`. Comments, locator names, wait conditions, method names, and docstrings are English. Hebrew remains only in the section-title constant. `_click_tab` and `_tab_locator` are unchanged (FR-010). Depends on T007.
-- [X] T011 [P] Verify the diff is limited to `pages/public_inquiries/page.py`. `core/portal/`, `core/components/`, `data/hasbara/db_sanity.yaml`, `tests/sanity/public_inquiries_dashboard/test_data_validation.py`, and `tests/ui/public_inquiries_dashboard/test_dashboard_smoke.py` are unchanged. `התקבלות השירות` and `אופן מקצועי` do not appear under `core/`. `select_satisfaction_tab` does not call `_click_tab` (FR-015, AC-001, AC-005). Depends on T007.
-- [ ] T012 Run `pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -k test_hasbara_screen3_distributions_match_golden` per `specs/049-hasbara-ui-validation/quickstart.md`. The test must get past `select_satisfaction_tab` and compare `service_reception.responses`. A mismatch fails with the YAML path, `ui=`, and `golden=`. Requires portal auth and a live browser. Depends on T010 and T011.
+- [X] T015 Set `PLAYWRIGHT_BROWSERS_PATH` to `%USERPROFILE%\AppData\Local\ms-playwright` and run these commands in order with `.\.venv\Scripts\python.exe` from the repo root. `.\venv\Scripts\python.exe` is not the environment. Stop on the first failing command. If Screen 4 raises `Screen 4 feedback table rendered zero data rows for the applied date range`, stop and report that message. If a Screen 4 field compare fails, report the YAML path, the golden value, and the UI value, and do not edit `feedback_investigation_table_data` in `data/hasbara/db_sanity.yaml`. Do not git commit.
 
-**Checkpoint**: The courtesy sub-tab click no longer times out on the page rail. Fleet smoke is not required for this revision.
+```powershell
+$env:PLAYWRIGHT_BROWSERS_PATH = "$env:USERPROFILE\AppData\Local\ms-playwright"
+.\.venv\Scripts\python.exe -m pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -k "screen1_filters or screen1_kpi or screen1_charts" -v
+.\.venv\Scripts\python.exe -m pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -k "screen3_filters or screen3_surveys or screen3_distributions" -v
+.\.venv\Scripts\python.exe -m pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -k "screen2_investigation or screen4_feedback" -v
+.\.venv\Scripts\python.exe -m pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -k "screen2_filters or screen4_filters" -v
+.\.venv\Scripts\python.exe -m pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -v
+```
+
+Depends on T004, T006, T007, T008, T009, T010, T012, T013, and T014 (quickstart.md revision 2026-12-16).
 
 ---
 
@@ -157,87 +176,77 @@ Do not add `pages/public_inquiries/__init__.py`. In-function comments, locator v
 
 ### Phase Dependencies
 
-- **Setup (Phase 1)**: No dependencies — start immediately
-- **Foundational (Phase 2)**: Depends on Setup — BLOCKS all user stories
-- **User Story 1 (Phase 3)**: Already shipped. No edit
-- **User Story 2 (Phase 4)**: Already shipped. No edit
-- **User Story 3 (Phase 5)**: Already shipped. No edit
-- **User Story 4 (Phase 6)**: Depends on T002. Owns the new locator and the `select_satisfaction_tab` rewrite in `pages/public_inquiries/page.py`
-- **User Story 5 (Phase 7)**: Already shipped. No edit
-- **User Story 6 (Phase 8)**: Already shipped. The smoke file stays untouched
-- **Polish (Phase 9)**: T010 and T011 after T007. T012 last
+- **Setup (Phase 1)**: No dependencies. Starts immediately.
+- **Foundational (Phase 2)**: Depends on T001. Blocks T005, T008, T011, and T012.
+- **User Story 1 (Phase 3)**: Depends on T001. No code. Already green before this revision.
+- **User Story 2 (Phase 4)**: Depends on T002. YAML key T007 depends only on T001 and can proceed beside the page edits.
+- **User Story 3 (Phase 5)**: Depends on T003. YAML spelling T009 depends on T007 because both edit `data/hasbara/db_sanity.yaml`.
+- **User Story 4 (Phase 6)**: Depends on T002 (chart body) and T009 (same YAML file).
+- **User Story 5 (Phase 7)**: Depends on T003 and T011 before the wait and the test helper.
+- **User Story 6 (Phase 8)**: Depends on the page and test edits being finished.
+- **Polish (Phase 9)**: Depends on all story phases.
 
 ### User Story Dependencies
 
-- **User Story 1 (P1)**: Shipped. Independent of the satisfaction locator
-- **User Story 2 (P1)**: Shipped. Does not edit KPI or chart methods
-- **User Story 3 (P1)**: Shipped. Does not edit `_read_grid`
-- **User Story 4 (P1)**: After T002. The only story that edits `pages/public_inquiries/page.py` in this revision
-- **User Story 5 (P1)**: Shipped. Does not share the new locator
-- **User Story 6 (P2)**: Shipped. Different file from the page edit
-
-### Within Each User Story
-
-- US1: no edit (T003)
-- US2: no edit (T004)
-- US3: no edit (T005)
-- US4: add `_satisfaction_tab_locator` (T006), then switch `select_satisfaction_tab` off `_click_tab` (T007). The test file is not edited
-- US5: no edit (T008)
-- US6: no edit (T009)
+- **User Story 1 (P1)**: No code in this revision. Filter pytest is the regression check.
+- **User Story 2 (P1)**: Starts after the chart-host rule. Independent of Screen 4.
+- **User Story 3 (P1)**: Starts after tuple dedup. Independent of Screen 3.
+- **User Story 4 (P1)**: Uses the chart-host rule from Phase 2. Its only new edit is the channel label, after the other YAML edits.
+- **User Story 5 (P1)**: Uses tuple dedup from Phase 2. The test helper needs the page to emit `request_id`.
+- **User Story 6 (P2)**: After the edits. Confirms `core/` and the smoke test were not touched.
 
 ### Parallel Opportunities
 
-- T003, T004, T005, T008, and T009 are already shipped and do not edit the new locator
-- T006 and T007 are not parallel: both edit `pages/public_inquiries/page.py`, and T007 calls the helper from T006
-- T010 (comment review) and T011 (diff audit) can run together after T007
-- T012 needs a live browser and runs after T010 and T011
+- T007 (YAML KPI key) can run beside T005 and T006 (page hourly and aliases).
+- T009 (YAML customer names) can run beside T008 (investigation header alias) after T007.
+- T004 (no-edit guard for filters) can run beside Phase 2.
+- T010, T011, T012, and T013 stay sequential with their stated dependencies. T010 shares the YAML file with T009. T012 and T013 both follow T011. T012 and T013 edit different files and can run beside each other after T011.
 
 ---
 
-## Parallel Example: User Story 4
+## Parallel Example: User Story 2
 
-```bash
-# After T007, the review and the diff audit do not edit the page:
-Task: "Review English comments on select_satisfaction_tab in pages/public_inquiries/page.py (T010)"
-Task: "Confirm the diff is only pages/public_inquiries/page.py (T011)"
+```powershell
+# Page edits stay sequential in pages/public_inquiries/page.py:
+# T005 hourly padding, then T006 topic and count aliases
+
+# Beside those page edits, one YAML key rename:
+# T007 total_conversations -> total_chats in data/hasbara/db_sanity.yaml
 ```
-
-T006 and T007 are not parallel: both edit `pages/public_inquiries/page.py`.
 
 ---
 
 ## Implementation Strategy
 
-### MVP First (User Story 1 is already shipped)
+### MVP First (User Story 2)
 
-1. Complete Phase 1: Setup
-2. Complete Phase 2: Foundational (page rail stays)
-3. User Story 1 is already shipped — stop here only to re-check filters if the date fill was touched
-4. Complete Phase 6: User Story 4
-5. **STOP and VALIDATE**: `pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -k test_hasbara_screen3_distributions_match_golden`
-
-User Story 1 remains the product MVP for filters. This revision's increment is User Story 4, because that is the distributions test whose sub-tab click times out.
+1. Complete Phase 1 and Phase 2.
+2. Complete Phase 4 (hourly padding, topic aliases, `total_chats`).
+3. Stop and run the Screen 1 pytest command from T015.
+4. User Story 1 is already green and has no code in this revision.
 
 ### Incremental Delivery
 
-1. Setup + Foundational → the four report pages still use `_tab_locator`
-2. User Story 4 → `select_satisfaction_tab` clicks the visible exact sub-tab and the distributions test can compare the bars
-3. User Stories 1, 2, 3, 5, and 6 stay as shipped
-4. Polish → English comments, page-only diff, and the distributions gate
+1. Setup + foundational chart host and tuple dedup.
+2. User Story 2 → Screen 1 KPI and charts green.
+3. User Story 3 → investigation rows green, including `Admin` via `שם מטפל`.
+4. User Story 4 → distributions green, platform counts untouched.
+5. User Story 5 → Screen 4 reads distinct rows, or fails with the zero-row diagnostic. Golden Screen 4 cells stay.
+6. User Story 6 → off-limits diff is empty.
+7. Phase 9 runs the full module.
 
 ### Parallel Team Strategy
 
-One developer owns `pages/public_inquiries/page.py` (T006, T007). A second developer can confirm T003, T004, T005, T008, and T009 without editing that file. Nobody edits `core/`, the golden YAML, or the sanity test.
+1. One person owns `pages/public_inquiries/page.py` (T002, T003, T005, T006, T008, T011, T012).
+2. Another owns `data/hasbara/db_sanity.yaml` in order T007, T009, T010.
+3. The test helper T013 starts after T011's field names are fixed.
 
 ---
 
 ## Notes
 
-- [P] tasks use different files and do not wait on an unfinished edit of the same file
-- [US1]–[US6] map to spec.md in order
-- Checked tasks are the shipped readers. Do not reopen them
-- `test_hasbara_screen3_distributions_match_golden` already passes `service["active_tab"]`. Do not add a second tab loop and do not edit the YAML to remove the duplicate `active_tab` key
-- Do not hard-code `105`, `63%`, or the other courtesy counts. The test reads `data/hasbara/db_sanity.yaml`
-- The page-rail locator stays for screens 1–4. A bare `get_by_text` on `_tab_locator` would also match report titles
-- `.filter(visible=True)` is required before the click. A hidden or tooltip copy of the same Hebrew is not the target
-- Fleet smoke is not a gate. Layer 0 and Layer 2 are not edited
+- `[P]` tasks use different files and do not depend on an unfinished task.
+- `[Story]` labels map to spec.md. Setup, Foundational, and Polish have no story label.
+- `[US1]` is a guard, not a code change.
+- Screen 4 golden cells are out of scope even when a field diff appears. Report the path, the golden value, and the UI value.
+- Commit is out of scope. Do not run `/speckit-git-commit`.

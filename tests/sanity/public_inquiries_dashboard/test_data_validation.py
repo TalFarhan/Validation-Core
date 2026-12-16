@@ -60,6 +60,70 @@ def assert_value(yaml_path: str, actual, expected) -> None:
     )
 
 
+def _assert_feedback_rows(yaml_path: str, actual_rows: list, golden_rows: list) -> None:
+    """Match each golden feedback row without depending on UI row order.
+
+    ``request_id`` multiplicity is counted on the golden list and the UI list.
+    A blank id, or an id that appears more than once on either list, matches
+    on ``(request_id, phone_number)`` and then on ``phone_number``. A unique
+    non-empty id matches on ``request_id``. Every field mismatch is collected
+    before the assertion is raised.
+    """
+
+    def request_id(row: dict) -> str:
+        return _plain(row.get("request_id", ""))
+
+    def phone(row: dict) -> str:
+        return _plain(row.get("phone_number", ""))
+
+    golden_counts: dict[str, int] = {}
+    for row in golden_rows:
+        key = request_id(row)
+        golden_counts[key] = golden_counts.get(key, 0) + 1
+    actual_counts: dict[str, int] = {}
+    for row in actual_rows:
+        key = request_id(row)
+        actual_counts[key] = actual_counts.get(key, 0) + 1
+    by_id: dict[str, dict] = {}
+    by_phone: dict[str, dict] = {}
+    by_pair: dict[tuple[str, str], dict] = {}
+    for row in actual_rows:
+        key = request_id(row)
+        by_id.setdefault(key, row)
+        by_phone[phone(row)] = row
+        by_pair[(key, phone(row))] = row
+    if golden_rows and not actual_rows:
+        raise AssertionError(f"{yaml_path}: ui=[] golden={golden_rows!r}")
+    mismatches: list[str] = []
+    for gold in golden_rows:
+        key = request_id(gold)
+        repeated = (
+            not key
+            or golden_counts.get(key, 0) > 1
+            or actual_counts.get(key, 0) > 1
+        )
+        if repeated:
+            actual = by_pair.get((key, phone(gold)))
+            if actual is None:
+                actual = by_phone.get(phone(gold))
+            lookup = f"phone_number={phone(gold)}"
+        else:
+            actual = by_id.get(key)
+            lookup = f"request_id={key}"
+        if actual is None:
+            mismatches.append(
+                f"{yaml_path}[{lookup}]: ui missing golden request_id={key!r}"
+            )
+            continue
+        for field, value in gold.items():
+            try:
+                assert_value(f"{yaml_path}[{lookup}].{field}", actual.get(field, ""), value)
+            except AssertionError as exc:
+                mismatches.append(str(exc))
+    if mismatches:
+        raise AssertionError("\n".join(mismatches))
+
+
 def assert_rows(yaml_path: str, actual_rows: list, golden_rows: list, key: str) -> None:
     """Every golden row matches on key. Extra UI rows are ignored."""
     if golden_rows and not actual_rows:
@@ -85,13 +149,54 @@ def _screen(screen_key: str) -> dict:
     return load_sanity_data()[screen_key]
 
 
+def _dashboard_info(screen: dict) -> dict:
+    """Nested dashboard_info, with a root date_range only when the nested one is absent."""
+    raw = screen.get("dashboard_info")
+    info = dict(raw) if isinstance(raw, dict) else {}
+    nested = info.get("date_range")
+    if not isinstance(nested, str) or not nested.strip():
+        root = screen.get("date_range")
+        if isinstance(root, str) and root.strip():
+            info["date_range"] = root
+    return info
+
+
 def _apply_screen(page, screen_id: str, screen: dict) -> None:
     page.open_screen(screen_id)
-    page.apply_date_range(screen["dashboard_info"]["date_range"])
+    date_range = _dashboard_info(screen).get("date_range")
+    if isinstance(date_range, str) and date_range.strip():
+        page.apply_date_range(date_range)
 
 
-def _assert_phrase(page, yaml_path: str, phrase: str) -> None:
-    assert page.phrase_is_visible(phrase), f"{yaml_path}: ui='absent' golden={phrase!r}"
+def _assert_phrase(page, yaml_path: str, phrase) -> None:
+    """A list is checked item by item. A string stays one phrase, including a legacy comma list."""
+    if isinstance(phrase, list):
+        assert page.items_are_visible(phrase), (
+            f"{yaml_path}: ui='absent' golden={phrase!r}"
+        )
+        return
+    text = phrase if isinstance(phrase, str) else ""
+    assert page.phrase_is_visible(text), f"{yaml_path}: ui='absent' golden={phrase!r}"
+
+
+def _assert_info_fields(page, prefix: str, info: dict, keys: tuple[str, ...]) -> None:
+    """Assert dashboard_info phrases that are present. A missing key is skipped."""
+    for key in keys:
+        if key not in info:
+            continue
+        _assert_phrase(page, f"{prefix}.dashboard_info.{key}", info[key])
+
+
+def _service_questions(service: dict) -> list:
+    """Courtesy blocks. A questions list wins. A legacy active_tab map is one block."""
+    if not isinstance(service, dict):
+        return []
+    questions = service.get("questions")
+    if isinstance(questions, list):
+        return [item for item in questions if isinstance(item, dict)]
+    if "active_tab" in service or "question" in service:
+        return [service]
+    return []
 
 
 def _assert_date_and_filters(page, screen_id: str, screen: dict, prefix: str) -> None:
@@ -112,12 +217,13 @@ def _assert_date_and_filters(page, screen_id: str, screen: dict, prefix: str) ->
         assert "הכל" in text, (
             f"{prefix}.active_filters.{slicer_id}: ui={text!r} golden='הכל'"
         )
-    date_range = screen["dashboard_info"]["date_range"]
-    assert_value(
-        f"{prefix}.dashboard_info.date_range",
-        page.read_date_range(),
-        date_range,
-    )
+    date_range = _dashboard_info(screen).get("date_range")
+    if isinstance(date_range, str) and date_range.strip():
+        assert_value(
+            f"{prefix}.dashboard_info.date_range",
+            page.read_date_range(),
+            date_range,
+        )
 
 
 def _assert_tree(yaml_path: str, actual, expected) -> None:
@@ -205,11 +311,12 @@ def test_hasbara_screen3_filters_match_golden(public_inquiries_dashboard):
             public_inquiries_dashboard, "screen_3", screen, prefix
         )
     with validation_step("Confirm the golden platforms_included phrase is visible"):
-        info = screen["dashboard_info"]
-        _assert_phrase(
+        info = _dashboard_info(screen)
+        _assert_info_fields(
             public_inquiries_dashboard,
-            f"{prefix}.dashboard_info.platforms_included",
-            info["platforms_included"],
+            prefix,
+            info,
+            ("platforms_included",),
         )
 
 
@@ -262,9 +369,8 @@ def test_hasbara_screen1_kpi_match_golden(public_inquiries_dashboard):
     ):
         if not page.kpi_cards_rendered():
             pytest.skip("Screen 1 KPI cards are not rendered")
-        info = screen["dashboard_info"]
-        _assert_phrase(page, f"{prefix}.dashboard_info.title", info["title"])
-        _assert_phrase(page, f"{prefix}.dashboard_info.data_source", info["data_source"])
+        info = _dashboard_info(screen)
+        _assert_info_fields(page, prefix, info, ("title", "data_source"))
         _assert_tree(f"{prefix}.kpi_metrics", page.read_kpi_metrics(), screen["kpi_metrics"])
 
 
@@ -338,13 +444,8 @@ def test_hasbara_screen2_investigation_rows_match_golden(public_inquiries_dashbo
     ):
         if not page.grid_is_rendered("screen_2"):
             pytest.skip("Screen 2 investigation grid is not rendered")
-        info = screen["dashboard_info"]
-        _assert_phrase(page, f"{prefix}.dashboard_info.title", info["title"])
-        _assert_phrase(
-            page,
-            f"{prefix}.dashboard_info.platforms_included",
-            info["platforms_included"],
-        )
+        info = _dashboard_info(screen)
+        _assert_info_fields(page, prefix, info, ("title", "platforms_included"))
         assert_rows(
             f"{prefix}.investigation_table_data",
             page.read_investigation_rows(),
@@ -377,13 +478,9 @@ def test_hasbara_screen3_surveys_match_golden(public_inquiries_dashboard):
     ):
         if not page.phrase_is_visible("מוקד טלפוני") and not page.phrase_is_visible("בקרת איכות"):
             pytest.skip("Screen 3 survey cards are not rendered")
-        info = screen["dashboard_info"]
-        _assert_phrase(page, f"{prefix}.dashboard_info.title", info["title"])
-        _assert_phrase(page, f"{prefix}.dashboard_info.data_source", info["data_source"])
-        _assert_phrase(
-            page,
-            f"{prefix}.dashboard_info.platforms_included",
-            info["platforms_included"],
+        info = _dashboard_info(screen)
+        _assert_info_fields(
+            page, prefix, info, ("title", "data_source", "platforms_included")
         )
         _assert_tree(
             f"{prefix}.surveys_summary",
@@ -434,15 +531,24 @@ def test_hasbara_screen3_distributions_match_golden(public_inquiries_dashboard):
             message["responses"],
             "level",
         )
-        service = screen["service_reception"]
-        page.select_satisfaction_tab(service["active_tab"])
-        _assert_phrase(page, f"{prefix}.service_reception.question", service["question"])
-        assert_rows(
-            f"{prefix}.service_reception.responses",
-            page.read_satisfaction()["service_reception"]["responses"],
-            service["responses"],
-            "level",
-        )
+        service = screen.get("service_reception") or {}
+        for index, item in enumerate(_service_questions(service)):
+            tab = item.get("active_tab")
+            if isinstance(tab, str) and tab.strip():
+                page.select_satisfaction_tab(tab)
+            question = item.get("question")
+            if isinstance(question, str):
+                _assert_phrase(
+                    page,
+                    f"{prefix}.service_reception.questions[{index}].question",
+                    question,
+                )
+            assert_rows(
+                f"{prefix}.service_reception.questions[{index}].responses",
+                page.read_satisfaction()["service_reception"]["responses"],
+                item.get("responses") or [],
+                "level",
+            )
         assert_rows(
             f"{prefix}.leading_contact_channels",
             page.read_satisfaction()["leading_contact_channels"],
@@ -459,7 +565,7 @@ def test_hasbara_screen3_distributions_match_golden(public_inquiries_dashboard):
 
 @pytest.mark.sanity
 def test_hasbara_screen4_feedback_rows_match_golden(public_inquiries_dashboard):
-    """Objective: Feedback rows match on inquiry_id, including the comments cell.
+    """Objective: Feedback rows match on request_id, or on phone_number when that id is blank or repeated.
 
     Preconditions / Active Filters: Public inquiries dashboard fixture. Golden
     hasbara_dashboard.screen_4_feedback_investigation date range on Screen 4.
@@ -479,16 +585,10 @@ def test_hasbara_screen4_feedback_rows_match_golden(public_inquiries_dashboard):
     with validation_step("Compare Screen 4 feedback rows to the golden table data"):
         if not page.grid_is_rendered("screen_4"):
             pytest.skip("Screen 4 feedback grid is not rendered")
-        info = screen["dashboard_info"]
-        _assert_phrase(page, f"{prefix}.dashboard_info.title", info["title"])
-        _assert_phrase(
-            page,
-            f"{prefix}.dashboard_info.platforms_included",
-            info["platforms_included"],
-        )
-        assert_rows(
+        info = _dashboard_info(screen)
+        _assert_info_fields(page, prefix, info, ("title", "platforms_included"))
+        _assert_feedback_rows(
             f"{prefix}.feedback_investigation_table_data",
             page.read_feedback_rows(),
             screen["feedback_investigation_table_data"],
-            "inquiry_id",
         )

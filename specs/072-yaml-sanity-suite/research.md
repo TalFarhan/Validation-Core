@@ -76,6 +76,24 @@ Superseded by the Smart Filter sequence below. The arrow, svg, chevron, parent, 
 - **Rationale**: The same sandbox token shell already opens on Hosen and Authorities by clicking the `ul`, force-clicking the inner input (the `ul` intercepts an ordinary click), filling, and pressing Enter, then clicking a visible `li` when the chip is still absent. The Hosen guard rejects a shell wider than 450 or taller than 80, which is what keeps the click off the filter column. `Slicer.select` still targets a named combobox. Copying the working sequence onto the rescue page matches the planning input and keeps report labels out of `core/`. The copy is the Principle I exception in the plan's Complexity Tracking table.
 - **Alternatives considered**: Keep the arrow probe. Rejected because the parent click opened `בחר/י נפה` and a tall box is the column. Call `Slicer.select`. Rejected because these slicers are token shells, and the planning input forbids that call. Add a Layer 2 token helper under `core/components/`. Rejected for this slice because `core/` is unchanged. Invent another icon, svg, chevron, or coordinate selector after one failed run. Rejected. The run stops and reports the stage line and the clicked box.
 
+## Locator maps (2026-12-16)
+
+- **Decision**: `card_titles`, tab `captions`, and table `columns` are locator maps. The rescue page uses them to find a visual. The comparer skips those keys. The schema does not treat them as measures.
+- **Rationale**: The spec puts visible captions in the YAML so the engine stays free of rescue strings. Card titles and column headers are the same kind of caption as filter `label`. Comparing them would duplicate the caption as an expected measure.
+- **Alternatives considered**: Hardcode the Hebrew titles on `RescueCapabilitiesPage`. Rejected because a caption change would then require a Python edit, and the golden file already holds the string. Compare the caption text as a leaf. Rejected because the caption is how the page finds the value, not a second value.
+
+## Golden file drift (2026-12-16)
+
+- **Decision**: Restore `views.drilldown` (`composed_path`, `path_field: next_year_event_path`, override `unit_size: "X"`) and `views.total` (`summary`, `label: סך הכל`, `aggregate: copy_when_single`, override `unit_size: "X"`). Representation rows use `percentage: 1`. Keep the concrete numbers, the labels already copied from the report, `score: null`, and the locator maps.
+- **Rationale**: The live file has one `show_as_table` view and `value: 1` on representation rows. That shape does not match the spec's drilldown path, total view, or the `percentage` leaf. The schema accepts it because `composed_path` is a legal kind and `value` is a legal leaf. Accepting it would leave FR-005 and the representation edge case unchecked.
+- **Alternatives considered**: Treat `show_as_table` as the spec's drilldown. Rejected because there is no `summary` view and the overrides are `total_row_*` keys, not `unit_size`. Treat `value: 1` as the representation percentage. Rejected because the spec names the leaf `percentage` and the graph already uses that key for `100.0`.
+
+## Composed-path projection (2026-12-16)
+
+- **Decision**: `composed_path` copies the source leaves, sets `path_field` to the joined parts, then applies overrides. `summary` already copies the source row.
+- **Rationale**: The spec says shared fields are compared from the source row and a view field with a different expectation uses the override. The current `_project` for `composed_path` returns only the overrides and the path, so shared fields on the drilldown are not checked.
+- **Alternatives considered**: Compare shared fields only on `table.rows`. Rejected because the spec requires the drilldown view to carry those fields through the one walker.
+
 ## Warehouse
 
 - **Decision**: This slice does not add SQL. The oracle is the golden YAML.

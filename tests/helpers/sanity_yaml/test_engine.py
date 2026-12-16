@@ -65,8 +65,10 @@ def test_representation_one_is_not_one_hundred_percent():
 
 
 def test_composed_path_and_summary_override():
+    source = dict(_SOURCE)
+    source["current_year_event"] = "טרם בוצע מופע"
     expected = {
-        "rows": [_SOURCE],
+        "rows": [source],
         "views": {
             "drilldown": {
                 "kind": "composed_path",
@@ -89,26 +91,44 @@ def test_composed_path_and_summary_override():
             },
         },
     }
+    drilldown = {
+        "combined_path": _PATH,
+        "district": source["district"],
+        "sub_district": source["sub_district"],
+        "authority": source["authority"],
+        "unit": source["unit"],
+        "current_year_event": source["current_year_event"],
+        "next_year_event": source["next_year_event"],
+        "execution_status": "בוצע",
+        "unit_size": "גודל",
+    }
+    total = {
+        "label": "סך הכל",
+        "district": source["district"],
+        "sub_district": source["sub_district"],
+        "authority": source["authority"],
+        "unit": source["unit"],
+        "current_year_event": source["current_year_event"],
+        "next_year_event": source["next_year_event"],
+        "execution_status": "בוצע",
+        "unit_size": "אחר",
+    }
     actual = {
-        "rows": [dict(_SOURCE)],
-        "views": {
-            "drilldown": {
-                "combined_path": _PATH,
-                "unit_size": "גודל",
-            },
-            "total": {
-                "label": "סך הכל",
-                "district": "מחוז דרום",
-                "sub_district": "נפת הבשור",
-                "authority": "אשכול",
-                "unit": "מועצה אזורית אשכול",
-                "next_year_event": "ביקורת חטיבה",
-                "execution_status": "בוצע",
-                "unit_size": "אחר",
-            },
-        },
+        "rows": [dict(source)],
+        "views": {"drilldown": drilldown, "total": total},
     }
     assert_matches(actual, expected, _CONTEXT)
+    dropped = dict(drilldown)
+    del dropped["execution_status"]
+    with pytest.raises(AssertionError):
+        assert_matches(
+            {
+                "rows": [dict(source)],
+                "views": {"drilldown": dropped, "total": total},
+            },
+            expected,
+            _CONTEXT,
+        )
 
 
 def test_missing_section_names_the_anchor():

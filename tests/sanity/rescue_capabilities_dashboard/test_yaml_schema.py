@@ -7,8 +7,9 @@ Test Steps:
 2. Validate its shape and placeholders.
 3. Reject an in-memory TODO leaf and a filter with no label.
 
-Expected Result: score is unverified, execution_status is presence-only,
-and the two in-memory documents fail the schema.
+Expected Result: score is unverified, execution_status and both view
+unit_size overrides are presence-only, and the two in-memory documents
+fail the schema.
 """
 
 from pathlib import Path
@@ -32,14 +33,23 @@ def test_rescue_yaml_schema():
     2. Validate its shape and placeholders.
     3. Reject an in-memory TODO leaf and a filter with no label.
 
-    Expected Result: score is unverified, execution_status is presence-only,
-    and the two in-memory documents fail the schema.
+    Expected Result: score is unverified, execution_status and both view
+    unit_size overrides are presence-only, and the two in-memory documents
+    fail the schema.
     """
     document = load_dashboard(_GOLDEN)
     found = validate_dashboard(document)
     assert any(item["kind"] == "skip" and item["path"].endswith("score") for item in found)
     assert any(
         item["kind"] == "presence" and item["path"].endswith("execution_status")
+        for item in found
+    )
+    assert any(
+        item["kind"] == "presence" and item["path"].endswith("views.drilldown.overrides.unit_size")
+        for item in found
+    )
+    assert any(
+        item["kind"] == "presence" and item["path"].endswith("views.total.overrides.unit_size")
         for item in found
     )
     with pytest.raises(AssertionError, match="schema:"):

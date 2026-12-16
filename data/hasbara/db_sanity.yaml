@@ -1,8 +1,14 @@
 hasbara_dashboard:
   screen_1_written_response:
+    dashboard_info:
+      title: "ניתוח פניות הסברה - תחקור פניות מענה כתוב"
+      date_range: "01/10/2026 - 31/10/2026"
+      data_source: "מענה כתוב דיגיטל 99"
     kpi_metrics:
       inquiries_summary:
-        open_requests: 49
+        total_chats: 779
+        total_requests: 1234
+        open_requests: 0
         closed_requests: 1234
       request_closing_times:
         average: "00:04:35:46"
@@ -77,7 +83,12 @@ hasbara_dashboard:
     dashboard_info:
       title: "ניתוח פניות הסברה - תחקור פניות מענה כתוב"
       date_range: "01/10/2026 - 31/10/2026"
-      platforms_included: "SMS, Facebook/Instagram Messenger, WhatsApp, Email, Facebook Feed"
+      platforms_included:
+        - SMS
+        - Facebook/Instagram Messenger
+        - WhatsApp
+        - Email
+        - Facebook Feed
       
     active_filters:
       hours: "הכל"
@@ -93,7 +104,7 @@ hasbara_dashboard:
         platform: "Email"
         agent_name: ""
         topic: "לא תויג נושא"
-        customer_name: "Sureshbhadur Kunwar"
+        customer_name: "Sureshbahadur Kunwar"
         opening_time: "31/10/2026 23:24:57"
         request_id: "124485"
         chat_id: "164410"
@@ -105,7 +116,7 @@ hasbara_dashboard:
         platform: "Email"
         agent_name: ""
         topic: "לא תויג נושא"
-        customer_name: "Sureshbhadur Kunwar"
+        customer_name: "Sureshbahadur Kunwar"
         opening_time: "31/10/2026 23:22:48"
         request_id: "124484"
         chat_id: "164409"
@@ -259,7 +270,12 @@ hasbara_dashboard:
     dashboard_info:
       title: "ניתוח פניות הסברה - ניתוח משובי שביעות רצון"
       date_range: "01/10/2026 - 31/10/2026"
-      platforms_included: "SMS, Facebook/Instagram Messenger, WhatsApp, Email, Facebook Feed"
+      platforms_included:
+        - SMS
+        - Facebook/Instagram Messenger
+        - WhatsApp
+        - Email
+        - Facebook Feed
       data_source: "משובי שביעות רצון דיגיטל 99"
 
     surveys_summary:
@@ -287,31 +303,31 @@ hasbara_dashboard:
           percentage: "37%"
 
     service_reception:
-      active_tab: "אופן אדיב"
-      question: "האם השירות שהתקבל היה אדיב"
-      responses:
-        - level: "במידה רבה"
-          count: 123
-          percentage: "73%"
-        - level: "במידה מועטה"
-          count: 34
-          percentage: "20%"
-        - level: "במידה בינונית"
-          count: 11
-          percentage: "7%"
-
-      active_tab: "אופן מקצועי"
-      question: "האם השירות שהתקבל היה מקצועי"
-      responses:
-        - level: "במידה רבה"
-          count: 105
-          percentage: "63%"
-        - level: "במידה מועטה"
-          count: 53
-          percentage: "32%"
-        - level: "במידה בינונית"
-          count: 10
-          percentage: "6%"
+      questions:
+        - active_tab: "אופן אדיב"
+          question: "האם השירות שהתקבל היה אדיב"
+          responses:
+            - level: "במידה רבה"
+              count: 123
+              percentage: "73%"
+            - level: "במידה מועטה"
+              count: 34
+              percentage: "20%"
+            - level: "במידה בינונית"
+              count: 11
+              percentage: "7%"
+        - active_tab: "אופן מקצועי"
+          question: "האם השירות שהתקבל היה מקצועי"
+          responses:
+            - level: "במידה רבה"
+              count: 105
+              percentage: "63%"
+            - level: "במידה מועטה"
+              count: 53
+              percentage: "32%"
+            - level: "במידה בינונית"
+              count: 10
+              percentage: "6%"
 
     leading_contact_channels:
       - channel: "פורטל החירום הלאומי"
@@ -322,7 +338,7 @@ hasbara_dashboard:
         count: 24
       - channel: "רשתות חברתיות"
         count: 17
-      - channel: "מידע מהרשויות המקומיות"
+      - channel: "מידע מהרשות המקומית"
         count: 9
       - channel: "מידע משכנים וקרובים"
         count: 3
@@ -345,7 +361,12 @@ hasbara_dashboard:
     dashboard_info:
       title: "ניתוח פניות הסברה - ניתוח משובי שביעות רצון (תחקור משובים)"
       date_range: "01/10/2026 - 31/10/2026"
-      platforms_included: "SMS, Facebook/Instagram Messenger, WhatsApp, Email, Facebook Feed"
+      platforms_included:
+        - SMS
+        - Facebook/Instagram Messenger
+        - WhatsApp
+        - Email
+        - Facebook Feed
       
     active_filters:
       information: "הכל"

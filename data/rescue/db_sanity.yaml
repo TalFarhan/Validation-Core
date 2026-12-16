@@ -88,9 +88,9 @@ dashboard:
               next_year_event: "ביקורת חטיבה"
               score: null
           views:
-            show_as_table:
+            drilldown:
               kind: composed_path
-              path_field: combined_path
+              path_field: next_year_event_path
               parts:
                 - next_year_event
                 - unit
@@ -99,9 +99,13 @@ dashboard:
                 - district
               join: ", "
               overrides:
-                total_row_present: true
-                total_row_unit_size: "X"
-                total_row_score: "X"
+                unit_size: "X"
+            total:
+              kind: summary
+              label: "סך הכל"
+              aggregate: copy_when_single
+              overrides:
+                unit_size: "X"
 
     event_breakdown:
       graph_1_2026:
@@ -113,7 +117,7 @@ dashboard:
         percentage: 100.0
         representation_table:
           - event: "אימון רענון חטיבה/גדוד"
-            value: 1
+            percentage: 1
       graph_2_2027:
         year: 2027
         legend:
@@ -123,4 +127,4 @@ dashboard:
         percentage: 100.0
         representation_table:
           - event: "ביקורת חטיבה"
-            value: 1
+            percentage: 1

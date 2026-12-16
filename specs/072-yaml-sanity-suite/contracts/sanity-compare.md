@@ -39,9 +39,9 @@ collapses whitespace. It does not reverse the string.
 
 Before the walk, expand `table.views`:
 
-- `composed_path`: join the named source fields with `join` and set
-  `path_field` to that string. Copy the other source leaves. Apply
-  `overrides`.
+- `composed_path`: copy the source leaves, join the named source
+  fields with `join`, and set `path_field` to that string. Apply
+  `overrides` after the copy, including `"X"` and `null`.
 - `summary` with `copy_when_single`: copy the single source row, set
   the expected caption from `label`, apply `overrides`.
 
@@ -51,8 +51,11 @@ The expanded nodes are then ordinary leaves and rows.
 
 ## Skipped keys
 
-`title`, `view_code`, `label`, `id`, `kind`, `parts`, `join`, `tags`,
-`chart_type`, `type`, `direction`, `theme`, `has_table`.
+`title`, `view_code`, `label` on a filter or tab, `id`, `kind`,
+`parts`, `join`, `path_field`, `aggregate`, `overrides`, `tags`,
+`chart_type`, `type`, `direction`, `theme`, `has_table`,
+`card_titles`, `captions`, `columns`. A summary view's `label` is the
+expected caption and is compared.
 
 ## Failure text
 

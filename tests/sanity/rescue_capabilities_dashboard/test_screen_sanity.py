@@ -36,15 +36,33 @@ def _applied_filters(screen: dict) -> dict:
 
 def _params(screen: dict) -> list:
     tags = list(screen.get("tags") or [])
+    screen_id = "screen_1_national_status"
     cases = [
-        pytest.param("summary_cards", "", tags, id="summary_cards"),
+        pytest.param(
+            "summary_cards",
+            "",
+            tags,
+            id=f"{screen_id}-summary_cards",
+        ),
     ]
     for tab_key, tab in (screen.get("tabs") or {}).items():
         tab_tags = tags + list((tab or {}).get("tags") or [])
-        cases.append(pytest.param(f"tabs.{tab_key}", tab_key, tab_tags, id=f"tabs-{tab_key}"))
+        cases.append(
+            pytest.param(
+                f"tabs.{tab_key}",
+                tab_key,
+                tab_tags,
+                id=f"{screen_id}-tabs-{tab_key}",
+            )
+        )
     for graph_key in screen.get("event_breakdown") or {}:
         cases.append(
-            pytest.param(f"event_breakdown.{graph_key}", "", tags, id=graph_key)
+            pytest.param(
+                f"event_breakdown.{graph_key}",
+                "",
+                tags,
+                id=f"{screen_id}-{graph_key}",
+            )
         )
     return cases
 

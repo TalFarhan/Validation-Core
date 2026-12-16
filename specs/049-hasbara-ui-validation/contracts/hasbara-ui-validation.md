@@ -78,7 +78,7 @@ Used at the end of `apply_date_range` and `open_screen`.
 |----|-----------|---------------|
 | `screen_1` | landing; click only if the KPI card is absent | screen 1 KPI card |
 | `screen_2` | `תחקור מענה כתוב` | investigation grid |
-| `screen_3` | `ניתוח משובי שביעות רצון` | survey summary card |
+| `screen_3` | `ניתוח משובי שביעות רצון` | screen title. Survey cards are not this ready locator (revision 2026-12-16). |
 | `screen_4` | `תחקור משובים` | visible column header `הערות` or `הערה` |
 
 After the click, call `_wait_for_report_settled` and wait until the ready locator in the
@@ -101,8 +101,22 @@ dropdown and does not select a value.
 
 ### `phrase_is_visible(self, phrase: str) -> bool`
 
-True when the iframe shows `phrase`. Used for `title`, `data_source`, and
-`platforms_included`.
+True when the iframe shows `phrase`. Exact text and the ` - ` header split
+still win. A comma-separated string is not split here.
+
+### `items_are_visible(self, items) -> bool`
+
+True when every item is visible through the single-phrase check. Used for a
+YAML list and for a legacy `platforms_included` string after
+`phrase_is_visible` on the whole string has failed. Revision 2026-12-16.
+
+### Survey region states
+
+`open_screen("screen_3")` does not classify survey cards. The summary read
+returns `settled`, `empty`, `absent`, or `loading` per section.
+`loading` raises `AssertionError("Survey cards did not settle")`.
+`empty` and `absent` do not. Chart reads inside `read_satisfaction` do not
+wait on the cards. Revision 2026-12-16.
 
 ### `read_kpi_metrics(self) -> dict`
 
@@ -291,3 +305,25 @@ method and the test name. State that this report has no warehouse client.
 - Editing the smoke module or changing `_report_ready_locator`.
 - Editing `docs/PROJECT_GUIDE.md`.
 - Editing fleet, alerts, credit, and status-picture page sources. Fleet smoke is still run.
+
+## Revision 2026-12-16 — chart body and deferred feedback table
+
+`_visual_container(title)` returns the smallest chart-sized host that contains
+`title` (height at least 80, width at least 160) and does not wrap the report
+chrome. When the title is a detached text box, it returns the chart-sized
+visual that overlaps the title horizontally and starts at or just below the
+title. `leading_topics` is that 611×354 body. `platforms_breakdown` is the
+sibling under `פילוח פלטפורמות`, not the report host.
+
+`_hourly_from_rows` emits `HH:MM`. A cell `0:00` becomes `00:00`.
+
+`read_feedback_rows` waits until `.mid-viewport` inside the `visual-tableEx`
+is taller than the header, or contains a non-header row, then calls
+`VisualTable.read_rows`. If that call still raises `has no accessible table`
+after the body has height, the page maps `pivotTableCellWrap` cells from the
+same visual. Rows keep blank and duplicate ids. The Screen 4 test key is
+`request_id`. A blank or repeated id matches on `phone_number`.
+
+Header aliases added on the page: `שם מטפל`, `מועד שליחת הסקר`, `האם מידע סייע`,
+`ConversationLabels`, `#CountTicketLabelID`. Courtesy fields stay
+`service_courteous`, `service_professional`, and `info_helpful`.

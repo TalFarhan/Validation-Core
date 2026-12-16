@@ -161,7 +161,7 @@ class CreditConsumptionPage(ReportShell):
 
     def __init__(self, page: Page):
         super().__init__(page)
-        self.url = settings.LOGIN_URL or settings.DASHBOARD_URL
+        self.url = settings.DASHBOARD_URL
         self.timeout = 120_000
         page.set_default_navigation_timeout(self.timeout)
         page.set_default_timeout(self.timeout)

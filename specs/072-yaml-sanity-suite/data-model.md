@@ -22,6 +22,7 @@ and the screen test load it and pass a screen block into
 | `tabs` | map of Tab | Optional. |
 | `event_breakdown` | map of EventGraph | Optional. Screen-level, after filters. |
 | `tags` | list of strings, optional | Selected by `--sanity-tag`. Not a leaf. |
+| `card_titles` | map of strings, optional | Locator map for summary cards. Not a leaf. |
 
 ## Filter
 
@@ -54,6 +55,7 @@ Applied context on a failure is the map of ids whose `value` is not
 | `chart` | map, optional | Compared leaves only. All-null chart is skipped. |
 | `table` | Table, optional | Present only when `has_table` is true. |
 | `tags` | list of strings, optional | Same tag rule as Screen. |
+| `captions` | map of strings, optional | Locator map for tab measures. Not a leaf. |
 
 ## Table
 
@@ -61,6 +63,7 @@ Applied context on a failure is the map of ids whose `value` is not
 |---|---|---|
 | `rows` | list of Row | Source of truth for the view projections. |
 | `views` | map of View | Optional. Expanded before the leaf walk. |
+| `columns` | map of strings, optional | Locator map for column headers. Not a leaf. |
 
 ### Row
 
@@ -123,8 +126,9 @@ block for the section under test. View keys arrive as already-read UI
 structures (`drilldown`, `total`), not as the declaration. The
 comparer expands the declaration, then compares.
 
-`has_table`, `label`, `kind`, `parts`, `join`, `tags`, `title`, and
-`view_code` are not required in the reading.
+`has_table`, `label`, `kind`, `parts`, `join`, `tags`, `title`,
+`view_code`, `card_titles`, `captions`, and `columns` are not required
+in the reading.
 
 ## Failure
 
@@ -143,3 +147,13 @@ comparer expands the declaration, then compares.
 The golden file has no workflow state. The only transition is
 placeholder to concrete value, done by editing the YAML. The suite
 does not write back to the file.
+
+## Live file gap (2026-12-16)
+
+`data/rescue/db_sanity.yaml` currently has `views.show_as_table` and
+representation `value: 1`. The contracted shape is `views.drilldown`,
+`views.total`, and representation `percentage: 1`. Labels, concrete
+measures, `score: null`, and the locator maps stay. The plan's Phase 3
+restores the contracted shape. The schema does not reject the drifted
+file, because `composed_path` and a numeric `value` are legal on their
+own.

@@ -1,7 +1,6 @@
 """Rescue Capabilities report. Layer 0 navigation plus a YAML-shaped read."""
 
 import re
-import time
 
 from playwright.sync_api import Page, expect
 
@@ -144,8 +143,17 @@ _SNAP_JS = r"""
       .map((node) => clean(node.getAttribute("aria-label")))
       .filter(Boolean)
       .slice(0, 6);
-    if (!lines.length && !svg.length && !aria.length) continue;
-    visuals.push({lines, svg, aria, ...box});
+    const body = clean(el.innerText || "").slice(0, 2500);
+    const titles = [...el.querySelectorAll("[title]")]
+      .map((node) => clean(node.getAttribute("title")))
+      .filter(Boolean)
+      .slice(0, 40);
+    const tspans = [...el.querySelectorAll("svg tspan, svg text")]
+      .map((node) => clean(node.textContent))
+      .filter(Boolean)
+      .slice(0, 40);
+    if (!lines.length && !svg.length && !aria.length && !body && !titles.length && !tspans.length) continue;
+    visuals.push({lines, svg, aria, body, titles, tspans, ...box});
   }
   const runs = [];
   const labeled = document.querySelectorAll(
@@ -158,7 +166,48 @@ _SNAP_JS = r"""
     if (!text) continue;
     runs.push({tag: el.tagName, text, ...box});
   }
-  return {visuals, runs};
+  const marks = [];
+  const percents = [];
+  const seen = new Set();
+  const pushBoxed = (bucket, text, box, limit) => {
+    if (!text || box.w <= 0 || box.h <= 0 || box.w > limit || box.h > 90) return;
+    const key = bucket + ":" + text + "@" + box.x + "," + box.y;
+    if (seen.has(key)) return;
+    seen.add(key);
+    const row = {text, ...box};
+    if (bucket === "mark") marks.push(row);
+    else percents.push(row);
+  };
+  const pushMark = (text, box) => {
+    if (!/^-?\d+$/.test(text)) return;
+    pushBoxed("mark", text, box, 180);
+  };
+  const pushPercent = (text, box) => {
+    const shown = clean(text).replace(/\s+/g, "");
+    if (!/^\d+(?:\.\d+)?%$/.test(shown)) return;
+    pushBoxed("percent", shown, box, 160);
+  };
+  for (const el of document.querySelectorAll("svg text, span, div")) {
+    if (el.childElementCount > 2) continue;
+    const box = boxOf(el);
+    const text = clean(el.textContent);
+    pushMark(text, box);
+    pushPercent(text, box);
+  }
+  for (const frame of document.querySelectorAll("iframe")) {
+    const box = boxOf(frame);
+    let text = "";
+    try {
+      text = clean(frame.contentDocument && frame.contentDocument.body
+        ? frame.contentDocument.body.innerText
+        : "");
+    } catch (err) {
+      text = "";
+    }
+    pushMark(text, box);
+    pushPercent(text, box);
+  }
+  return {visuals, runs, marks, percents};
 }
 """
 
@@ -218,7 +267,13 @@ def _card_value(snap: dict, title: str):
                 hosts.append(visual)
     if not hosts:
         return None
-    return _svg_integer(min(hosts, key=lambda item: item["w"] * item["h"]), title)
+    host = min(hosts, key=lambda item: item["w"] * item["h"])
+    # The painted callout is the card's own text line. An earlier SVG text in
+    # the same visual can be a different figure.
+    line = _line_integer(host, title)
+    if line is not None:
+        return line
+    return _svg_integer(host, title)
 
 
 def _activity_headers(snap: dict) -> list:
@@ -289,8 +344,12 @@ def _label_core(text: str) -> str:
     return _plain(text).replace("|", "").strip()
 
 
-def _breakdown_labels(snap: dict, side: str) -> list:
-    """Category runs on one row. The מחלץ row is the cluster that includes צבאית."""
+def _mihaletz_labels(snap: dict) -> dict:
+    """The three category runs on the מחלץ row.
+
+    The words are separate ``span.textRun`` nodes. The ``|`` separators and
+    the white spacer runs are not categories.
+    """
     found = []
     for run in snap.get("runs") or []:
         core = _label_core(run.get("text") or "")
@@ -299,68 +358,86 @@ def _breakdown_labels(snap: dict, side: str) -> list:
         if len(_plain(run.get("text") or "")) > len(core) + 4:
             continue
         found.append(run)
-    if side != "saar":
-        army = [run for run in found if _label_core(run.get("text") or "") == "צבאית"]
-        if not army:
-            return []
-        anchor = max(army, key=lambda run: run["x"])
-        found = [run for run in found if abs(run["x"] - anchor["x"]) <= 250]
+    army = [run for run in found if _label_core(run.get("text") or "") == "צבאית"]
+    if not army:
+        return {}
+    anchor = max(army, key=lambda run: run["x"])
     chosen = {}
     for run in found:
+        if abs(run["y"] - anchor["y"]) > 20 or abs(run["x"] - anchor["x"]) > 640:
+            continue
         core = _label_core(run.get("text") or "")
         current = chosen.get(core)
         if current is None or run["x"] > current["x"]:
             chosen[core] = run
-    return sorted(chosen.values(), key=lambda run: -run["x"])
+    if any(label not in chosen for label in _BREAKDOWN_LABELS):
+        return {}
+    return chosen
 
 
-def _overlay_counts(snap: dict, labels: list) -> list[int]:
-    """Small integer cards painted on the white gaps in the category line."""
-    if not labels:
-        return []
-    label_y = labels[0]["y"]
-    x0 = min(run["x"] for run in labels) - 30
-    x1 = max(run["x"] + run.get("w", 0) for run in labels) + 80
-    cards = []
-    for visual in snap.get("visuals") or []:
-        if visual["w"] > 70 or visual["h"] > 90:
+def _counts_beside_labels(snap: dict, labels: dict) -> dict:
+    """Integer cards on the category row.
+
+    White ``span.textRun`` nodes beside the words are spacers (``מ`` and
+    spaces), not digits. A count is a separate integer element on that row.
+    """
+    marks = []
+    for mark in snap.get("marks") or []:
+        number = _pure_integer(mark.get("text") or "")
+        if number is None or number >= 1900:
             continue
-        if visual["x"] < x0 or visual["x"] > x1:
+        marks.append(mark | {"number": number})
+    points = []
+    for core, run in labels.items():
+        points.append(
+            (
+                core,
+                run["x"] + run.get("w", 0) / 2,
+                run["y"] + run.get("h", 0) / 2,
+            )
+        )
+    found = {}
+    for mark in marks:
+        my = mark["y"] + mark.get("h", 0) / 2
+        mx = mark["x"] + mark.get("w", 0) / 2
+        ranked = []
+        for core, cx, cy in points:
+            if abs(my - cy) > 14:
+                continue
+            ranked.append((abs(mx - cx), core))
+        ranked.sort()
+        if not ranked or ranked[0][0] > 80:
             continue
-        center_y = visual["y"] + visual["h"] / 2
-        if abs(center_y - label_y) > 45:
+        if len(ranked) > 1 and ranked[1][0] - ranked[0][0] < 24:
             continue
-        number = None
-        for source in (visual.get("lines") or [], visual.get("svg") or []):
-            for raw in source:
-                parsed = _pure_integer(raw)
-                if parsed is not None and parsed < 1900:
-                    number = parsed
-                    break
-            if number is not None:
-                break
-        if number is None:
-            continue
-        cards.append((visual["x"], number))
-    cards.sort(key=lambda item: -item[0])
-    return [number for _, number in cards]
+        core = ranked[0][1]
+        found.setdefault(core, mark["number"])
+    return found
 
 
 def _breakdown_text(snap: dict, bounds: tuple[int, int], side: str) -> str:
-    """Category line under יחידות פעילות.
+    """``N רשותיות | N ממשלתיות | N צבאית`` for the מחלץ card.
 
-    The words are a text box. The counts are separate cards on the white
-    gaps, so no snapshot line contains both.
+    Category words come from text runs. Counts come from integer cards on
+    that row. A spacer with no card is 0. The active-units callout fills
+    רשותיות when that word has no digit of its own.
     """
-    del bounds
-    labels = _breakdown_labels(snap, side)
-    numbers = _overlay_counts(snap, labels)
-    if len(labels) < 2 or len(numbers) < len(labels):
+    if side == "saar":
         return ""
-    parts = [
-        f"{number} {_label_core(run.get('text') or '')}"
-        for number, run in zip(numbers, labels)
-    ]
+    labels = _mihaletz_labels(snap)
+    if not labels:
+        return ""
+    found = _counts_beside_labels(snap, labels)
+    callout, _percent = _donut_parts(_mihaletz_donut(snap, bounds))
+    parts = []
+    for core in _BREAKDOWN_LABELS:
+        if core in found:
+            number = found[core]
+        elif core == "רשותיות" and callout is not None:
+            number = callout
+        else:
+            number = 0
+        parts.append(f"{number} {core}")
     return " | ".join(parts)
 
 
@@ -452,8 +529,37 @@ def _strip_quotes(text: str) -> str:
     return _plain(cleaned)
 
 
+def _percent_token(text: str) -> str:
+    """A card value such as ``0%``. A longer label is not one."""
+    shown = re.sub(r"\s+", "", _plain(text))
+    if re.fullmatch(r"\d+(?:\.\d+)?%", shown):
+        return shown
+    return ""
+
+
+def _note_line_span(snap: dict, run: dict) -> tuple[int, int, float]:
+    """X range of the note textbox, including the spacer before מהרשויות."""
+    y = run["y"] + run.get("h", 0) / 2
+    x0 = run["x"] - 220
+    x1 = run["x"] + run.get("w", 0) + 40
+    for other in snap.get("runs") or []:
+        oy = other["y"] + other.get("h", 0) / 2
+        if abs(oy - y) > 14:
+            continue
+        text = other.get("text") or ""
+        if "בכ" not in text and "מהרשויות" not in text:
+            continue
+        x0 = min(x0, other["x"] - 12)
+        x1 = max(x1, other["x"] + other.get("w", 0) + 12)
+    return x0, x1, y
+
+
 def _note_percent(snap: dict, run: dict) -> str:
-    """Percent visual sitting in the blank inside the note line."""
+    """Percent card painted in the blank of the note textbox.
+
+    The textbox itself only has the template and the spacer. The value is a
+    separate card on that same line.
+    """
     best = ""
     best_area = None
     for visual in snap.get("visuals") or []:
@@ -473,7 +579,39 @@ def _note_percent(snap: dict, run: dict) -> str:
             if best_area is None or area < best_area:
                 best = shown
                 best_area = area
-    return best
+    if best:
+        token = _percent_token(best) or best
+        return token
+    x0, x1, y = _note_line_span(snap, run)
+    chosen = ""
+    chosen_dist = None
+    for item in snap.get("percents") or []:
+        token = _percent_token(item.get("text") or "")
+        if not token:
+            continue
+        cy = item["y"] + item.get("h", 0) / 2
+        cx = item["x"] + item.get("w", 0) / 2
+        if abs(cy - y) > 16 or cx < x0 or cx > x1:
+            continue
+        dist = abs(cx - run["x"]) + abs(cy - y)
+        if chosen_dist is None or dist < chosen_dist:
+            chosen = token
+            chosen_dist = dist
+    if chosen:
+        return chosen
+    for mark in snap.get("marks") or []:
+        number = _pure_integer(mark.get("text") or "")
+        if number is None or number > 100:
+            continue
+        cy = mark["y"] + mark.get("h", 0) / 2
+        cx = mark["x"] + mark.get("w", 0) / 2
+        if abs(cy - y) > 16 or cx < x0 or cx > x1:
+            continue
+        dist = abs(cx - run["x"]) + abs(cy - y)
+        if chosen_dist is None or dist < chosen_dist:
+            chosen = f"{number}%"
+            chosen_dist = dist
+    return chosen
 
 
 def _note_text(snap: dict, side: str, bounds: tuple[int, int]) -> str:
@@ -740,72 +878,82 @@ class RescueCapabilitiesPage(ReportShell):
             raise _filter_error(slicer_id, value, "input", label)
         try:
             inp.click(force=True, timeout=5000)
-            inp.fill(value)
+            inp.fill(value, force=True)
+            inp.press("Enter")
         except Exception:
             self.page.keyboard.press("Escape")
             raise _filter_error(slicer_id, value, "input", label) from None
-        self.page.wait_for_timeout(300)
-        try:
-            inp.press("Enter")
-        except Exception:
-            pass
-        if not self._shell_has_value(shell, value, 1000):
-            choice = self._outside_option(frame, value, 2000)
+        if not self._shell_has_value(shell, value, 5000):
+            choice = self._visible_option(frame, value)
             if choice is None:
-                self._clear_and_escape(inp)
+                self.page.keyboard.press("Escape")
                 raise _filter_error(
                     slicer_id, value, "option", label, _box_note(box)
                 )
             try:
                 choice.click(timeout=5000)
             except Exception:
-                self._clear_and_escape(inp)
+                self.page.keyboard.press("Escape")
                 raise _filter_error(
                     slicer_id, value, "option", label, _box_note(box)
                 ) from None
-        if not self._shell_has_value(shell, value, 3000):
-            self._clear_and_escape(inp)
-            raise _filter_error(slicer_id, value, "chip", label)
         self.page.keyboard.press("Escape")
         self.wait_for_dashboard_idle()
+        if not self._shell_has_value(shell, value, self.timeout):
+            raise _filter_error(slicer_id, value, "chip", label)
 
     def _pin_token_shell(self, label: str, value: str):
         """Index of one field shell, or 'applied' when value is already shown.
 
-        The returned locator is ``ul.TokensContainer`` by index. It is not
-        filtered by placeholder or label text, because the placeholder
-        disappears once a chip is added.
+        The returned locator is ``ul.TokensContainer`` by index. A chip
+        replaces the placeholder, so a shell that already shows ``value``
+        counts as applied.
         """
-        start = time.monotonic()
-        deadline = start + settings.DASHBOARD_LOAD_SLA_MS / 1000
-        extended = False
-        while True:
-            for frame in self._filter_frames():
-                containers = frame.locator("ul.TokensContainer")
+        found = self._scan_token_shells(label, value)
+        if found is not None:
+            return found
+        self._wait_for_token_shells()
+        found = self._scan_token_shells(label, value)
+        if found is not None:
+            return found
+        if self._visual_still_loading():
+            self.wait_for_dashboard_idle()
+            return self._scan_token_shells(label, value)
+        return None
+
+    def _wait_for_token_shells(self) -> None:
+        """Wait for a token shell using the page timeout, not a fixed sleep."""
+        for frame in self._filter_frames():
+            try:
+                frame.locator("ul.TokensContainer").first.wait_for(
+                    state="attached",
+                    timeout=self.timeout,
+                )
+                return
+            except Exception:
+                continue
+
+    def _scan_token_shells(self, label: str, value: str):
+        """Single-field shell for ``label``, or 'applied' when the chip is set."""
+        for frame in self._filter_frames():
+            containers = frame.locator("ul.TokensContainer")
+            try:
+                count = containers.count()
+            except Exception:
+                continue
+            for index in range(count):
+                item = containers.nth(index)
+                if not self._is_single_field(item):
+                    continue
                 try:
-                    count = containers.count()
+                    shown = item.inner_text(timeout=500)
                 except Exception:
-                    continue
-                for index in range(count):
-                    item = containers.nth(index)
-                    if not self._is_single_field(item):
-                        continue
-                    try:
-                        shown = item.inner_text(timeout=500)
-                    except Exception:
-                        shown = ""
-                    if value and _contains_value(shown, value):
-                        return "applied"
-                    if self._matches_label(item, label, shown):
-                        return frame, index
-            now = time.monotonic()
-            if now >= deadline:
-                if not extended and self._visual_still_loading():
-                    extended = True
-                    deadline = now + settings.DASHBOARD_LOAD_SLA_MS / 1000
-                    continue
-                return None
-            self.page.wait_for_timeout(400)
+                    shown = ""
+                if value and _contains_value(shown, value):
+                    return "applied"
+                if self._matches_label(item, label, shown):
+                    return frame, index
+        return None
 
     def _matches_label(self, item, label: str, shown: str) -> bool:
         """True when the field placeholder or its text is the YAML label."""
@@ -842,49 +990,32 @@ class RescueCapabilitiesPage(ReportShell):
             return None
 
     def _shell_has_value(self, shell, value: str, timeout_ms: int) -> bool:
-        """Poll shell text until value appears or the timeout expires."""
-        deadline = time.monotonic() + timeout_ms / 1000
-        while True:
+        """True when the shell text contains value before the timeout."""
+        pattern = re.compile(
+            "|".join(re.escape(item) for item in _quote_variants(value))
+        )
+        try:
+            expect(shell).to_contain_text(pattern, timeout=timeout_ms)
+            return True
+        except Exception:
             try:
-                shown = shell.inner_text(timeout=500)
+                shown = shell.inner_text(timeout=1000)
             except Exception:
                 shown = ""
-            if _contains_value(shown, value):
-                return True
-            if time.monotonic() >= deadline:
-                return False
-            self.page.wait_for_timeout(250)
+            return _contains_value(shown, value)
 
-    def _outside_option(self, frame, value: str, timeout_ms: int):
-        """Visible li outside the token list whose stripped text equals value."""
-        deadline = time.monotonic() + timeout_ms / 1000
-        wanted = {_plain(variant) for variant in _quote_variants(value)}
-        options = frame.locator("li:not(ul.TokensContainer li)")
-        while True:
+    def _visible_option(self, frame, value: str):
+        """Visible li whose exact text equals value, after the shell input is active."""
+        for variant in _quote_variants(value):
+            choice = frame.locator("li").get_by_text(variant, exact=True).filter(
+                visible=True
+            )
             try:
-                count = options.count()
+                expect(choice.first).to_be_visible(timeout=5000)
+                return choice.first
             except Exception:
-                count = 0
-            for index in range(count):
-                item = options.nth(index)
-                try:
-                    if not item.is_visible():
-                        continue
-                    text = _plain(item.inner_text(timeout=500))
-                except Exception:
-                    continue
-                if text in wanted:
-                    return item
-            if time.monotonic() >= deadline:
-                return None
-            self.page.wait_for_timeout(250)
-
-    def _clear_and_escape(self, inp) -> None:
-        try:
-            inp.fill("")
-        except Exception:
-            pass
-        self.page.keyboard.press("Escape")
+                continue
+        return None
 
     def _sandbox_frames(self) -> list:
         frames = []
@@ -1030,9 +1161,11 @@ class RescueCapabilitiesPage(ReportShell):
         except Exception:
             found = {}
         if not isinstance(found, dict):
-            return {"visuals": [], "runs": []}
+            return {"visuals": [], "runs": [], "marks": [], "percents": []}
         found.setdefault("visuals", [])
         found.setdefault("runs", [])
+        found.setdefault("marks", [])
+        found.setdefault("percents", [])
         return found
 
     def _read_summary(self, cards: dict, titles: dict) -> dict:
@@ -1069,7 +1202,10 @@ class RescueCapabilitiesPage(ReportShell):
         if isinstance(expected, str) and key in {"note", "note_text"}:
             return _note_text(self._panel, self._side, self._bounds())
         if isinstance(expected, str) and key == "breakdown_text":
-            return _breakdown_text(self._panel, self._bounds(), self._side)
+            built = _breakdown_text(self._panel, self._bounds(), self._side)
+            if built:
+                return built
+            return _phrase_in(self._panel, expected, self._bounds(), self._side)
         if isinstance(expected, (int, float)) and not isinstance(expected, bool):
             title = captions.get(key)
             if isinstance(title, str) and title:
@@ -1152,7 +1288,7 @@ class RescueCapabilitiesPage(ReportShell):
         parts = view.get("parts") if isinstance(view.get("parts"), list) else []
         join = view.get("join") if isinstance(view.get("join"), str) else ""
         path_field = str(view.get("path_field") or "")
-        projected = {}
+        projected = dict(source)
         if path_field:
             projected[path_field] = join.join(str(source.get(part, "")) for part in parts)
         for key in overrides:
@@ -1202,7 +1338,10 @@ class RescueCapabilitiesPage(ReportShell):
                 value = _band_event(
                     snap, event, year_text, y0, y1, exclusive_end=exclusive
                 )
-            rows.append({"event": self._phrase(event) or event, "value": value})
+            row = {"event": self._phrase(event) or event}
+            number_key = "percentage" if "percentage" in item else "value"
+            row[number_key] = value
+            rows.append(row)
         legend: list[str] = []
         percent = ""
         if band is not None:

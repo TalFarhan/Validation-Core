@@ -9,6 +9,9 @@ inside the report iframe. `navigate` is not overridden.
 
 The page does not read `data/rescue/db_sanity.yaml`.
 
+Waits use the page timeout and the existing visual-load timeout. This
+path does not call `wait_for_timeout`, `sleep`, or `networkidle`.
+
 ## Methods
 
 ### `wait_for_dashboard_idle()`

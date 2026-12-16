@@ -84,10 +84,22 @@ def _project(source: dict, view: dict) -> dict:
             projected["label"] = label
         projected.update(overrides)
         return projected
-    projected = dict(overrides)
     parts = view.get("parts") if isinstance(view.get("parts"), list) else []
     join = view.get("join") if isinstance(view.get("join"), str) else ""
     path_field = view.get("path_field")
+    if kind == "composed_path":
+        projected = {
+            key: value
+            for key, value in source.items()
+            if key not in _SKIP
+        }
+        if isinstance(path_field, str) and path_field:
+            projected[path_field] = join.join(
+                str(source.get(part, "")) for part in parts
+            )
+        projected.update(overrides)
+        return projected
+    projected = dict(overrides)
     if isinstance(path_field, str) and path_field:
         projected[path_field] = join.join(str(source.get(part, "")) for part in parts)
     return projected

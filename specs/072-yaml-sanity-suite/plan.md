@@ -1,267 +1,89 @@
 # Implementation Plan: YAML Sanity Suite
 
-**Branch**: `test/rescue-dashborad` (planning does not switch the checkout; spec directory `072-yaml-sanity-suite`) | **Date**: 2026-12-14 | **Amended**: 2026-12-15 (Smart Filter sequence replaces the arrow probe) | **Spec**: [spec.md](./spec.md)
+**Branch**: `test/rescue-dashborad` (planning does not switch the checkout; spec directory `072-yaml-sanity-suite`) | **Date**: 2026-12-16 | **Spec**: [spec.md](./spec.md)
 
-**Input**: Feature specification from `specs/072-yaml-sanity-suite/spec.md`, plus the planning input that asks for a generic sanity suite against a YAML reference. The concrete file is `data/rescue/db_sanity.yaml`.
+**Input**: Feature specification from `specs/072-yaml-sanity-suite/spec.md`. The concrete file is `data/rescue/db_sanity.yaml`.
 
-**Note**: This plan is filled by `/speckit-plan`. `tasks.md` is filled by `/speckit-tasks`. Implementation of the suite follows `tasks.md`.
+**Note**: This plan is filled by `/speckit-plan`. `tasks.md` is filled by `/speckit-tasks`. Implementation of the suite follows `tasks.md`. This revision keeps the 2026-12-15 Smart Filter decision and records the gaps between that design and the current rescue file and page.
 
-`.specify/feature.json` points at `specs/072-yaml-sanity-suite`.
-`specs/065-portal-shell-sanity` is the portal-shell crawl. It is not edited. That crawl does not compare dashboard measures. This slice does.
+`.specify/feature.json` points at `specs/072-yaml-sanity-suite`. `specs/065-portal-shell-sanity` is the portal-shell crawl. It is not edited.
 
-## Summary
+## 1. Summary & Scope
 
-Add a report-agnostic YAML sanity engine and use it for Rescue
-Capabilities.
+Add a report-agnostic YAML sanity engine and use it for Rescue Capabilities only.
 
-The engine loads a `dashboard` mapping, checks its shape, classifies
-placeholders, normalizes text and numbers, and compares a UI reading
-to the golden tree. `null` skips a leaf. `"X"` checks presence. `0`
-and `""` are real expectations. A secondary view (drilldown path,
-total row) is a projection of the source row plus explicit overrides,
-so the walker exists once.
+The engine loads a `dashboard` mapping, checks its shape, classifies placeholders, normalizes text and numbers, and compares a UI reading to the golden tree. `null` skips a leaf. `"X"` checks presence. `0` and `""` are real expectations. A secondary view is a projection of one source row plus explicit overrides, so the walker exists once.
 
-`RescueCapabilitiesPage` gains filter application and a structured
-read. It keeps the current title ready-locator. The test passes each
-YAML block in. Assertions do not embed districts, years, or measures.
-Failures name the YAML path, expected, actual, and the screen, tab,
-and applied filters.
+`RescueCapabilitiesPage` applies non-null filters with the Smart Filter sequence and reads cards, tabs, charts, and tables into the same shape. It keeps the current title ready-locator. The test passes each YAML block in. Assertions do not embed districts, years, or measures. Failures name the YAML path, expected, actual, and the screen, tab, and applied filters.
 
-Schema checks run without a browser. Browser checks are parametrized
-so one screen, tab, component, or tag can run alone. Authorities,
-Marsal, Hasbara, credit, fleet, and hosen suites stay as they are.
-`core/` is not edited.
+Schema checks run without a browser. Browser checks are parametrized so one screen, tab, component, or tag can run alone.
 
-## Smart Filter sequence (2026-12-15)
+**In scope**
 
-This replaces the same-day arrow probe. That probe is withdrawn.
-Browser runs still fail inside `apply_screen_filters` on
-`pages/rescue_capabilities/page.py`, before the comparer runs. Every
-parametrized case applies the same non-null filters (`district`, then
-`sub_district`). `authority` and `unit` stay `null` and are skipped.
-Filter text comes from the YAML `label` and `value` arguments.
-`מחוז דרום`, `נפת הבשור`, and the tab captions are not written into
-the page.
+- `tests/helpers/sanity_yaml/` (loader, schema, normalize, compare, `--sanity-tag`).
+- `pages/rescue_capabilities/page.py` filter application and structured read.
+- `data/rescue/db_sanity.yaml` labels, view projections, and the existing concrete values.
+- `tests/sanity/rescue_capabilities_dashboard/` schema test and parametrized screen test.
 
-The control is the sandbox `ul.TokensContainer` that
-`pages/hosen_status/page.py` opens in `_select_smart_filter` and
-`pages/authorities_status/page.py` opens in `_select_sandbox`. Copy
-that sequence onto the rescue page. Do not add an icon, svg, chevron,
-or coordinate probe. A parent click is what opened `בחר/י נפה`. A box
-taller than one field is the filter column. Do not click either.
+**Out of scope**
 
-`tabs-saar` and `tabs-mihaletz_02` type into the token input while the
-list stays closed, so the canvas stays on the unfiltered `17,243`.
-`summary_cards`, `graph_1_2026`, and `graph_2_2027` fail earlier
-because the placeholder input is not found on a single-field shell.
-`read_screen` is not the defect.
+- Authorities, Marsal, Hasbara, credit, fleet, and hosen sanity modules.
+- `core/portal`, `core/components`, root `conftest.py`, `specs/065-portal-shell-sanity/`.
+- Warehouse SQL and `docs/COVERAGE_CATALOG.md`.
+- Renaming `db_sanity.yaml`.
+- A Layer 2 token helper. The token sequence stays copied on the rescue page for this slice.
 
-### Fix
+## 2. Context, Constraints & Assumptions
 
-Edit only `pages/rescue_capabilities/page.py`. Leave
-`data/rescue/db_sanity.yaml` and `core/` unchanged. Do not call
-`Slicer.select` or `_slicer_for` from `apply_screen_filters`. Do not
-edit the Hosen or Authorities pages. This amendment is T027 and T028
-only. Do not start freshness (T029), the full-screen gate (T018), or
-a separate `-k mihaletz_02` run.
+**Language/Version**: Python 3.11+. Playwright sync API. Settings from `config/settings.py` and `.env`.
 
-For each non-null `screen["filters"]` entry, in YAML order, using
-that entry's `label` and `value`:
+**Primary Dependencies**: `pytest`, `PyYAML`, Playwright, `KPI`, `Chart`, `VisualTable`, `bind_dashboard`, `validation_step`. No new package. No SQL client. `Slicer.select` is not used for these token filters.
 
-1. **Find the shell in a sandbox frame.** Find `input[placeholder]`
-   with the existing `_quote_variants` of `label`. The shell is that
-   input's ancestor `ul.TokensContainer`
-   (`ancestor::ul[contains(@class, 'TokensContainer')]`). If the input
-   is absent, use the `ul.TokensContainer` whose visible text contains
-   `label`.
-2. **Accept only a single-field shell.** The bounding box must be one
-   field: `width <= 450` and `height <= 80`, the same guard as
-   `_select_smart_filter`. A missing box fails the guard. A taller box
-   is the filter column. Do not click it, and do not click its parent.
-   Prefer the placeholder input's ancestor when that ancestor passes
-   the guard. Otherwise use the first single-field shell whose text
-   contains `label`. If no single-field shell matches, fail with
-   `stage=input`. Do not click anything.
-3. **Skip a chip that is already set.** If the shell text already
-   contains `value` (`_contains_value`), continue to the next filter.
-4. **Open, then search.** Click that shell. Then locate the input
-   inside it (`shell.locator("input").first`) and force-click it. The
-   `ul` intercepts an ordinary click. If no input exists inside that
-   shell after the shell click, press Escape and fail with
-   `stage=input`. `fill` that input with `value` and press Enter.
-   `fill` is the search, and it runs after the shell click. Use
-   `force=True` on the fill, as `_select_smart_filter` does.
-5. **Click a visible row only when Enter did not apply the chip.** If
-   the shell text still does not contain `value`, look for a visible
-   `li` whose text equals `value`, as `_select_sandbox` does
-   (`li` + exact text, visible). If no matching visible `li` exists,
-   press Escape and fail with `stage=option`, and include the clicked
-   shell box as `x,y,width,height`. Otherwise click that `li`. A popup
-   that opened while this shell has no active input is not a valid
-   list. Do not click it.
-6. **Commit the chip.** Press Escape, call `wait_for_dashboard_idle`,
-   and require the shell text to contain `value` before the next
-   filter. If the text still lacks `value` after the matching `li`
-   was clicked, or the chip that Enter applied is gone after Escape
-   and idle, fail with `stage=chip`.
+**Storage**: `data/rescue/db_sanity.yaml`. The page does not load it.
 
-Never click outside the accepted shell's `<=450` by `<=80` box. No
-arrow button, no svg, no chevron class, no edge coordinate, and no
-filter-pane click on this path. Helpers that only served the arrow
-probe are not called from `_select_filter`.
+**Target**: Windows workstation (PowerShell), Chromium, existing root browser fixtures.
 
-### Failure text
+**Constraints**
 
-Keep `_filter_error`. A miss is:
+- Leave `navigate`, `_report_ready_locator`, and `DASHBOARD_SEARCH_TERM` as they are.
+- Rescue titles, filter captions, and expected numbers stay in the YAML and on the rescue page. The engine has no rescue string.
+- Filter and tab clicks use the YAML `label`.
+- No `sleep`, `wait_for_timeout`, or `networkidle`. Waits use the page timeout and the existing visual-load timeout.
+- New Python comments are English.
+- One login per browser module, one filter pass per screen, then one read per selected block.
+- Register `--sanity-tag` from the rescue conftest. Omitting it runs every block. It is an option, not a marker. `--strict-markers` stays.
 
-`dashboard.filters.<id>: expected=<value> actual=missing stage=<input|option|chip> label=<label>`
+**[ASSUMPTION]** `card_titles`, tab `captions`, and table `columns` are locator maps. The page uses them to find a visual. The comparer skips them. They are not measures and they are not a second expected value.
 
-`expected` and `label` stay `repr`, as the helper writes them today.
-`stage=option` also appends the clicked shell box as
-`x,y,width,height`.
+**[ASSUMPTION]** `representation_table[].percentage: 1` is the number 1. Graph `percentage: 100.0` is 100. They are not converted into each other.
 
-| Stage | Meaning |
-|---|---|
-| `input` | No single-field shell for `label`, or the shell was clicked and it has no inner input. |
-| `option` | Enter did not apply the chip, and no matching visible `li` was found. |
-| `chip` | The matching `li` was clicked, or Enter had applied the chip, and the shell text still lacks `value` after Escape and idle. |
+**[ASSUMPTION]** Legend `אימון חטיבה/גדוד` and representation event `אימון רענון חטיבה/גדוד` stay different strings.
 
-### Verification
+**[ASSUMPTION]** Drilldown and total `unit_size: "X"` are presence checks. They are not required to equal the source row's `27`.
 
-Offline schema and walker tests stay the regression for the engine.
-They do not open a browser. This amendment does not re-run them.
+**[ASSUMPTION]** The operator opens Rescue Capabilities with the same session as the other sanity suites (`LOGIN_URL`, `AUTH_FILE`, `MANUAL_LOGIN`, `HEADLESS`).
 
-After the page edit, run this command once:
+**[ASSUMPTION]** Summary cards and `event_breakdown` are read after filters. A tab is read after that tab's `label` is clicked.
 
-```powershell
-.\venv\Scripts\python.exe -m pytest tests/sanity/rescue_capabilities_dashboard/test_screen_sanity.py -m sanity -k "summary_cards or tabs-saar or tabs-mihaletz_02 or graph_1_2026 or graph_2_2027" -v
-```
+### Open Questions / Clarifications Needed
 
-Pass means all five nodes get past filter application: the district
-chip is `מחוז דרום`, then the sub-district chip is `נפת הבשור`, and
-the canvas is no longer the unfiltered `17,243`. If a node still
-fails, stop. Report the stage line and the clicked box. Do not invent
-a new selector in that run. Do not start a second browser run, freshness,
-the full-screen file, or `-k mihaletz_02` alone.
+None block implementation. Slicer and tab captions are already in the file: `בחר/י מחוז`, `בחר/י נפה`, `בחר/י רשות`, `בחר/י יחידה`, `סע"ר`, `מחלץ 02`. The four assumptions above are the spec decisions. A browser mismatch reports path, expected, and actual. It does not invent a conversion.
 
-`authority` and `unit` stay unselected because their YAML values are
-`null`.
+### Constitution Check
 
-### Closed
+*GATE: Must pass before Phase 0 research. Re-checked after this design revision.*
 
-The arrow-node question is closed. There is no arrow selector. `17,243`
-is the unfiltered canvas left behind when the chip is never committed.
-`נפת הבשור` is selected only after the district chip is on the shell
-and `wait_for_dashboard_idle` has returned.
+- **Layered portal (I)**: PASS with a recorded exception. `RescueCapabilitiesPage` subclasses `ReportShell`. Login, catalog search, and iframe wait stay on Layer 0. Token selection copies the Hosen and Authorities sequence onto this page. `Slicer.select` is not called. Complexity Tracking records that copy. Card, chart, and table reads stay on the domain page.
+- **Zero domain leakage (II)**: PASS. Rescue strings stay in `data/rescue/db_sanity.yaml` and on the rescue page. `tests/helpers/sanity_yaml/` has no rescue string. `core/` is not edited. Root `conftest.py` does not import the rescue page.
+- **Existing tests are the contract (III)**: PASS. `navigate` and the ready locator stay. Fleet smoke is not a gate because Layer 0, Layer 2, and the fleet page are not edited. The rescue freshness module is not edited. Its smoke run is a regression check because the page class gains methods.
+- **Page object discipline (IV)**: PASS. Tests call `RescueCapabilitiesPage`. The comparer sees dicts.
+- **Warehouse as source of truth (V)**: PASS for this slice. The contract is UI versus the golden YAML, the same contract the authorities and Marsal suites already use. No business SQL is added.
+- **Observability (VI)**: PASS. `validation_step` records each phase. Failures name path, expected, actual, and context. Screenshots and traces stay on the shared session.
+- **Extract shared behavior only (VII)**: PASS. The walker is a generic engine under `tests/helpers/`. Existing per-suite `yaml_screen.py` copies stay until a later slice. They are not imported here.
 
-## Expected YAML structure
+**Post-design re-check (2026-12-16)**: PASS. This revision does not add a `core/` edit, a new package, or a second walker. It requires the golden file and the composed-path projection to match the spec. The Principle I copy stays limited to `pages/rescue_capabilities/page.py`.
 
-The file stays `data/rescue/db_sanity.yaml`. The root key stays
-`dashboard`. One screen is present today:
-`screen_1_national_status`.
-
-| Section | Compared | Placeholder behavior |
-|---|---|---|
-| `title` | Used to prove the screen opened. Not a measure. | Required non-empty string. |
-| `view_code` | Context only. Included in failure context. | Optional string. |
-| `filters.<id>.value` | Selected slicer value when not `null`. | `null` leaves the slicer untouched. |
-| `filters.<id>.label` | The visible slicer caption the page clicks. | Required when `value` is not `null`. |
-| `summary_cards` | Each non-null leaf after filters are applied. | `null` skips that card. `0` is a real zero. |
-| `tabs.<id>.label` | The visible tab caption. | Required. |
-| `tabs.<id>.has_table` | Instruction. `false` means the reader returns no rows. | Boolean. |
-| `tabs.<id>` measures, `note`, `breakdown_text` | Leaf compare. | `null` skips. `"X"` is presence-only. |
-| `tabs.<id>.chart` | Non-null leaves (`total_label`, `percentage`, slices). | A chart whose leaves are all `null` is skipped. |
-| `tabs.<id>.table.rows` | Source rows. | Allowed only when `has_table` is true. |
-| `tabs.<id>.table.views` | Projection of the source row. | Overrides replace the projected leaf. |
-| `event_breakdown` | Year, legend strings, percentage, representation rows. | Screen-level, after filters. |
-
-Target shape for the rescue screen (concrete values already in the
-file stay; bare `score:` stays `null`):
-
-```yaml
-dashboard:
-  screen_1_national_status:
-    title: 'כשירויות חילוץ במרחב האזרחי - תמ"צ כללי'
-    view_code: "02"
-    filters:
-      district:
-        label: "<caption copied from the live slicer>"
-        value: "מחוז דרום"
-      sub_district:
-        label: "<caption copied from the live slicer>"
-        value: "נפת הבשור"
-      authority:
-        label: "<caption copied from the live slicer>"
-        value: null
-      unit:
-        label: "<caption copied from the live slicer>"
-        value: null
-    summary_cards:
-      total_units: 27
-      saar_units: 0
-      units_02: 27
-    tabs:
-      saar:
-        label: "<caption copied from the live tab>"
-        has_table: false
-        # existing measures, notes, and null chart slices stay
-      mihaletz_02:
-        label: "<caption copied from the live tab>"
-        has_table: true
-        table:
-          rows:
-            - district: "מחוז דרום"
-              sub_district: "נפת הבשור"
-              authority: "אשכול"
-              unit: "מועצה אזורית אשכול"
-              establishment_year: 2024
-              unit_size: 27
-              current_year_event: "טרם בוצע מופע"
-              execution_status: "X"
-              next_year_event: "ביקורת חטיבה"
-              score: null
-          views:
-            drilldown:
-              kind: composed_path
-              path_field: next_year_event_path
-              parts: [next_year_event, unit, authority, sub_district, district]
-              join: ", "
-              overrides:
-                unit_size: "X"
-            total:
-              kind: summary
-              label: "סך הכל"
-              aggregate: copy_when_single
-              overrides:
-                unit_size: "X"
-    event_breakdown:
-      graph_1_2026:
-        year: 2026
-        legend: ["הכשרה", "ביקורת חטיבה", "אימון חטיבה/גדוד"]
-        percentage: 100.0
-        representation_table:
-          - event: "אימון רענון חטיבה/גדוד"
-            percentage: 1
-      graph_2_2027:
-        year: 2027
-        legend: ["ביקורת חטיבה", "אימון חטיבה/גדוד", "לא ידוע"]
-        percentage: 100.0
-        representation_table:
-          - event: "ביקורת חטיבה"
-            percentage: 1
-```
-
-`unit_size` is 27 on the source row and `"X"` on both views. The
-override is intentional. Shared strings (`execution_status`,
-`current_year_event`, `establishment_year`, `score`) stay on the
-source row only. The drilldown path
-`ביקורת חטיבה, מועצה אזורית אשכול, אשכול, נפת הבשור, מחוז דרום` is the
-join of those parts and is not stored a second time.
-
-Filter and tab `label` strings are copied from the open report during
-implementation. The engine ships without those captions.
-
-## Test architecture
+## 3. Proposed Architecture & Design
 
 ```text
 tests/helpers/sanity_yaml/
@@ -272,199 +94,81 @@ tests/helpers/sanity_yaml/
   plugin.py       # --sanity-tag, default off
   test_engine.py  # offline cases for the walker
 pages/rescue_capabilities/page.py
-  # EDIT: Smart Filter sequence for non-null filters (no Slicer.select);
-  #       KPI / Chart / VisualTable reads; wait_for_dashboard_idle
+  # apply_screen_filters, read_screen, wait_for_dashboard_idle
 tests/sanity/rescue_capabilities_dashboard/
-  conftest.py     # bind_dashboard(RescueCapabilitiesPage); register the plugin
+  conftest.py     # bind_dashboard + plugin
   test_yaml_schema.py
   test_screen_sanity.py
 data/rescue/db_sanity.yaml
-  # EDIT: labels, view projections, keep current concrete values
 ```
 
-Responsibilities:
+| Module | Responsibility |
+|---|---|
+| Loader | Return `dashboard`. Reject a missing file, a non-mapping root, and a missing `dashboard` key. |
+| Schema | Walk structure only. Record `null` as skip and `"X"` as presence. Reject any other placeholder token. |
+| Page | Set each non-null slicer, then return a dict in the golden shape. Do not import the loader. |
+| Comparer | Expand views, then walk leaves once. Tests do not contain a second walker. |
+| Specs | Schema test does not request `dashboard`. Screen test is parametrized from YAML keys. |
 
-- **Loader.** Returns `dashboard`. Rejects a missing file, a non-mapping
-  root, and a missing `dashboard` key before schema rules run.
-- **Schema.** Walks structure only. It does not know rescue captions.
-  It records each `null` as unverified and each `"X"` as presence-only.
-  It fails on any other placeholder token (`TODO`, `?`, `TBD`).
-- **Page.** The injection layer. It receives a screen block, sets
-  each slicer whose `value` is not `null` with the Smart Filter
-  sequence on this page (shell click, force-click the inner input,
-  `fill`, Enter, then a visible `li` when the chip is still absent),
-  reads cards, tabs, charts, and tables into the same shape, and
-  returns that dict. It does not call `Slicer.select` for these token
-  fields. It does not import the YAML loader.
-- **Comparer.** Walks expected versus actual. View blocks are expanded
-  to a concrete expected tree first, then walked by the same leaf
-  rules. Tests do not contain a second walker for the drilldown.
-- **Specs.** `test_yaml_schema.py` calls loader plus schema and does
-  not request the dashboard fixture. `test_screen_sanity.py` is
-  parametrized with ids
-  `screen_1_national_status`, `summary_cards`, `tabs-saar`,
-  `tabs-mihaletz_02`, and each `event_breakdown` key, so `-k` selects
-  them. `--sanity-tag` is registered from the rescue conftest through
-  `tests.helpers.sanity_yaml.plugin` and defaults to running every
-  block.
+The test calls `navigate()`, `apply_screen_filters(screen)`, `wait_for_dashboard_idle()`, `read_screen(screen, section)`, then `assert_matches(actual, expected, context)`.
 
-The test calls these page methods:
+### Comparison rules
 
-1. `navigate()` (existing `ReportShell` path).
-2. `apply_screen_filters(screen)`.
-3. `wait_for_dashboard_idle()`.
-4. `read_screen(screen)` for the selected section.
-5. `assert_matches(actual, expected, context)`.
+| Case | Rule |
+|---|---|
+| Failure text | `<path>: expected=<expected> actual=<actual> context=screen=<screen> tab=<tab> filters=<filters>`. A missing section adds `actual=missing` and `reason=העוגן לא נמצא ולכן הבלוק לא נבדק`. |
+| Text | Strip, drop bidi marks, fold gershayim to `"`, fold geresh to `'`, collapse whitespace. Do not reverse RTL. |
+| Integers | Exact, after dropping grouping commas, spaces, NBSP, and a trailing percent sign. |
+| Floats | Absolute tolerance `0.01` when either side has a fractional part. `100` and `100.0` match. |
+| Percents | `"100%"` and `100.0` become 100. A representation `1` stays 1. |
+| `"X"` | Non-empty trimmed text that is not `nan` or `error`. The character X is not required. |
+| `null` / missing golden leaf | Skip. A missing actual key for a compared leaf fails. |
+| `0` and `""` | Compared. They do not skip. |
+| String lists (`legend`) | Every golden string is present. Extras ignored. Order not required. |
+| Number lists (`data`) | Ordered, same length. The rescue file has none. |
+| Row lists | Identity is the non-null string fields that are not measures. Extra UI rows ignored. A missing golden row fails. |
+| `has_table: false` | Fail if the reading contains a row list. |
 
-## Comparison and normalization
+Measures: `value`, `total`, `percentage`, `count`, `score`, `unit_size`, `ready`, `not_ready`, `total_label`, `establishment_year`.
 
-- **Context on every failure.** `path`, `expected`, `actual`, and
-  `context` with `screen`, `tab` (or empty), and the applied filter
-  map (entries whose value is not `null`). A missing UI section uses
-  `actual: missing` and
-  `reason: העוגן לא נמצא ולכן הבלוק לא נבדק`.
-- **Text.** Strip, drop bidi marks (`U+200E`, `U+200F`, `U+202A`–
-  `U+202C`), fold gershayim (`U+05F4`, `״`) to `"`, fold geresh
-  (`U+05F3`, `׳`) to `'`, and collapse internal whitespace. Comparison
-  uses the logical string. It does not reverse RTL.
-- **Integers.** Exact, after dropping grouping commas, spaces, NBSP,
-  and a trailing percent sign. The string `27` matches `27`.
-- **Floats.** Absolute tolerance `0.01` when either side has a
-  fractional part. `100` and `100.0` match.
-- **Percents.** `"100%"` and `100.0` both become the number 100, then
-  use the numeric rule. A representation-table `1` stays 1. It is not
-  rewritten to 100.
-- **Booleans.** Identity compare. `has_table: false` is enforced as
-  "no rows", not as a caption.
-- **`"X"`.** Passes when the trimmed UI text is non-empty and is not
-  `nan` or `error`. The character X is not required.
-- **`null` / missing expected leaf.** Skip. A missing actual key for a
-  leaf that is being compared fails with `actual: missing`.
-- **`""`.** Expected empty. It does not skip.
-- **`0`.** Expected zero.
-- **String lists** (`legend`). Every golden string is present after
-  text normalization. Extra UI entries are ignored. Order is not
-  required.
-- **Number lists** (a key named `data`). Ordered, same length, numeric
-  rule. The rescue file has none today. The rule is there so a later
-  screen does not grow a second walker.
-- **Row lists.** Identity is the non-null string fields that are not
-  measures. Measures are `value`, `total`, `percentage`, `count`,
-  `score`, `unit_size`, `ready`, `not_ready`, `total_label`, and
-  `establishment_year`. Extra UI rows are ignored. A missing golden
-  row fails. An optional `id` on a row is identity when present.
-- **Summary view.** `copy_when_single` projects the one source row,
-  then applies overrides. The view `label` is the expected total
-  caption (`סך הכל` for this screen). The engine has no built-in list
-  of total words. `aggregate: sum` is reserved for a later multi-row
-  screen and is rejected by schema until a screen uses it.
-- **Composed path.** Expected text is the source fields in `parts`,
-  joined by `join`, then overrides apply to the other leaves. One
-  field walker checks the path and the overrides.
-- **Structural keys** skipped as leaves: `title`, `view_code`,
-  `label`, `id`, `kind`, `parts`, `join`, `tags`, `chart_type`,
-  `type`, `direction`, `theme`, `has_table`.
+Structural keys, not leaves: `title`, `view_code`, `label` on a filter or tab, `id`, `kind`, `parts`, `join`, `path_field`, `aggregate`, `overrides`, `tags`, `chart_type`, `type`, `direction`, `theme`, `has_table`, `card_titles`, `captions`, `columns`.
 
-## Open questions
+### Views
 
-These defaults are what implementation will use if this plan is
-approved. They are the items worth confirming because a different
-answer changes the golden file, not the engine shape.
+`table.rows` is the source. Expansion happens before the leaf walk.
 
-1. **Slicer and tab captions** are not in the YAML today. Implementation
-   copies them from the live report into `label`. Confirm that
-   discovery-on-first-run is acceptable, or paste the captions before
-   coding starts.
-2. **`representation_table[].percentage: 1`** is compared as the number
-   1. The graph `percentage: 100.0` is a different leaf. Confirm `1`
-   is not "1%" and not "100%".
-3. **Legend** `אימון חטיבה/גדוד` and representation event
-   `אימון רענון חטיבה/גדוד` stay different strings. Confirm both are
-   what the screen shows.
-4. **Drilldown and total `unit_size: "X"`** stay a presence check.
-   They are not required to equal the source row's `27`.
+- `views.drilldown` with `kind: composed_path`: copy the source leaves, set `path_field` to `parts` joined by `join`, then apply `overrides`. Rescue path is `ביקורת חטיבה, מועצה אזורית אשכול, אשכול, נפת הבשור, מחוז דרום`. Rescue `path_field` is `next_year_event_path`. Override `unit_size: "X"`.
+- `views.total` with `kind: summary` and `aggregate: copy_when_single`: copy the one source row, set `label` to `סך הכל`, then apply `overrides`. Override `unit_size: "X"`. The engine has no built-in list of total words.
+- `aggregate: sum` is rejected until a screen uses it.
 
-No other leaf needs a new rule. `score: null` stays unverified.
+The current comparer copies source leaves for `summary` only. `composed_path` currently emits the path and the overrides. That is a gap. The projection must copy the source leaves for both kinds so shared fields are checked once. See `contracts/sanity-compare.md`.
 
-## Technical Context
+### Smart Filter sequence
 
-**Language/Version**: Python 3.11+. Playwright sync API. Settings from `config/settings.py` and `.env` via the existing loader.
+For each non-null `screen["filters"]` entry, in YAML order, using that entry's `label` and `value`:
 
-**Primary Dependencies**: `pytest`, `PyYAML`, Playwright, `core.components.Slicer`, `core.components.KPI`, `core.components.Chart`, `core.components.visual_table.VisualTable`, the shared `bind_dashboard` helper, `validation_step`. No new package. No SQL client. `allure-pytest` is not added.
+1. Find `input[placeholder]` via `_quote_variants(label)`. The shell is its ancestor `ul.TokensContainer`. If the input is absent, use the `ul.TokensContainer` whose visible text contains `label`.
+2. Accept only a single-field shell: `width <= 450` and `height <= 80`. A taller box is the filter column. Do not click it or its parent. If none matches, fail with `stage=input` and do not click.
+3. If the shell text already contains `value`, continue.
+4. Click that shell, force-click `shell.locator("input").first`, `fill` `value` with `force=True`, press Enter. If the shell has no inner input, press Escape and fail with `stage=input`.
+5. If the shell text still lacks `value`, click a visible `li` whose text equals `value`. If none exists, press Escape and fail with `stage=option` plus the clicked shell box `x,y,width,height`. A popup opened while the shell has no active input is not a valid list.
+6. Press Escape, call `wait_for_dashboard_idle`, and require the shell text to contain `value`. Otherwise fail with `stage=chip`.
 
-**Storage**: `data/rescue/db_sanity.yaml`. The page does not load it. No new credential file.
+Failure text:
 
-**Testing**:
+`dashboard.filters.<id>: expected=<value> actual=missing stage=<input|option|chip> label=<label>`
 
-- Offline gate: `.\venv\Scripts\python.exe -m pytest tests/helpers/sanity_yaml/test_engine.py tests/sanity/rescue_capabilities_dashboard/test_yaml_schema.py -v`
-- The schema module carries the `sanity` marker. The engine module stays unmarked so `-m sanity` on the whole repo does not depend on it. The command above runs both.
-- Browser gate, after the labels exist: `.\venv\Scripts\python.exe -m pytest tests/sanity/rescue_capabilities_dashboard/test_screen_sanity.py -m sanity -v`
-- Subset: add `-k mihaletz_02` or `--sanity-tag <tag>`.
-- Rescue freshness smoke stays green: `.\venv\Scripts\python.exe -m pytest tests/ui/rescue_capabilities_dashboard/ -m sanity -v`
-- This planning command does not launch the live report.
-- Marker `sanity` on the rescue sanity modules. `--strict-markers` stays. No new marker. `--sanity-tag` is an option, not a marker.
-- Fleet smoke is not a gate. `core/portal`, `core/components`, and `pages/fleet_dashboard/` stay as they are.
+`authority` and `unit` stay unselected because their values are `null`. No arrow, svg, chevron, or coordinate click. Do not call `Slicer.select`.
 
-**Target Platform**: Windows workstation (PowerShell), Chromium against the organizational Power BI portal through the existing root browser fixtures.
+The page currently polls with `wait_for_timeout` and looks for an `li` outside the token list before Escape and idle. The slice brings `_select_filter` back to the six steps above. See `contracts/rescue-screen.md`.
 
-**Project Type**: Internal validation framework. Generic engine under `tests/helpers/sanity_yaml/` (new). Rescue page `pages/rescue_capabilities/page.py` (edit). Golden file `data/rescue/db_sanity.yaml` (edit). Sanity package `tests/sanity/rescue_capabilities_dashboard/` (new).
+### Golden shape
 
-**Performance Goals**: N/A. One login per browser test module, one filter pass per screen, then one read per selected block. Waits use the page timeout and the existing visual-load timeout. No new fixed delays and no `networkidle`.
+The file stays `data/rescue/db_sanity.yaml`. One screen: `screen_1_national_status`. Concrete numbers and Hebrew strings stay, including `unit_size: 27` on the source row, `score: null`, legend `אימון חטיבה/גדוד`, and representation event `אימון רענון חטיבה/גדוד`.
 
-**Constraints**:
+The live file has drifted. `views` is a single `show_as_table` block with `total_row_*` overrides, and representation rows use `value: 1` instead of `percentage: 1`. Restore `views.drilldown`, `views.total`, and `percentage: 1`. Keep the locator maps `card_titles`, `captions`, and `columns`. Do not invent a score.
 
-- Leave `core/portal/` and `core/components/` unchanged. Compose `KPI`, `Chart`, and `VisualTable` from the rescue page. Do not call `Slicer.select` for the sandbox token filters. The Smart Filter sequence stays on `pages/rescue_capabilities/page.py`.
-- Leave `navigate`, `_report_ready_locator`, and `DASHBOARD_SEARCH_TERM` as they are.
-- Leave root `conftest.py` free of `RescueCapabilitiesPage`.
-- Leave `tests/sanity/authorities_status_dashboard/`, `tests/sanity/marsal_dashboard/`, and the other sanity packages unchanged.
-- Leave `specs/065-portal-shell-sanity/` unchanged.
-- Keep expected districts, years, and measures in the YAML. The comparer receives them as data.
-- Copy slicer and tab captions from the live report into YAML `label` fields. Do not put those captions in `tests/helpers/sanity_yaml/`.
-- Keep `score: null`. Do not invent a score.
-- Keep the filename `db_sanity.yaml`.
-- Register `--sanity-tag` from the rescue conftest via the helper plugin. A run that omits the option executes every block.
-- Inline code comments stay English.
-
-**Scale/Scope**:
-
-| Path | Change | Purpose |
-|------|--------|---------|
-| `tests/helpers/sanity_yaml/loader.py` | NEW | Load the `dashboard` mapping. |
-| `tests/helpers/sanity_yaml/schema.py` | NEW | Structure and placeholder rules. |
-| `tests/helpers/sanity_yaml/normalize.py` | NEW | Text, number, and percent normalization. |
-| `tests/helpers/sanity_yaml/compare.py` | NEW | Tree and view comparison, failure text. |
-| `tests/helpers/sanity_yaml/plugin.py` | NEW | Optional `--sanity-tag`. |
-| `tests/helpers/sanity_yaml/test_engine.py` | NEW | Offline walker cases. |
-| `tests/helpers/sanity_yaml/__init__.py` | NEW | Package. |
-| `pages/rescue_capabilities/page.py` | EDIT | Apply filters and read a screen. Ready locator unchanged. 2026-12-15 amendment: copy the Hosen/Authorities Smart Filter sequence. Single-field `ul.TokensContainer` only (`width <= 450`, `height <= 80`). No arrow, svg, chevron, parent, or coordinate click. |
-| `tests/sanity/rescue_capabilities_dashboard/conftest.py` | NEW | `bind_dashboard` plus the plugin. |
-| `tests/sanity/rescue_capabilities_dashboard/test_yaml_schema.py` | NEW | Schema test, no browser fixture. |
-| `tests/sanity/rescue_capabilities_dashboard/test_screen_sanity.py` | NEW | Parametrized UI compare. |
-| `data/rescue/db_sanity.yaml` | EDIT | Labels and view projections. Concrete values kept. |
-| `core/` | NONE | |
-| `tests/ui/rescue_capabilities_dashboard/` | NONE | Freshness smoke stays. |
-| Other `tests/sanity/**` | NONE | |
-| `docs/COVERAGE_CATALOG.md` | NONE | No measure or query change. |
-
-## Constitution Check
-
-*GATE: Must pass before Phase 0 research. Re-check after Phase 1 design.*
-
-- **Layered portal (I)**: PASS with a recorded exception. `RescueCapabilitiesPage` already subclasses `ReportShell`. Login, catalog search, and iframe wait stay the Layer 0 methods. The sandbox token filters copy the Hosen and Authorities sequence onto this page. `Slicer.select` is not called. Complexity Tracking records that copy. Card, chart, and table reads stay on the domain page.
-- **Zero domain leakage (II, NON-NEGOTIABLE)**: PASS. Rescue titles, captions, and expected numbers stay in `data/rescue/db_sanity.yaml` and on the rescue page. `tests/helpers/sanity_yaml/` has no rescue string. `core/` is not edited and does not load the file. Root `conftest.py` does not import the rescue page.
-- **Existing tests are the contract (III, NON-NEGOTIABLE)**: PASS. `navigate` and the ready locator stay. Fleet smoke is required when Layer 0 or the fleet navigation surface changes. This plan changes neither. The rescue freshness module is not edited. Its smoke run is a regression check because the page class gains methods. Other sanity packages are not edited.
-- **Page object discipline (IV)**: PASS. Tests call `RescueCapabilitiesPage`. Locators stay on that page. The comparer sees dicts, not Playwright locators.
-- **Warehouse as source of truth (V)**: PASS for this slice. The contract is UI versus `data/rescue/db_sanity.yaml`, the same contract the authorities and Marsal sanity suites already use. No business SQL is added. Layer 0 stays free of SQL.
-- **Observability (VI)**: PASS. `validation_step` records each phase. Failures name path, expected, actual, and context. The shared session still takes screenshots and traces on failure. ReportPortal stays opt-in.
-- **Extract shared behavior only (VII)**: PASS. The walker is the generic engine `tests/helpers/` is for, next to the parity engine. Report tables and filter captions stay on the rescue page and in `data/rescue/`. The existing per-suite `yaml_screen.py` copies stay until a later slice moves them. They are not imported by the new engine.
-
-**Post-design re-check**: PASS. The design adds the helper package and the rescue sanity package, and edits the rescue page plus `data/rescue/db_sanity.yaml`. It does not edit `core/`, root `conftest.py`, the rescue freshness tests, other sanity suites, or spec 065. Placeholder policy is `null` skips, `"X"` is presence, `0` and `""` compare. Views project one source row. Failure text carries path, expected, actual, and context.
-
-**2026-12-15 re-check (Smart Filter sequence)**: PASS, with the copy of the token click recorded in Complexity Tracking. The arrow probe is withdrawn. Selection stays on `RescueCapabilitiesPage` and follows `_select_smart_filter` (shell click, force-click the inner input, `fill`, Enter, `width <= 450` and `height <= 80`) plus the visible `li` click from `_select_sandbox`. A taller box and its parent are not clicked. `core/` and `data/rescue/db_sanity.yaml` stay unchanged. `Slicer.select` is not called. Failure text keeps `actual=missing`, `stage`, and `label`. `stage=option` adds the clicked shell box. `navigate` and the ready locator stay. This amendment's run is T027 then T028 once. Freshness, the full-screen gate, and a separate `-k mihaletz_02` run stay later tasks. Fleet and other sanity packages stay. No new YAML field.
-
-## Project Structure
-
-### Documentation (this feature)
+### Project structure
 
 ```text
 specs/072-yaml-sanity-suite/
@@ -479,35 +183,135 @@ specs/072-yaml-sanity-suite/
 └── tasks.md              # /speckit-tasks
 ```
 
-### Source Code (repository root)
+Generic comparison lives in `tests/helpers/sanity_yaml/` because constitution VII already places generic engines there. The rescue page owns slicer interaction and visual reads. The golden file stays Layer 3.
 
-```text
-tests/helpers/sanity_yaml/          # NEW generic engine
-pages/rescue_capabilities/page.py   # EDIT read and filter methods
-data/rescue/db_sanity.yaml          # EDIT labels and views
-tests/sanity/rescue_capabilities_dashboard/   # NEW
-tests/ui/rescue_capabilities_dashboard/       # NONE
-core/                                     # NONE
-```
+### Complexity Tracking
 
-**Structure Decision**: Generic comparison lives in
-`tests/helpers/sanity_yaml/` because constitution VII already places
-generic engines there (`db_parity_engine.py`, `dashboard_fixture.py`).
-The rescue page owns slicer definitions and visual reads, composing
-Layer 2. The golden file stays Layer 3. The schema test and the
-browser test share the loader and the comparer and do not share a
-browser fixture.
-
-## Complexity Tracking
-
-Principle I says a domain page composes `Slicer` and does not copy click-and-retry logic into another report. This amendment copies the existing token sequence instead. The exception is limited to `pages/rescue_capabilities/page.py`.
+Principle I says a domain page composes `Slicer` and does not copy click-and-retry logic into another report. This slice copies the existing token sequence instead. The exception is limited to `pages/rescue_capabilities/page.py`.
 
 | Violation | Why Needed | Simpler Alternative Rejected Because |
-|-----------|------------|-------------------------------------|
-| I. Copy the Hosen `_select_smart_filter` shell click and the Authorities `_select_sandbox` visible-`li` click onto `RescueCapabilitiesPage`. | The rescue district control is that same sandbox `ul.TokensContainer`. `Slicer.select` opens a named combobox and does not operate this shell. The planning input forbids `core/` edits and forbids `Slicer.select`. | A new Layer 2 token helper. Rejected for this slice because `core/` stays unchanged and the sequence is copied, not generalized. |
+|---|---|---|
+| I. Copy the Hosen `_select_smart_filter` shell click and the Authorities `_select_sandbox` visible-`li` click onto `RescueCapabilitiesPage`. | The rescue district control is that same sandbox `ul.TokensContainer`. `Slicer.select` opens a named combobox and does not operate this shell. This slice forbids `core/` edits and forbids `Slicer.select`. | A new Layer 2 token helper. Rejected because `core/` stays unchanged and the sequence is copied, not generalized. |
+
+## 4. Implementation Phases / Slices
+
+Dependencies run downward. A phase's exit criterion is the gate for the next phase that needs it. Phases 1, 2, and 5 are already present in the tree. Phases 3, 4, and 6 close the gaps this revision records. `tasks.md` remains the task list.
+
+### Phase 1 — Engine foundation
+
+**Objective**: Load a dashboard mapping and classify placeholders without a browser.
+
+**Areas**: `tests/helpers/sanity_yaml/loader.py`, `schema.py`, `__init__.py`.
+
+**Changes**: UTF-8 `safe_load`. Return `dashboard`. Schema rules in `contracts/sanity-yaml.md`.
+
+**Exit**: `pytest tests/sanity/rescue_capabilities_dashboard/test_yaml_schema.py -m sanity -v` passes and does not open a browser. Covers US1, FR-001, FR-002, FR-003, SC-001.
+
+### Phase 2 — Normalize and compare
+
+**Objective**: One walker for leaves and views.
+
+**Areas**: `normalize.py`, `compare.py`, `test_engine.py`.
+
+**Changes**: Normalization and failure text in `contracts/sanity-compare.md`. `composed_path` copies source leaves, writes the joined path, then applies overrides. `summary` / `copy_when_single` does the same and sets `label`.
+
+**Exit**: `pytest tests/helpers/sanity_yaml/test_engine.py -v` passes. The composed-path case fails if shared source fields are dropped. The engine module stays unmarked. Covers FR-005, FR-006, and the edge cases for `null`, `"X"`, `0`, `""`, percents, and Hebrew folding.
+
+### Phase 3 — Golden file contract
+
+**Objective**: `data/rescue/db_sanity.yaml` matches the data model.
+
+**Areas**: `data/rescue/db_sanity.yaml` only.
+
+**Changes**: Keep current titles, labels, measures, `score: null`, and locator maps. Replace `views.show_as_table` with `views.drilldown` and `views.total` as specified in section 3. Representation rows use `percentage: 1`, not `value: 1`. Do not change a concrete number to make a later browser run pass.
+
+**Exit**: The schema test from Phase 1 still passes, including a `skip` record for `score` and a `presence` record for `execution_status` and for both view `unit_size` overrides.
+
+### Phase 4 — Rescue read and Smart Filter
+
+**Objective**: The page applies non-null filters and returns a dict the comparer can walk.
+
+**Areas**: `pages/rescue_capabilities/page.py` only.
+
+**Changes**: `apply_screen_filters`, `read_screen`, `wait_for_dashboard_idle` per `contracts/rescue-screen.md`. Remove fixed `wait_for_timeout` calls on this path. `fill(..., force=True)`. Re-check the chip after Escape and idle. Do not edit Hosen, Authorities, `core/`, or the YAML in this phase. Leave `navigate` and the ready locator unchanged.
+
+**Exit**: A five-node browser run gets past filter application: district chip `מחוז דרום`, then sub-district chip `נפת הבשור`, canvas no longer the unfiltered `17,243`. If a node fails, stop and report the stage line and the clicked box. Do not invent a selector in that run.
+
+```powershell
+.\venv\Scripts\python.exe -m pytest tests/sanity/rescue_capabilities_dashboard/test_screen_sanity.py -m sanity -k "summary_cards or tabs-saar or tabs-mihaletz_02 or graph_1_2026 or graph_2_2027" -v
+```
+
+Covers FR-008, FR-009, AC-001 through AC-006.
+
+### Phase 5 — Parametrized screen compare and subset selection
+
+**Objective**: The whole file or one screen, tab, component, or tag can run.
+
+**Areas**: `tests/sanity/rescue_capabilities_dashboard/conftest.py`, `test_screen_sanity.py`, `tests/helpers/sanity_yaml/plugin.py`.
+
+**Changes**: Ids `screen_1_national_status`, `summary_cards`, `tabs-saar`, `tabs-mihaletz_02`, `graph_1_2026`, `graph_2_2027`. `--sanity-tag` defaults to every block. Screen tag `screen_1` stays. Assertions read expected values from the loaded block. Each phase is a `validation_step`. Docstrings use Objective / Preconditions / Test Steps / Expected Result. Marker `sanity`.
+
+**Exit**: `-k mihaletz_02 --collect-only` lists only that node. `--sanity-tag screen_1 --collect-only` lists every section of the screen. A run with neither option collects every section. Covers US3, FR-007, SC-003.
+
+### Phase 6 — Full-screen gate and freshness
+
+**Objective**: The non-null golden leaves match the report, and the existing rescue smoke still passes.
+
+**Areas**: No new files. Fixes stay in the page reader or the walker. Concrete golden numbers stay.
+
+**Exit**:
+
+```powershell
+.\venv\Scripts\python.exe -m pytest tests/sanity/rescue_capabilities_dashboard/test_screen_sanity.py -m sanity -v
+.\venv\Scripts\python.exe -m pytest tests/ui/rescue_capabilities_dashboard/ -m sanity -v
+```
+
+Phase 6 starts only after Phase 4's five-node run passes. Covers US2, SC-002, SC-004, SC-005.
+
+## 5. Verification & Testing Strategy
+
+| Requirement | Check |
+|---|---|
+| US1, FR-001, FR-002, FR-003, SC-001 | `test_yaml_schema.py -m sanity`. No browser fixture. In-memory `TODO` and a non-null filter without `label` raise `schema:`. |
+| US2, FR-004, FR-005, FR-006, SC-002, SC-005 | `test_engine.py` offline, then `test_screen_sanity.py -m sanity`. Failure text contains path, expected, actual, screen, tab, filters. |
+| US3, FR-007, SC-003 | `-k mihaletz_02` and `--sanity-tag screen_1`, first `--collect-only`, then one browser run of the tab. |
+| FR-008, FR-009, AC-003 | Page methods only. Ready locator and `navigate` unchanged. Captions come from YAML `label`. |
+| FR-010 | `sanity` marker and `validation_step` on browser phases and the schema test. |
+| FR-011, FR-012, SC-004 | Diff stays inside the slice paths. Freshness smoke. Engine package contains no rescue caption or expected measure. Comments English. |
+| Edge: empty file or `dashboard` not a mapping | Loader raises `schema:` before a browser test. |
+| Edge: `has_table: false` with rows | Schema rejects a `table` block. Comparer rejects UI rows. |
+| Edge: all-null chart | Comparer skips that chart. |
+| Edge: extra UI rows | Ignored. Missing golden row fails. |
+| Edge: visible slicer caption missing from YAML | Schema fails when a non-null filter has no `label`. No caption fallback in the engine. |
+
+Offline command, no browser:
+
+```powershell
+.\venv\Scripts\python.exe -m pytest tests/helpers/sanity_yaml/test_engine.py tests/sanity/rescue_capabilities_dashboard/test_yaml_schema.py -v
+```
+
+Fleet smoke is not a gate. `core/`, `pages/fleet_dashboard/`, and the other sanity packages are not edited.
+
+Test data is the rescue file plus the in-memory trees in `test_engine.py` (Hebrew row, `"X"`, `null` score, composed path, summary override, `1` versus `"100%"`).
+
+## 6. Risks, Edge Cases & Rollout
+
+| Risk | What fails | Mitigation |
+|---|---|---|
+| Token shell never commits the chip | Canvas stays on unfiltered `17,243`. Every browser node fails in `apply_screen_filters`. | Stop on the stage line and the clicked box. Do not add an arrow, svg, chevron, or coordinate selector in that run. |
+| Golden file drift | `show_as_table` and `value: 1` pass the schema but do not check the drilldown path, the total caption, or representation `percentage`. | Phase 3 restores the contracted shape before the full-screen gate. |
+| `composed_path` drops source leaves | Shared fields such as `execution_status` are not compared on the drilldown. | Phase 2 copies source leaves before overrides. The engine test covers that projection. |
+| Fixed sleeps | Filter polls hide a slow visual and flake under load. | Phase 4 removes `wait_for_timeout` on this path. Idle wait uses the existing visual-load timeout. |
+| Principle I copy | A third report would copy the token sequence again. | Exception is this page only. A Layer 2 helper is a later slice and is out of scope here. |
+| Hebrew fold | Gershayim or bidi marks fail a string that otherwise matches, or fold two different events into one. | Fold only the marks listed in section 3. Do not fuzzy-match legend text to representation events. |
+| Extra UI rows ignored | A duplicate row on screen is not a failure. | Spec rule. A missing golden row still fails. |
+| `"X"` too loose | Any non-empty text passes, including a value other than X. | Spec rule. Empty, `nan`, and `error` still fail. |
+| `score: null` | A later edit fills a score the report does not show. | Do not invent a score. Schema records the leaf as skip. |
+
+**Compatibility**: No migration. The filename and the `dashboard` root stay. Other suites keep their own `yaml_screen.py`. No new pytest marker, credential, or setting.
+
+**Rollout**: Offline schema and engine tests first. Then the five-node filter run. Then the full screen and the rescue freshness smoke. A filter-stage failure stops the slice. There is no feature flag. The suite is opt-in by path: it does not run as part of another dashboard's package.
 
 ## Agent context
 
-`.cursor/rules/specify-rules.mdc` points at this plan. No
-`update-agent-context` script is present under `.specify/scripts/`;
-the marker edit is the update this command defines.
+`.cursor/rules/specify-rules.mdc` points at this plan. No `update-agent-context` script is present under `.specify/scripts/`. The marker edit is the update this command defines.
