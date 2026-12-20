@@ -39,8 +39,6 @@ _VISUAL = (
     "[class*='visualContainer'], [class*='visual-container'], "
     "[class*='visualWrapper'], [class*='visual'], canvas"
 )
-# First Power BI paint can stay on the loading image past the page timeout.
-_RENDER_TIMEOUT_MS = 90000
 _OAUTH_CANCEL = re.compile(r"^\s*בטל\s*$")
 _EXTERNAL_AUTH_REASON = "external ArcGIS Online authentication required"
 _EXPERIENCE_LOGIN = "כניסה ל-ArcGIS"
@@ -717,7 +715,7 @@ class PortalPage(ReportShell):
                 return _EXTERNAL_AUTH_REASON
             self._fail_dashboard(title, "iframe not visible")
         self.assert_no_error_banner(title)
-        render_timeout = max(self.timeout, _RENDER_TIMEOUT_MS)
+        render_timeout = settings.LOAD_TIMEOUT_MS
         if self._secondary_auth:
             return self._wait_for_gate_or_report(title, render_timeout)
         busy = self._report_frame().locator(_BUSY).filter(visible=True)

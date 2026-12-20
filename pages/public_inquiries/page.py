@@ -16,6 +16,7 @@ from config.settings import settings
 from core.components.kpi import KPI
 from core.components.slicer import Slicer, SlicerDefinition
 from core.components.virtual_grid import collect_virtualized_rows
+from core.components.visual import displayed_title_text
 from core.components.visual_table import VisualTable
 from core.portal.page import ReportShell
 
@@ -46,7 +47,36 @@ _GRID_DATA_JS = """
       }
     }
   }
+  for (const row of el.querySelectorAll("[role='row']")) {
+    if (row.querySelector("[role='columnheader']")) continue;
+    if (textOf(row)) return {headers, data: true};
+  }
   return {headers, data: false};
+}
+"""
+_GRID_PAINT_JS = """
+(el) => {
+  const textOf = (node) => (node.innerText || "")
+    .replace(/[\\u200e\\u200f\\u202a-\\u202c]/g, "")
+    .replace(/\\s+/g, " ")
+    .trim();
+  const mid = el.querySelector(".mid-viewport");
+  const scopes = mid ? [mid, el] : [el];
+  for (const scope of scopes) {
+    for (const cell of scope.querySelectorAll("[role='gridcell'], [role='cell'], td")) {
+      if (textOf(cell)) return true;
+    }
+    if (scope === mid) {
+      for (const wrap of scope.querySelectorAll(".pivotTableCellWrap")) {
+        if (textOf(wrap)) return true;
+      }
+    }
+  }
+  for (const row of el.querySelectorAll("[role='row']")) {
+    if (row.querySelector("[role='columnheader']")) continue;
+    if (textOf(row)) return true;
+  }
+  return false;
 }
 """
 _GRID_CELLS_JS = """
@@ -353,6 +383,51 @@ def _looks_like_metric(line: str) -> bool:
     if text in ("לא ידוע", "אין מידע"):
         return True
     return bool(re.search(r"\d", text))
+
+
+def _collapse_ws(raw: str) -> str:
+    """Collapse whitespace so a split title still matches its alias."""
+    return re.sub(r"\s+", " ", raw or "").strip()
+
+
+def chart_host_matches(
+    own_title: str,
+    requested_aliases: tuple[str, ...] | list[str],
+    body_text: str,
+    other_titles: tuple[str, ...] | list[str],
+    *,
+    text_known: bool,
+    geometric: bool,
+) -> bool:
+    """True when this host is the requested chart.
+
+    A body that also contains another chart title is a parent card. An
+    unreadable host is skipped. Titles are compared after whitespace collapse.
+    """
+    if not text_known:
+        return False
+    title = _collapse_ws(own_title)
+    body = _collapse_ws(body_text)
+    aliases = tuple(
+        _collapse_ws(str(alias))
+        for alias in requested_aliases
+        if _collapse_ws(str(alias))
+    )
+    others = tuple(
+        collapsed
+        for other in other_titles
+        if (collapsed := _collapse_ws(str(other)))
+        and len(collapsed) >= 8
+        and collapsed not in aliases
+    )
+    if any(other == title or other in body for other in others):
+        return False
+    if title and title in aliases:
+        return True
+    longest = max(aliases, key=len) if aliases else ""
+    if longest and longest in body:
+        return True
+    return bool(not title and geometric)
 
 
 def _plain(raw: str) -> str:
@@ -778,12 +853,17 @@ class PublicInquiriesPage(ReportShell):
     _FEEDBACK_HEADERS = {
         "request_id": ("מזהה פנייה", "מזהה פניה", "מזהה בירור"),
         "comments": ("הערות", "הערה"),
-        "opening_time": ("זמן פתיחה", "מועד פתיחה"),
+        "opening_time": ("זמן פתיחה", "מועד פתיחה", "מועד פתיחת הפנייה"),
         "initial_response_time": ("זמן מענה ראשוני", "מועד מענה ראשוני"),
         "platform": ("פלטפורמה",),
         "customer_name": ("שם לקוח", "לקוח"),
         "agent_name": ("שם נציג", "נציג", "שם מטפל"),
-        "survey_sent_time": ("זמן שליחת סקר", "מועד שליחת סקר", "מועד שליחת הסקר"),
+        "survey_sent_time": (
+            "זמן שליחת סקר",
+            "מועד שליחת סקר",
+            "מועד שליחת הסקר",
+            "שליחת הסקר",
+        ),
         "service_courteous": ("האם השירות היה אדיב", "האם השירות אדיב", "אדיב"),
         "service_professional": ("האם השירות היה מקצועי", "האם השירות מקצועי", "מקצועי"),
         "info_helpful": ("האם המידע סייע", "המידע סייע", "האם מידע סייע"),
@@ -881,7 +961,7 @@ class PublicInquiriesPage(ReportShell):
         return self._any_kpi_visible()
 
     def apply_date_range(self, date_range: str) -> None:
-        """Show the YAML range. One toggle click unlocks hidden date inputs."""
+        """Show the YAML range. One toggle click leaves the default period."""
         target = self._normalize_range(date_range)
         start, separator, end = target.partition(" - ")
         if (
@@ -893,17 +973,31 @@ class PublicInquiriesPage(ReportShell):
                 f"date_range must be DD/MM/YYYY - DD/MM/YYYY, got {date_range!r}"
             )
         if self.read_date_range() == target:
+            self._wait_for_report_settled()
             return
         if not self._date_inputs_ready():
             self._click_period_toggle()
             self._expect_date_inputs_ready()
-        filled_start = self._fill_date_input("תאריך התחלה", "Start date", start)
-        filled_end = self._fill_date_input("תאריך סיום", "End date", end)
-        if not filled_start or not filled_end:
-            raise AssertionError(
-                "Date inputs stayed unavailable after the period toggle"
-            )
-        self._wait_for_report_settled()
+        elif self._current_screen_id == "screen_4":
+            # Current-day inputs can already be visible. One click leaves that
+            # default period so Tab commits the typed range to the visual.
+            self._click_period_toggle()
+            self._expect_date_inputs_ready()
+        shown = ""
+        for _attempt in range(2):
+            filled_start = self._fill_date_input("תאריך התחלה", "Start date", start)
+            filled_end = self._fill_date_input("תאריך סיום", "End date", end)
+            if not filled_start or not filled_end:
+                raise AssertionError(
+                    "Date inputs stayed unavailable after the period toggle"
+                )
+            self._wait_for_report_settled()
+            shown = self.read_date_range()
+            if shown == target:
+                return
+        raise AssertionError(
+            f"Date range shows {shown!r}, expected {target!r}"
+        )
 
     def read_date_range(self) -> str:
         """Range from the two date inputs, or an empty string when they are locked."""
@@ -993,10 +1087,50 @@ class PublicInquiriesPage(ReportShell):
     def read_feedback_rows(self) -> list[dict]:
         """Feedback grid rows, including comments. Blank cells are ''.
 
-        A ``visual-tableEx`` that has column headers and no data cells is an
-        empty table. That is ``[]``, not a missing table.
+        After the YAML range is active, wait until the survey-sent visual
+        paints a data cell. A header-only body raises with the step, host,
+        active range, and cause. It is not returned as ``[]``.
         """
-        return self._read_grid(self._FEEDBACK_HEADERS)
+        host = self._feedback_table_host()
+        self._settle_grid_host(host)
+        host = self._feedback_table_host()
+        self._poll_grid_data(host, timeout_ms=self.timeout)
+        rows = self._read_grid(self._FEEDBACK_HEADERS)
+        if rows:
+            return [self._normalize_feedback_row(row) for row in rows]
+        host = self._feedback_table_host()
+        painted = False
+        try:
+            painted = bool(host.evaluate(_GRID_PAINT_JS))
+        except (Error, PlaywrightTimeoutError):
+            painted = False
+        grid = self._on_canvas_grid(host, self._FEEDBACK_HEADERS)
+        state = (
+            self._grid_state(grid)
+            if grid is not None
+            else self._grid_state(host)
+        )
+        if painted or int(state["headers"]) > 0 or self._comments_header_visible():
+            raise AssertionError(
+                "read_feedback_rows: selector=visual-tableEx containing "
+                f"שליחת הסקר; range={self.read_date_range()!r}; "
+                "cause=header-only body"
+            )
+        return rows
+
+    def _normalize_feedback_row(self, row: dict) -> dict:
+        """Keep feedback display text comparable with the golden strings.
+
+        Show as a table returns the full comment. Hebrew gershayim and a
+        trailing sentence period are display variants of the same comment.
+        """
+        item = dict(row)
+        comments = _plain(item.get("comments", ""))
+        comments = comments.replace("״", '"').replace("׳", "'")
+        if comments.endswith("."):
+            comments = comments[:-1].rstrip()
+        item["comments"] = comments
+        return item
 
     def select_satisfaction_tab(self, label: str) -> None:
         """Select a courtesy-question tab such as the YAML active_tab. Does not load YAML."""
@@ -1618,6 +1752,10 @@ class PublicInquiriesPage(ReportShell):
         title = self._chart_title(chart_key)
         if title is None:
             return []
+        if chart_key == "platforms_breakdown":
+            pointed = self._read_platform_below_title(title, label_field)
+            if pointed:
+                return pointed
         try:
             container = self._visual_container(title, charts_only=True)
             try:
@@ -1955,34 +2093,24 @@ class PublicInquiriesPage(ReportShell):
     def _poll_grid_data(self, node: Locator, timeout_ms: int = 4000) -> None:
         """Wait until a data cell is painted. A header-only body stays header-only.
 
-        The wait is the next paint, bounded by a few seconds. ``.mid-viewport``
-        box height is not treated as a row.
+        Each pass evaluates the live locator, so a grid Power BI replaces is
+        the node inspected next. The wait is the next paint, bounded by a few
+        seconds. ``.mid-viewport`` box height is not treated as a row. When
+        the budget ends, return and leave a header-only body header-only.
         """
-        try:
-            node.wait_for_function(
-                """(el) => {
-                  const textOf = (node) => (node.innerText || "")
-                    .replace(/[\\u200e\\u200f\\u202a-\\u202c]/g, "")
-                    .replace(/\\s+/g, " ")
-                    .trim();
-                  const mid = el.querySelector(".mid-viewport");
-                  const scopes = mid ? [mid, el] : [el];
-                  for (const scope of scopes) {
-                    for (const cell of scope.querySelectorAll("[role='gridcell'], [role='cell'], td")) {
-                      if (textOf(cell)) return true;
-                    }
-                    if (scope === mid) {
-                      for (const wrap of scope.querySelectorAll(".pivotTableCellWrap")) {
-                        if (textOf(wrap)) return true;
-                      }
-                    }
-                  }
-                  return false;
-                }""",
-                timeout=timeout_ms,
-            )
-        except (Error, PlaywrightTimeoutError):
-            return
+        deadline = time.monotonic() + (timeout_ms / 1000)
+        while True:
+            try:
+                if node.evaluate(_GRID_PAINT_JS):
+                    return
+            except (Error, PlaywrightTimeoutError):
+                pass
+            if time.monotonic() >= deadline:
+                return
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return
+            time.sleep(min(0.25, remaining))
 
     def _grid_state(self, node: Locator) -> dict:
         """Header count and whether a non-header cell has text."""
@@ -2527,27 +2655,75 @@ class PublicInquiriesPage(ReportShell):
                 return node.first
         return title_node
 
+    def _chart_host_ok(self, host: Locator, title: str, *, geometric: bool) -> bool:
+        """True when this host's own title is the requested chart.
+
+        A parent whose body contains another chart title is skipped. A host
+        whose text cannot be read is skipped.
+        """
+        requested: tuple[str, ...] = (title,)
+        for aliases in self._CHART_TITLES.values():
+            if title in aliases:
+                requested = aliases
+                break
+        others: list[str] = []
+        for aliases in self._CHART_TITLES.values():
+            for alias in aliases:
+                if alias in requested or len(alias) < 8:
+                    continue
+                others.append(alias)
+        try:
+            own_title = displayed_title_text(host)
+        except Exception:
+            own_title = ""
+        try:
+            body_text = host.inner_text(timeout=1_000)
+            text_known = True
+        except (Error, PlaywrightTimeoutError):
+            body_text = ""
+            text_known = False
+        return chart_host_matches(
+            own_title,
+            requested,
+            body_text,
+            tuple(others),
+            text_known=text_known,
+            geometric=geometric,
+        )
+
     def _chart_visual_container(self, title: str) -> Locator:
         """Chart body for a title. Skips a title chip and the report chrome.
 
         A host that already contains measure digits stays, even when it is
-        smaller than 160×80. That is the message and hourly charts. A title
-        chip with no digits is replaced by the smallest 160×80 host that
-        contains the title, or by the chart just under a detached title.
+        smaller than 160×80, when its own title is this chart. That is the
+        message and hourly charts. A parent that also contains another chart
+        title is skipped. A title chip with no digits is replaced by the
+        smallest 160×80 host that matches this chart, or by the chart just
+        under a detached title.
         """
+        if title in self._CHART_TITLES["platforms_breakdown"]:
+            plot = self._platform_plot(title) or self._plot_near_title(title)
+            if plot is not None:
+                return plot
         legacy = self._visual_container(title, charts_only=False)
         box = self._paintable_box(legacy)
         chrome = self._report_chrome_box()
         covers = box is not None and self._covers_report(box, chrome)
+        enclosed = self._chart_enclosing_title(title, chrome)
+        if enclosed is not None:
+            return enclosed
+        tight = self._tight_title_ancestor(title, chrome)
+        if tight is not None:
+            return tight
         if (
             box is not None
             and not covers
             and not self._is_title_chip(legacy, title)
-            and not self._hosts_another_chart(legacy, title)
+            and self._chart_host_ok(legacy, title, geometric=False)
         ):
             return legacy
         sibling = self._chart_below_title(title, chrome)
-        if sibling is not None:
+        if sibling is not None and self._chart_host_ok(sibling, title, geometric=True):
             return sibling
         frame = self._report_frame()
         hosts = (
@@ -2558,9 +2734,19 @@ class PublicInquiriesPage(ReportShell):
             .filter(has_text=title)
             .filter(visible=True)
         )
-        chart = self._smallest_chart_host(hosts, chrome, limit=12)
+        chart = self._smallest_chart_host(hosts, chrome, title=title, limit=12)
         if chart is not None:
             return chart
+        titled = self._smallest_titled_host(hosts, chrome, title=title, limit=12)
+        if titled is not None:
+            return titled
+        # A parent card still receives the click when no tighter host matches.
+        # That is the message chart. The platform visual is chosen earlier.
+        loose = self._smallest_chart_host(
+            hosts, chrome, title=title, limit=12, strict=False
+        )
+        if loose is not None:
+            return loose
         return legacy
 
     def _hosts_another_chart(self, host: Locator, title: str) -> bool:
@@ -2595,10 +2781,38 @@ class PublicInquiriesPage(ReportShell):
             return False
         return len(collapsed) <= len(title) + 80
 
-    def _smallest_chart_host(
-        self, hosts: Locator, chrome: dict | None, *, limit: int
+    def _displayed_title_is(self, host: Locator, title: str) -> bool:
+        """True when the host's own title is this chart, after whitespace collapse."""
+        requested = (title,)
+        for aliases in self._CHART_TITLES.values():
+            if title in aliases:
+                requested = aliases
+                break
+        try:
+            own = _collapse_ws(displayed_title_text(host))
+        except Exception:
+            return False
+        if not own:
+            return False
+        for alias in requested:
+            text = _collapse_ws(alias)
+            if not text:
+                continue
+            if own == text or (len(text) >= 8 and text in own):
+                return True
+            if len(own) >= 8 and own in text:
+                return True
+        return False
+
+    def _smallest_titled_host(
+        self, hosts: Locator, chrome: dict | None, *, title: str, limit: int
     ) -> Locator | None:
-        """Smallest host at least 160×80 that does not cover the report."""
+        """Smallest host whose displayed title is this chart.
+
+        Body text may mention a neighbor. The displayed title is what the
+        click target is. A parent whose first heading is a different chart
+        does not match.
+        """
         best: Locator | None = None
         best_area: float | None = None
         try:
@@ -2607,10 +2821,347 @@ class PublicInquiriesPage(ReportShell):
             return None
         for index in range(min(count, limit)):
             host = hosts.nth(index)
+            if not self._displayed_title_is(host, title):
+                continue
+            if self._is_title_chip(host, title):
+                continue
+            box = self._paintable_box(host)
+            if box is None or self._covers_report(box, chrome):
+                continue
+            if box["width"] < 40 or box["height"] < 40:
+                continue
+            area = box["width"] * box["height"]
+            if best_area is None or area < best_area:
+                best = host
+                best_area = area
+        return best
+
+    def _smallest_chart_host(
+        self,
+        hosts: Locator,
+        chrome: dict | None,
+        *,
+        title: str,
+        limit: int,
+        strict: bool = True,
+    ) -> Locator | None:
+        """Smallest host at least 160×80 whose own title is this chart.
+
+        ``strict`` false keeps the smallest chart-sized host that contains the
+        title, including a parent card. That parent is the last resort.
+        """
+        best: Locator | None = None
+        best_area: float | None = None
+        try:
+            count = hosts.count()
+        except Error:
+            return None
+        for index in range(min(count, limit)):
+            host = hosts.nth(index)
+            if strict and not self._chart_host_ok(host, title, geometric=False):
+                continue
             box = self._paintable_box(host)
             if box is None or self._covers_report(box, chrome):
                 continue
             if box["width"] < 160 or box["height"] < 80:
+                continue
+            area = box["width"] * box["height"]
+            if best_area is None or area < best_area:
+                best = host
+                best_area = area
+        return best
+
+    def _read_platform_below_title(self, title: str, label_field: str) -> list[dict]:
+        """Right-click under the platform title and read that plot's table.
+
+        The parent visual also contains the message chart. A click on the
+        parent hits the message chart. The point just under this title is the
+        donut.
+        """
+        box = self._smallest_title_box(title)
+        if box is None:
+            return []
+        x = box["x"] + box["width"] / 2
+        opened = False
+        rows: list[dict[str, str]] = []
+        try:
+            for extra in (8, 36, 90):
+                self.page.mouse.click(x, box["y"] + box["height"] + extra, button="right")
+                if self._click_show_table():
+                    opened = True
+                    break
+                self._dismiss_menu()
+            if not opened:
+                return []
+            self._wait_for_back_button(title)
+            export = None
+            deadline = time.monotonic() + 8
+            while time.monotonic() < deadline:
+                export = self._export_grid()
+                if export is not None and self._grid_state(export).get("data"):
+                    break
+                time.sleep(0.25)
+            if export is None:
+                return []
+            self._poll_grid_data(export)
+            export = self._export_grid() or export
+            if self._grid_state(export)["data"]:
+                rows = self._collect_grid_rows(export)
+        except (Error, PlaywrightTimeoutError, AssertionError):
+            if not opened:
+                self._dismiss_menu()
+            return []
+        finally:
+            if opened:
+                try:
+                    self._back_to_report(title)
+                except (Error, PlaywrightTimeoutError, AssertionError):
+                    pass
+        mapped: list[dict] = []
+        for row in rows:
+            item = self._map_category_row(row, label_field)
+            if item.get(label_field):
+                mapped.append(item)
+        try:
+            canvas = self._report_frame().locator("body").evaluate(
+                """el => {
+                  const parts = [];
+                  const take = (node) => {
+                    const text = (node.textContent || "").replace(/\\s+/g, " ").trim();
+                    if (text) parts.push(text);
+                  };
+                  el.querySelectorAll("svg text, svg tspan").forEach(take);
+                  return parts.join("\\n");
+                }"""
+            )
+        except Error:
+            canvas = ""
+        self._fill_percentages_from_canvas(mapped, label_field, _plain(str(canvas or "")))
+        ratings = {"במידה רבה", "במידה בינונית", "במידה מועטה"}
+        labels = {str(item.get(label_field)) for item in mapped}
+        if not mapped or labels <= ratings:
+            return []
+        return mapped
+
+    def _smallest_title_box(self, title: str) -> dict | None:
+        """Smallest visible box that contains this title. A page-sized box is not a title."""
+        visible = self._report_frame().get_by_text(title, exact=False).filter(visible=True)
+        try:
+            count = visible.count()
+        except Error:
+            return None
+        best = None
+        best_area: float | None = None
+        for index in range(min(count, 12)):
+            box = self._paintable_box(visible.nth(index))
+            if box is None or box["width"] < 8 or box["height"] < 8:
+                continue
+            area = box["width"] * box["height"]
+            if area > 400 * 80:
+                continue
+            if best_area is None or area < best_area:
+                best = box
+                best_area = area
+        return best
+
+    def _platform_plot(self, title: str) -> Locator | None:
+        """Donut plot whose text names the platforms and not the message chart.
+
+        The shared parent contains both visuals. The plot is the smallest
+        ancestor of an svg that mentions Whatsapp and a platform label.
+        """
+        frame = self._report_frame()
+        plots = frame.locator("svg, canvas").filter(visible=True)
+        try:
+            count = plots.count()
+        except Error:
+            return None
+        best: Locator | None = None
+        best_area: float | None = None
+        for index in range(min(count, 30)):
+            node = plots.nth(index)
+            for _ in range(6):
+                parent = node.locator("xpath=..")
+                try:
+                    if parent.count() == 0:
+                        break
+                except Error:
+                    break
+                box = self._paintable_box(parent)
+                if box is None:
+                    node = parent
+                    continue
+                if box["width"] > 900 or box["height"] > 700:
+                    break
+                try:
+                    text = _plain(parent.inner_text(timeout=800))
+                except Error:
+                    break
+                if "האם המידע שהתקבל סייע" in text:
+                    break
+                if "Whatsapp" in text and ("מוקד טלפוני" in text or "SMS" in text):
+                    area = box["width"] * box["height"]
+                    if best_area is None or area < best_area:
+                        best = parent
+                        best_area = area
+                node = parent
+        return best
+
+    def _plot_near_title(self, title: str) -> Locator | None:
+        """Plot just under this title, excluding a card that holds another chart.
+
+        The platform title and the message chart share a parent. The donut
+        plot does not. The click target is that plot's parent when the parent
+        stays on this chart, otherwise the plot itself.
+        """
+        frame = self._report_frame()
+        visible = frame.get_by_text(title, exact=False).filter(visible=True)
+        try:
+            count = visible.count()
+        except Error:
+            return None
+        title_box = None
+        title_area: float | None = None
+        for index in range(min(count, 12)):
+            node = visible.nth(index)
+            box = self._paintable_box(node)
+            if box is None or box["width"] < 8 or box["height"] < 8:
+                continue
+            area = box["width"] * box["height"]
+            if title_area is None or area < title_area:
+                title_box = box
+                title_area = area
+        if title_box is None or title_area is None or title_area > 400 * 80:
+            return None
+        plots = frame.locator("svg, canvas").filter(visible=True)
+        try:
+            count = plots.count()
+        except Error:
+            return None
+        title_left = title_box["x"]
+        title_right = title_left + title_box["width"]
+        title_bottom = title_box["y"] + title_box["height"]
+        best: Locator | None = None
+        best_key: tuple[float, float] | None = None
+        for index in range(min(count, 30)):
+            plot = plots.nth(index)
+            box = self._paintable_box(plot)
+            if box is None or box["width"] < 40 or box["height"] < 40:
+                continue
+            overlap = min(title_right, box["x"] + box["width"]) - max(title_left, box["x"])
+            if overlap < min(title_box["width"], box["width"]) * 0.4:
+                continue
+            gap = box["y"] - title_bottom
+            if gap < -title_box["height"] or gap > 160:
+                continue
+            key = (abs(gap), box["width"] * box["height"])
+            if best_key is None or key < best_key:
+                best = plot
+                best_key = key
+        if best is None:
+            return None
+        parent = best.locator("xpath=..")
+        parent_box = self._paintable_box(parent)
+        if (
+            parent_box is not None
+            and parent_box["width"] >= 40
+            and parent_box["height"] >= 40
+            and parent_box["width"] <= 900
+            and parent_box["height"] <= 700
+            and not self._hosts_another_chart(parent, title)
+        ):
+            return parent
+        return best
+
+    def _tight_title_ancestor(self, title: str, chrome: dict | None) -> Locator | None:
+        """Smallest ancestor of the title that is one chart and not a title chip.
+
+        The visual class is not required. Walking stops at the first ancestor
+        whose text also contains a different chart title.
+        """
+        frame = self._report_frame()
+        visible = frame.get_by_text(title, exact=False).filter(visible=True)
+        try:
+            if visible.count() == 0:
+                return None
+        except Error:
+            return None
+        node = self._first_outside_tooltip(visible)
+        best: Locator | None = None
+        best_area: float | None = None
+        for _ in range(10):
+            parent = node.locator("xpath=..")
+            try:
+                if parent.count() == 0:
+                    break
+            except Error:
+                break
+            box = self._paintable_box(parent)
+            if box is not None and self._covers_report(box, chrome):
+                break
+            if self._hosts_another_chart(parent, title):
+                break
+            if (
+                box is not None
+                and box["width"] >= 160
+                and box["height"] >= 80
+                and not self._is_title_chip(parent, title)
+            ):
+                area = box["width"] * box["height"]
+                if best_area is None or area < best_area:
+                    best = parent
+                    best_area = area
+            node = parent
+        return best
+
+    def _chart_enclosing_title(self, title: str, chrome: dict | None) -> Locator | None:
+        """Smallest chart-sized visual whose box contains this title.
+
+        The title sits inside the visual, so a host that starts above the
+        title is still the chart. A parent that also contains another chart
+        title is skipped. A title chip is smaller than 160×80 and is skipped.
+        """
+        frame = self._report_frame()
+        visible = frame.get_by_text(title, exact=False).filter(visible=True)
+        try:
+            if visible.count() == 0:
+                return None
+        except Error:
+            return None
+        title_node = self._first_outside_tooltip(visible)
+        try:
+            title_box = title_node.bounding_box(timeout=500)
+        except Error:
+            return None
+        if title_box is None:
+            return None
+        hosts = frame.locator(
+            "[class*='visualContainer'], [class*='visual-container']"
+        ).filter(visible=True)
+        try:
+            count = hosts.count()
+        except Error:
+            return None
+        title_left = title_box["x"]
+        title_top = title_box["y"]
+        title_right = title_left + title_box["width"]
+        title_bottom = title_top + title_box["height"]
+        best: Locator | None = None
+        best_area: float | None = None
+        for index in range(min(count, 40)):
+            host = hosts.nth(index)
+            box = self._paintable_box(host)
+            if box is None or self._covers_report(box, chrome):
+                continue
+            if box["width"] < 160 or box["height"] < 80:
+                continue
+            if box["x"] > title_left + 4 or box["y"] > title_top + 4:
+                continue
+            if box["x"] + box["width"] < title_right - 4:
+                continue
+            if box["y"] + box["height"] < title_bottom - 4:
+                continue
+            if self._hosts_another_chart(host, title):
                 continue
             area = box["width"] * box["height"]
             if best_area is None or area < best_area:
@@ -2864,11 +3415,12 @@ class PublicInquiriesPage(ReportShell):
         return toggle.filter(visible=True).first
 
     def _date_field(self, hebrew: str, english: str) -> Locator:
-        """Bilingual date input. Visibility is checked by the caller."""
+        """Visible bilingual date input. Enabled state is checked by the caller."""
         frame = self._report_frame()
         return (
             frame.locator(f"input[aria-label^='{hebrew}']")
             .or_(frame.locator(f"input[aria-label^='{english}']"))
+            .filter(visible=True)
             .first
         )
 
@@ -2890,19 +3442,23 @@ class PublicInquiriesPage(ReportShell):
         )
 
     def _fill_date_input(self, hebrew: str, english: str, value: str) -> bool:
+        """Fill the live date input and commit it with Tab.
+
+        Enter can leave the typed text on screen while Screen 4 keeps an empty
+        grid. Tab commits the value and moves off the input. Power BI can
+        replace the node after that commit, so the input is resolved again.
+        """
         field = self._date_input(hebrew, english)
         if field is None:
             return False
         try:
             field.click(force=True)
             field.fill(value)
-            field.press("Enter")
+            field.press("Tab")
         except Error:
             return False
-        try:
-            self.page.keyboard.press("Escape")
-        except Error:
-            return True
+        # Resolve the input again so a replaced node is the one left on screen.
+        self._date_input(hebrew, english)
         return True
 
     def _body_contains(self, phrase: str) -> bool:
@@ -2917,7 +3473,7 @@ class PublicInquiriesPage(ReportShell):
     def _date_input(self, hebrew: str, english: str) -> Locator | None:
         field = self._date_field(hebrew, english)
         try:
-            if field.is_visible(timeout=1_000):
+            if field.is_visible(timeout=1_000) and field.is_enabled(timeout=1_000):
                 return field
         except Error:
             return None

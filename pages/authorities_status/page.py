@@ -613,7 +613,7 @@ class AuthoritiesStatusPage(ReportShell):
 
     def __init__(self, page: Page):
         super().__init__(page)
-        self.url = settings.LOGIN_URL or settings.DASHBOARD_URL
+        self.url = settings.PORTAL_CATALOG_URL    
         self._screen_2_title = ""
         self._screen_3_title = ""
         self._block_title = ""

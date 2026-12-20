@@ -52,6 +52,9 @@ class Settings:
     HEADLESS = _env("HEADLESS", "false").lower() == "true"
     MANUAL_LOGIN = _env("MANUAL_LOGIN", "true").lower() == "true"
     DEFAULT_TIMEOUT = int(_env("DEFAULT_TIMEOUT", "15000"))
+    # Page navigation, session establishment, catalog open, and report ready.
+    # Clicks stay on DEFAULT_TIMEOUT so a blocked control still fails fast.
+    LOAD_TIMEOUT_MS = int(_env("LOAD_TIMEOUT_MS", "120000"))
     # Max accepted time (ms) from reload → ready visual visible (warm / authenticated).
     # Power BI iframe load commonly exceeds 5s; 30s matches observed warm-load times.
     DASHBOARD_LOAD_SLA_MS = int(_env("DASHBOARD_LOAD_SLA_MS", "30000"))

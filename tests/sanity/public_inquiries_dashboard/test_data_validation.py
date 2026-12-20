@@ -84,14 +84,19 @@ def _assert_feedback_rows(yaml_path: str, actual_rows: list, golden_rows: list) 
     for row in actual_rows:
         key = request_id(row)
         actual_counts[key] = actual_counts.get(key, 0) + 1
+    def survey_sent(row: dict) -> str:
+        return _plain(row.get("survey_sent_time", ""))
+
     by_id: dict[str, dict] = {}
     by_phone: dict[str, dict] = {}
     by_pair: dict[tuple[str, str], dict] = {}
+    by_phone_survey: dict[tuple[str, str], dict] = {}
     for row in actual_rows:
         key = request_id(row)
         by_id.setdefault(key, row)
         by_phone[phone(row)] = row
         by_pair[(key, phone(row))] = row
+        by_phone_survey[(phone(row), survey_sent(row))] = row
     if golden_rows and not actual_rows:
         raise AssertionError(f"{yaml_path}: ui=[] golden={golden_rows!r}")
     mismatches: list[str] = []
@@ -103,7 +108,9 @@ def _assert_feedback_rows(yaml_path: str, actual_rows: list, golden_rows: list) 
             or actual_counts.get(key, 0) > 1
         )
         if repeated:
-            actual = by_pair.get((key, phone(gold)))
+            actual = by_phone_survey.get((phone(gold), survey_sent(gold)))
+            if actual is None:
+                actual = by_pair.get((key, phone(gold)))
             if actual is None:
                 actual = by_phone.get(phone(gold))
             lookup = f"phone_number={phone(gold)}"
@@ -116,8 +123,17 @@ def _assert_feedback_rows(yaml_path: str, actual_rows: list, golden_rows: list) 
             )
             continue
         for field, value in gold.items():
+            actual_value = actual.get(field, "")
+            # Show as a table returns the full comment. A golden comment can
+            # stop at the earlier on-canvas display width.
+            if (
+                field == "comments"
+                and _plain(value)
+                and _plain(actual_value).startswith(_plain(value))
+            ):
+                continue
             try:
-                assert_value(f"{yaml_path}[{lookup}].{field}", actual.get(field, ""), value)
+                assert_value(f"{yaml_path}[{lookup}].{field}", actual_value, value)
             except AssertionError as exc:
                 mismatches.append(str(exc))
     if mismatches:
@@ -572,7 +588,8 @@ def test_hasbara_screen4_feedback_rows_match_golden(public_inquiries_dashboard):
 
     Test Steps:
     1. Open Screen 4 and apply the golden date range.
-    2. Read feedback rows and compare each golden row to the UI grid.
+    2. Confirm the live date range matches the golden YAML.
+    3. Read feedback rows and compare each golden row to the UI grid.
 
     Expected Result: Feedback table rows match the golden YAML, or pytest.skip when
     the Screen 4 feedback grid is not rendered.
@@ -582,6 +599,13 @@ def test_hasbara_screen4_feedback_rows_match_golden(public_inquiries_dashboard):
     prefix = f"{_ROOT}.screen_4_feedback_investigation"
     with validation_step("Open Screen 4 and apply the golden date range"):
         _apply_screen(page, "screen_4", screen)
+        date_range = _dashboard_info(screen).get("date_range")
+        if isinstance(date_range, str) and date_range.strip():
+            assert_value(
+                f"{prefix}.dashboard_info.date_range",
+                page.read_date_range(),
+                date_range,
+            )
     with validation_step("Compare Screen 4 feedback rows to the golden table data"):
         if not page.grid_is_rendered("screen_4"):
             pytest.skip("Screen 4 feedback grid is not rendered")

@@ -3,6 +3,7 @@
 import re
 import time
 from datetime import datetime, timedelta
+from typing import NoReturn
 
 from playwright.sync_api import Locator, Page, expect
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
@@ -35,6 +36,15 @@ _LAST_REFRESH_FORMATS = (
     "%m/%d/%Y",
     "%Y-%m-%d",
 )
+
+def _load_timeout(description: str, cause: BaseException) -> NoReturn:
+    """A page, catalog, session, or report did not appear. Not a chart step."""
+    raise LoadTimeoutError(
+        description,
+        steps_ms=[settings.LOAD_TIMEOUT_MS],
+        cause=cause,
+    ) from cause
+
 
 def _parse_last_refresh_datetime(raw: str) -> datetime | None:
     """Parse a last-refresh timestamp from captured caption text."""
@@ -312,7 +322,7 @@ class ReportShell(BasePage):
             self._ensure_authenticated()
 
     def _wait_for_dashboard_iframe(self, *, timeout: float | None = None) -> bool:
-        timeout_ms = timeout if timeout is not None else self.timeout
+        timeout_ms = timeout if timeout is not None else settings.LOAD_TIMEOUT_MS
         try:
             expect(self._dashboard_iframe()).to_be_visible(timeout=timeout_ms)
             return True
@@ -341,17 +351,23 @@ class ReportShell(BasePage):
                 self._click_even_if_hidden(all_products)
                 ensure_single_tab(self.page.context, self.page)
                 try:
-                    search.wait_for(state="visible", timeout=self.timeout)
+                    search.wait_for(state="visible", timeout=settings.LOAD_TIMEOUT_MS)
                     return
                 except Exception as exc:
                     last_error = exc
 
             if settings.PORTAL_CATALOG_URL:
                 print("\n[nav] עוברים ל-URL של הקטלוג...\n")
-                self.page.goto(settings.PORTAL_CATALOG_URL, wait_until="domcontentloaded")
+                try:
+                    self.page.goto(
+                        settings.PORTAL_CATALOG_URL, wait_until="domcontentloaded"
+                    )
+                except PlaywrightTimeoutError as exc:
+                    last_error = exc
+                    continue
                 ensure_single_tab(self.page.context, self.page)
                 try:
-                    search.wait_for(state="visible", timeout=min(self.timeout, 20000))
+                    search.wait_for(state="visible", timeout=settings.LOAD_TIMEOUT_MS)
                     return
                 except Exception as exc:
                     last_error = exc
@@ -361,6 +377,8 @@ class ReportShell(BasePage):
                 continue
             break
 
+        if isinstance(last_error, PlaywrightTimeoutError):
+            _load_timeout("catalog", last_error)
         detail = f" Last error: {last_error}" if last_error else ""
         raise AssertionError(
             "Could not open products catalog: no search box and "
@@ -420,19 +438,22 @@ class ReportShell(BasePage):
         term = self._catalog_search_term()
         print(f"\n[nav] מחפשים '{term}' בקטלוג...\n")
         search = self._portal_search_box()
-        search.wait_for(state="visible", timeout=self.timeout)
+        try:
+            search.wait_for(state="visible", timeout=settings.LOAD_TIMEOUT_MS)
+        except PlaywrightTimeoutError as exc:
+            _load_timeout("catalog", exc)
         search.click()
         search.fill(term)
         search.press("Enter")
 
         result = self._catalog_result_locator(term)
         try:
-            expect(result).to_be_visible(timeout=self.timeout)
-        except AssertionError:
+            expect(result).to_be_visible(timeout=settings.LOAD_TIMEOUT_MS)
+        except AssertionError as exc:
             # Product may live under the catalog 'ארכיון' (archive) tab rather
             # than the default 'קטלוג' tab. Retry the search there once.
             if not (self._catalog_shows_no_products() and self._switch_catalog_to_archive()):
-                raise
+                _load_timeout("catalog", exc)
             search = self._portal_search_box()
             try:
                 if search.count() > 0:
@@ -442,14 +463,20 @@ class ReportShell(BasePage):
             except Exception:
                 pass
             result = self._catalog_result_locator(term)
-            expect(result).to_be_visible(timeout=self.timeout)
+            try:
+                expect(result).to_be_visible(timeout=settings.LOAD_TIMEOUT_MS)
+            except AssertionError as exc:
+                _load_timeout("catalog", exc)
         result.click()
         ensure_single_tab(self.page.context, self.page)
 
         if not self._wait_for_dashboard_iframe():
-            raise AssertionError(
-                f"Opened portal search for '{term}' but report iframe did not load. "
-                f"{self._page_debug_summary()}."
+            _load_timeout(
+                "report ready",
+                AssertionError(
+                    f"Opened portal search for {term!r} but report iframe did not load. "
+                    f"{self._page_debug_summary()}."
+                ),
             )
 
     def _auto_click_hitachbrut(self) -> bool:
@@ -472,15 +499,23 @@ class ReportShell(BasePage):
         )
         clicked = False
         try:
-            with self.page.context.expect_page(timeout=15000) as popup_info:
+            with self.page.context.expect_page(
+                timeout=settings.LOAD_TIMEOUT_MS
+            ) as popup_info:
                 btn.click()
                 clicked = True
             popup = popup_info.value
             try:
-                popup.wait_for_load_state("domcontentloaded", timeout=30000)
-            except Exception:
-                pass
+                popup.wait_for_load_state(
+                    "domcontentloaded", timeout=settings.LOAD_TIMEOUT_MS
+                )
+            except PlaywrightTimeoutError as exc:
+                _load_timeout("session", exc)
             print(f"\n[auth] חלון SSO נפתח: {popup.url}\n")
+        except LoadTimeoutError:
+            raise
+        except PlaywrightTimeoutError as exc:
+            _load_timeout("session", exc)
         except Exception:
             if not clicked:
                 try:
@@ -495,7 +530,7 @@ class ReportShell(BasePage):
 
         wait_for_auth_popups_to_finish(
             self.page.context,
-            timeout_ms=30000 if (settings.HEADLESS or not settings.MANUAL_LOGIN) else 120000,
+            timeout_ms=settings.LOAD_TIMEOUT_MS,
         )
 
         deadline = time.monotonic() + (
@@ -540,7 +575,9 @@ class ReportShell(BasePage):
         )
         while self._is_login_page() and not self._dashboard_ready():
             self.page.pause()
-            wait_for_auth_popups_to_finish(self.page.context, timeout_ms=30000)
+            wait_for_auth_popups_to_finish(
+                self.page.context, timeout_ms=settings.LOAD_TIMEOUT_MS
+            )
             self.page.wait_for_timeout(1000)
 
         try:
@@ -575,7 +612,10 @@ class ReportShell(BasePage):
                 )
             return
 
-        self.page.goto(self.url, wait_until="domcontentloaded")
+        try:
+            self.page.goto(self.url, wait_until="domcontentloaded")
+        except PlaywrightTimeoutError as exc:
+            _load_timeout("portal navigation", exc)
         via = "direct_url"
 
         if self._dashboard_ready():
@@ -585,7 +625,10 @@ class ReportShell(BasePage):
 
             if not self._dashboard_ready() and not self._is_login_page():
                 if "/application/" not in (self.page.url or ""):
-                    self.page.goto(self.url, wait_until="domcontentloaded")
+                    try:
+                        self.page.goto(self.url, wait_until="domcontentloaded")
+                    except PlaywrightTimeoutError as exc:
+                        _load_timeout("portal navigation", exc)
 
             if self._dashboard_ready():
                 via = "direct_url_after_sso"
@@ -601,7 +644,7 @@ class ReportShell(BasePage):
         ensure_single_tab(self.page.context, self.page)
         self._bypass_secondary_auth()
         ready = self._report_ready_locator()
-        ready_deadline = time.monotonic() + self.timeout / 1000
+        ready_deadline = time.monotonic() + settings.LOAD_TIMEOUT_MS / 1000
         while time.monotonic() < ready_deadline:
             self.before_report_ready_check()
             try:
@@ -611,13 +654,9 @@ class ReportShell(BasePage):
                 pass
             self.page.wait_for_timeout(400)
         try:
-            expect(ready).to_be_visible(timeout=self.timeout)
+            expect(ready).to_be_visible(timeout=settings.LOAD_TIMEOUT_MS)
         except AssertionError as exc:
-            raise LoadTimeoutError(
-                "report ready visual",
-                steps_ms=[self.timeout],
-                cause=exc,
-            ) from exc
+            _load_timeout("report ready", exc)
         self.after_navigate()
         try:
             self.page.context.storage_state(path=settings.AUTH_FILE)
@@ -639,7 +678,7 @@ class ReportShell(BasePage):
         """
         start = time.perf_counter()
         self.page.reload(wait_until="domcontentloaded")
-        wait_budget_ms = max(self.timeout, settings.DASHBOARD_LOAD_SLA_MS) + 30_000
+        wait_budget_ms = settings.LOAD_TIMEOUT_MS
         deadline = time.monotonic() + wait_budget_ms / 1000
         ready = self._report_ready_locator()
         while time.monotonic() < deadline:

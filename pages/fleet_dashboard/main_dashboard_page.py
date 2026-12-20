@@ -127,7 +127,7 @@ class MainDashboardPage(ReportShell):
 
     def __init__(self, page: Page):
         super().__init__(page)
-        self.url = settings.DASHBOARD_URL
+        self.url = settings.PORTAL_CATALOG_URL
         self.dashboard = page.frame_locator("main iframe")
         self._slicer = Slicer(
             page=page,
