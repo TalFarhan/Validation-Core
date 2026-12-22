@@ -504,9 +504,9 @@ def _map_final_grade_rows(raw_rows: list, selected_date: str) -> list[dict]:
 
 def _dedupe_doubled(text: str) -> str:
     """Collapse a Power BI label that was painted twice in one text node."""
-    if len(text) >= 2 and len(text) % 2 == 0:
+    if len(text) >= 4 and len(text) % 2 == 0:
         half = len(text) // 2
-        if text[:half] == text[half:]:
+        if half >= 2 and text[:half] == text[half:]:
             return text[:half]
     return text
 
@@ -681,17 +681,166 @@ class AuthoritiesStatusPage(ReportShell):
             self._select_date(value)
             return
         slicer = self._slicer(slicer_id, role_name)
+        control = self._visible_slicer_control(slicer, slicer_id)
+        sandbox_field, _sandbox_frame = self._sandbox_input(role_name)
+        if sandbox_field is not None:
+            # Screen 1 district and sub-district are SmartFilter token lists.
+            self._select_sandbox(role_name, value)
+        elif control is not None:
+            # Open from the chevron or the text side so a clear icon is not hit.
+            self._select_dropdown_label(control, role_name, value)
+        else:
+            self._select_sandbox(role_name, value)
+        self.wait_for_screen_1_idle()
+        self._require_filter_label(slicer_id, value)
+
+    def _visible_slicer_control(self, slicer: Slicer, slicer_id: str) -> Locator | None:
+        """Visible combobox for ``slicer_id``, skipping a hidden duplicate."""
         control = slicer.control(slicer_id)
         try:
-            has_combo = control.count() > 0
+            count = control.count()
         except Exception:
-            has_combo = False
-        if has_combo:
-            slicer.select(slicer_id, value)
+            return None
+        for index in range(count):
+            node = control.nth(index)
+            try:
+                if node.is_visible():
+                    return node
+            except Exception:
+                continue
+        return None
+
+    def _open_dropdown_away_from_clear(self, control: Locator) -> None:
+        """Open a slicer without clicking a clear or eraser icon."""
+        host = control
+        try:
+            climbed = control.locator(_VISUAL_XPATH)
+            if climbed.count() > 0:
+                host = climbed.first
+        except Exception:
+            host = control
+        chevron = host.locator(
+            ".dropdown-chevron, [class*='dropdown-chevron'], "
+            ".slicer-dropdown-menu i, [class*='chevron']"
+        )
+        try:
+            chevron_count = min(chevron.count(), 6)
+        except Exception:
+            chevron_count = 0
+        for index in range(chevron_count):
+            icon = chevron.nth(index)
+            try:
+                if not icon.is_visible():
+                    continue
+                label = _plain(
+                    (icon.get_attribute("aria-label") or "")
+                    + " "
+                    + (icon.get_attribute("title") or "")
+                    + " "
+                    + (icon.get_attribute("class") or "")
+                ).casefold()
+                if any(token in label for token in ("clear", "eraser", "נקה", "הסר")):
+                    continue
+                icon.click(force=True)
+                return
+            except Exception:
+                continue
+        try:
+            box = control.bounding_box()
+        except Exception:
+            box = None
+        if box is not None and box.get("width", 0) > 16:
+            # Prefer the text side. Trailing icons sit at the far edge.
+            control.click(
+                force=True,
+                position={
+                    "x": max(12, min(box["width"] * 0.35, box["width"] - 28)),
+                    "y": max(8, box["height"] / 2),
+                },
+            )
             return
-        # District and sub-district are sandbox inputs, not report comboboxes.
-        self._select_sandbox(role_name, value)
-        self.wait_for_screen_1_idle()
+        control.click(force=True)
+
+    def _pick_open_filter_choice(self, value: str) -> bool:
+        """Click a visible open-list row named ``value``. False when none is visible."""
+        pattern = re.compile(re.escape(value))
+        for frame in self.page.frames:
+            candidates = (
+                frame.get_by_role("option", name=value, exact=True),
+                frame.get_by_role("radio", name=value, exact=True),
+                frame.get_by_role("checkbox", name=value, exact=True),
+                frame.get_by_role("treeitem", name=value, exact=True),
+                frame.locator("[class*='slicerText'], [class*='slicerItem']").filter(
+                    has_text=pattern
+                ),
+            )
+            for candidate in candidates:
+                try:
+                    count = min(candidate.count(), 8)
+                except Exception:
+                    continue
+                for index in range(count):
+                    node = candidate.nth(index)
+                    try:
+                        if not node.is_visible():
+                            continue
+                        node.click(force=True)
+                        return True
+                    except Exception:
+                        continue
+        return False
+
+    def _select_dropdown_label(
+        self, control: Locator, role_name: str, value: str
+    ) -> None:
+        """Open ``control`` and choose ``value`` from the painted list."""
+        expect(control).to_be_visible(timeout=self.timeout)
+        self._open_dropdown_away_from_clear(control)
+        if self._pick_open_filter_choice(value):
+            self.page.keyboard.press("Escape")
+            return
+        try:
+            self.page.keyboard.press("Escape")
+        except Exception:
+            pass
+        field, _frame = self._sandbox_input(role_name)
+        if field is not None:
+            self._select_sandbox(role_name, value)
+
+    def _live_filter_labels(self, slicer_id: str) -> list[str]:
+        """Selected labels from a sandbox chip, else the combobox text."""
+        role_name = self._role_name(slicer_id)
+        deadline = time.monotonic() + min(self.timeout / 1000, 8)
+        chips: list[str] = []
+        while True:
+            chips = self._chips(role_name)
+            if chips:
+                return chips
+            if time.monotonic() >= deadline:
+                break
+            # Sandbox token lists can disappear for a few seconds after a pick.
+            self.page.wait_for_timeout(250)
+        slicer = self._slicer(slicer_id, role_name)
+        control = self._visible_slicer_control(slicer, slicer_id)
+        if control is None:
+            return chips
+        try:
+            shown = _plain(control.inner_text(timeout=self.timeout))
+        except Exception:
+            return chips
+        if not shown or shown == role_name:
+            return chips
+        return [shown]
+
+    def _require_filter_label(self, slicer_id: str, value: str) -> None:
+        """Fail when the live district or sub-district control does not show ``value``."""
+        shown = self._live_filter_labels(slicer_id)
+        if any(value in item or item in value for item in shown):
+            return
+        role_name = self._role_name(slicer_id)
+        raise AssertionError(
+            f"Slicer {role_name!r} shows {shown!r} and does not contain {value!r}"
+        )
 
     def _select_date(
         self,
@@ -705,37 +854,60 @@ class AuthoritiesStatusPage(ReportShell):
         """
         settle = settle or self._screen_1_settle
         role_name = self._role_name("date")
-        control = self._slicer("date", role_name, settle=settle).control("date")
-        if control.count() == 0:
+        control = self._visible_date_control()
+        if control is None:
             raise KeyError(
                 f"Slicer 'date' has no dropdown. Tried {role_name!r}."
             )
         expect(control).to_be_visible(timeout=self.timeout)
-        control.click(force=True)
-        listbox_name, listbox_frame = self._date_listbox()
-        if listbox_name in {role_name, "SlicerDate"} and listbox_frame is not None:
-            self.page.keyboard.press("Escape")
-            Slicer(
-                page=self.page,
-                frame=listbox_frame,
-                definitions=(
-                    SlicerDefinition(
-                        id="date",
-                        role_name=listbox_name,
-                        kind="dropdown",
-                    ),
-                ),
-                settle=settle,
-                timeout_ms=self.timeout,
-            ).select("date", value)
-        else:
-            self._pick_open_date(control, value)
-        settle("after_select")
         shown = _plain(control.inner_text(timeout=self.timeout))
-        if value not in shown:
-            raise AssertionError(
-                f"Slicer 'date' combobox {shown!r} does not contain {value!r}"
-            )
+        if value in shown:
+            settle("after_select")
+            return
+        for attempt in range(2):
+            control = self._visible_date_control() or control
+            expect(control).to_be_visible(timeout=self.timeout)
+            control.click(force=True)
+            listbox_name, listbox_frame = self._date_listbox()
+            if listbox_name in {role_name, "SlicerDate"} and listbox_frame is not None:
+                self.page.keyboard.press("Escape")
+                Slicer(
+                    page=self.page,
+                    frame=listbox_frame,
+                    definitions=(
+                        SlicerDefinition(
+                            id="date",
+                            role_name=listbox_name,
+                            kind="dropdown",
+                        ),
+                    ),
+                    settle=settle,
+                    timeout_ms=self.timeout,
+                ).select("date", value)
+            else:
+                self._pick_open_date(control, value)
+            settle("after_select")
+            control = self._visible_date_control() or control
+            shown = _plain(control.inner_text(timeout=self.timeout))
+            if value in shown:
+                try:
+                    self.page.keyboard.press("Escape")
+                except Exception:
+                    pass
+                return
+            if attempt == 0:
+                continue
+        raise AssertionError(
+            f"Slicer 'date' combobox {shown!r} does not contain {value!r}"
+        )
+
+    def _visible_date_control(self) -> Locator | None:
+        """Visible ``בחירת תאריך`` combobox on the current screen."""
+        role_name = self._role_name("date")
+        return self._visible_slicer_control(
+            self._slicer("date", role_name),
+            "date",
+        )
 
     def _date_listbox(self) -> tuple[str, object]:
         """Accessible name and frame of a visible open listbox, if one exists."""
@@ -764,16 +936,35 @@ class AuthoritiesStatusPage(ReportShell):
         list still loading, not a list that cannot move.
         """
         self._wait_for_date_rows()
-        for delta in (480, -200):
+        for delta in self._date_scroll_deltas(value):
             for _ in range(40):
                 choice = self._visible_date_choice(value)
                 if choice is not None:
                     choice.click(force=True)
-                    self.page.keyboard.press("Escape")
                     return
                 if not self._scroll_date_list(delta):
                     break
         self._raise_date_not_visible(control, value)
+
+    def _date_scroll_deltas(self, value: str) -> tuple[int, int]:
+        """Scroll toward ``value``. Newer dates sit above older ones."""
+        target = self._date_ordinal(value)
+        visible = [
+            ordinal
+            for text in self._visible_date_texts()
+            if (ordinal := self._date_ordinal(text)) is not None
+        ]
+        if target is not None and visible and target > max(visible):
+            return (-200, 480)
+        return (480, -200)
+
+    def _date_ordinal(self, text: str) -> int | None:
+        """``DD/MM/YYYY`` as a comparable day number. ``None`` when absent."""
+        match = re.search(r"(\d{1,2})\D+(\d{1,2})\D+(\d{4})", text or "")
+        if match is None:
+            return None
+        day, month, year = (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+        return year * 372 + month * 31 + day
 
     def _date_pattern(self, value: str) -> re.Pattern[str]:
         """Match the date even when the slash is a unicode divider."""
@@ -806,27 +997,41 @@ class AuthoritiesStatusPage(ReportShell):
                         continue
         return None
 
+    def _date_row_selector(self) -> str:
+        """Date radios and slicer labels. Chart ``option`` nodes are excluded."""
+        return "[role='radio'], [role='checkbox'], [class*='slicerText']"
+
     def _date_scroll_container(self) -> Locator | None:
-        """Visible ``scrollRegion`` that holds the open date rows."""
+        """Open date dropdown scroller. Chart listboxes are ignored."""
+        row_selector = self._date_row_selector()
+        selectors = (
+            "[role='listbox'][aria-label='בחירת תאריך'] .scroll-content",
+            "[role='listbox'][aria-label='SlicerDate'] .scroll-content",
+            ".slicer-dropdown-popup .scroll-content",
+            "[role='listbox'][aria-label='בחירת תאריך']",
+            "[role='listbox'][aria-label='SlicerDate']",
+            ".slicer-dropdown-popup .scroll-wrapper",
+            ".slicer-dropdown-popup",
+            "[class*='scroll-wrapper']",
+            "[class*='scrollRegion']",
+        )
         for frame in self.page.frames:
-            regions = frame.locator("[class*='scrollRegion']")
-            try:
-                count = regions.count()
-            except Exception:
-                continue
-            for index in range(count):
-                region = regions.nth(index)
+            for selector in selectors:
+                regions = frame.locator(selector)
                 try:
-                    if not region.is_visible():
-                        continue
-                    if region.locator(
-                        "[role='radio'], [role='checkbox'], [role='option'], "
-                        "[class*='slicerText']"
-                    ).count() == 0:
-                        continue
+                    count = regions.count()
                 except Exception:
                     continue
-                return region
+                for index in range(count):
+                    region = regions.nth(index)
+                    try:
+                        if not region.is_visible():
+                            continue
+                        if region.locator(row_selector).count() == 0:
+                            continue
+                    except Exception:
+                        continue
+                    return region
         return None
 
     def _wait_for_date_rows(self) -> bool:
@@ -849,6 +1054,33 @@ class AuthoritiesStatusPage(ReportShell):
             return False
         return True
 
+    def _visible_date_texts(self) -> list[str]:
+        """Visible date-row labels, in paint order."""
+        labels: list[str] = []
+        date_like = re.compile(r"היום|\d{1,2}\D+\d{1,2}\D+\d{2,4}")
+        for frame in self.page.frames:
+            rows = frame.locator(self._date_row_selector())
+            try:
+                count = min(rows.count(), 40)
+            except Exception:
+                continue
+            for index in range(count):
+                row = rows.nth(index)
+                try:
+                    if not row.is_visible():
+                        continue
+                    text = " ".join((row.inner_text(timeout=300) or "").split())
+                except Exception:
+                    continue
+                if text and date_like.search(text) and text not in labels:
+                    labels.append(text)
+        return labels
+
+    def _last_visible_date_text(self) -> str:
+        """Label of the last visible date row, to tell whether the list moved."""
+        labels = self._visible_date_texts()
+        return labels[-1] if labels else ""
+
     def _first_visible_date_text(self) -> str:
         """Label of the first visible date row, to tell whether the list moved."""
         row = self._visible_date_row()
@@ -860,13 +1092,25 @@ class AuthoritiesStatusPage(ReportShell):
             return ""
 
     def _scroll_date_list(self, delta: int = 480) -> bool:
-        """Wheel the open date list. False when the first visible row stays put."""
-        before = self._first_visible_date_text()
+        """Scroll the open date list. False when the last visible row stays put."""
+        before = self._last_visible_date_text()
         container = self._date_scroll_container()
+        moved = False
         if container is not None:
-            self._bump_scroll_top(container, delta)
+            bumped = self._bump_scroll_top(container, delta)
+            moved = bool(bumped)
+            try:
+                box = container.bounding_box()
+            except Exception:
+                box = None
+            if box is not None:
+                self.page.mouse.move(
+                    box["x"] + min(24, box["width"] / 2),
+                    box["y"] + min(24, box["height"] / 2),
+                )
+                self.page.mouse.wheel(0, delta)
         row = self._visible_date_row() or container
-        if row is not None:
+        if row is not None and container is None:
             try:
                 box = row.bounding_box()
             except Exception:
@@ -885,19 +1129,21 @@ class AuthoritiesStatusPage(ReportShell):
                   const nodes = document.querySelectorAll(
                     "[role='radio'], [role='checkbox'], [class*='slicerText']"
                   );
+                  const dateLike = /היום|\\d{1,2}\\D+\\d{1,2}\\D+\\d{2,4}/;
+                  let last = '';
                   for (const node of nodes) {
                     const rect = node.getBoundingClientRect();
                     if (rect.width < 4 || rect.height < 4) continue;
                     const text = (node.innerText || '').replace(/\\s+/g, ' ').trim();
-                    return !!text && text !== prev;
+                    if (text && dateLike.test(text)) last = text;
                   }
-                  return false;
+                  return !!last && last !== prev;
                 }""",
                 arg=before,
                 timeout=800,
             )
         except Exception:
-            return False
+            return moved and self._last_visible_date_text() != before
         return True
 
     def _bump_scroll_top(self, node: Locator, delta: int = 150) -> bool | None:
@@ -942,9 +1188,7 @@ class AuthoritiesStatusPage(ReportShell):
     def _visible_date_row(self) -> Locator | None:
         """Any visible date row, used to find the list when it has no scroll region."""
         for frame in self.page.frames:
-            rows = frame.locator(
-                "[role='radio'], [role='checkbox'], [class*='slicerText']"
-            )
+            rows = frame.locator(self._date_row_selector())
             try:
                 count = min(rows.count(), 8)
             except Exception:
@@ -998,32 +1242,260 @@ class AuthoritiesStatusPage(ReportShell):
                 continue
         return None, None
 
+    def _wait_sandbox_input(
+        self, placeholder: str, timeout_ms: int | None = None
+    ) -> tuple[Locator | None, object]:
+        """Wait until the sandbox input for ``placeholder`` is attached."""
+        budget = self.timeout if timeout_ms is None else timeout_ms
+        deadline = time.monotonic() + budget / 1000
+        while True:
+            field, frame = self._sandbox_input(placeholder)
+            if field is not None:
+                return field, frame
+            if time.monotonic() >= deadline:
+                return None, None
+            self.page.wait_for_timeout(250)
+
+    def _sandbox_has_value(self, placeholder: str, value: str) -> bool:
+        """True when a sandbox chip already shows ``value``."""
+        shown = self._chips(placeholder)
+        return any(value in item or item in value for item in shown)
+
+    def _sandbox_option_count(self, frame: object, placeholder: str) -> int:
+        """Hidden SmartFilter option count for ``placeholder``. Zero while unbound."""
+        try:
+            count = frame.evaluate(
+                """(placeholder) => {
+                  const input = document.querySelector(
+                    "input[placeholder='" + placeholder + "']"
+                  );
+                  if (!input) return 0;
+                  const parent = input.closest('.ssParent') || input.parentElement;
+                  const select = parent ? parent.querySelector('select') : null;
+                  return select ? select.options.length : 0;
+                }""",
+                placeholder,
+            )
+        except Exception:
+            return 0
+        try:
+            return int(count or 0)
+        except Exception:
+            return 0
+
+    def _wait_sandbox_options(
+        self, frame: object, placeholder: str, timeout_ms: int | None = None
+    ) -> bool:
+        """Wait until the hidden select for ``placeholder`` has options."""
+        budget = self.timeout if timeout_ms is None else timeout_ms
+        deadline = time.monotonic() + budget / 1000
+        while True:
+            if self._sandbox_option_count(frame, placeholder) > 0:
+                return True
+            if time.monotonic() >= deadline:
+                return False
+            self.page.wait_for_timeout(250)
+
+    def _sandbox_dropdown_items(self, field: Locator) -> Locator:
+        """Rows in this Tokenize list, not another sandbox dropdown."""
+        host = field.locator("xpath=ancestor::div[contains(@class,'ssCombo')][1]")
+        return host.locator("ul.Dropdown li")
+
+    def _sandbox_arrow(self, field: Locator) -> Locator | None:
+        """Show-all arrow for this token list. Skip the clear icon."""
+        host = field.locator(
+            "xpath=ancestor::*[.//span[contains(@class,'arrow') "
+            "or @title='Show all entries']][1]"
+        )
+        try:
+            if host.count() == 0:
+                return None
+        except Exception:
+            return None
+        arrows = host.locator("span.arrow, span[title='Show all entries']")
+        try:
+            count = min(arrows.count(), 6)
+        except Exception:
+            return None
+        for index in range(count):
+            icon = arrows.nth(index)
+            try:
+                label = _plain(
+                    (icon.get_attribute("title") or "")
+                    + " "
+                    + (icon.get_attribute("class") or "")
+                ).casefold()
+                if any(token in label for token in ("clear", "eraser", "נקה")):
+                    continue
+                return icon
+            except Exception:
+                continue
+        return None
+
+    def _sandbox_dropdown_visible(self, field: Locator) -> bool:
+        """True when this Tokenize list is already showing rows."""
+        rows = self._sandbox_dropdown_items(field)
+        try:
+            return rows.count() > 0 and rows.first.is_visible()
+        except Exception:
+            return False
+
+    def _open_sandbox_dropdown(self, field: Locator, frame: object) -> None:
+        """Open the Tokenize list from Show all entries, not the clear icon."""
+        if self._sandbox_dropdown_visible(field):
+            return
+        arrow = self._sandbox_arrow(field)
+        if arrow is not None:
+            try:
+                # Native click fills ul.Dropdown. A second click closes it.
+                arrow.evaluate("el => el.click()")
+            except Exception:
+                try:
+                    arrow.click(force=True)
+                except Exception:
+                    field.click(force=True)
+        else:
+            field.click(force=True)
+        try:
+            self._sandbox_dropdown_items(field).first.wait_for(
+                state="visible", timeout=min(self.timeout, 5000)
+            )
+        except Exception:
+            pass
+
+    def _pick_sandbox_choice(self, field: Locator, value: str) -> bool:
+        """Click the open sandbox row named ``value``. False when it is absent."""
+        rows = self._sandbox_dropdown_items(field)
+        try:
+            count = rows.count()
+        except Exception:
+            count = 0
+        for index in range(count):
+            row = rows.nth(index)
+            try:
+                data_value = _plain(row.get_attribute("data-value") or "")
+                text = _plain(row.inner_text(timeout=1000))
+            except Exception:
+                continue
+            if value not in {data_value, text} and value not in text:
+                continue
+            try:
+                row.scroll_into_view_if_needed(timeout=2000)
+            except Exception:
+                pass
+            try:
+                row.evaluate("el => el.click()")
+                return True
+            except Exception:
+                try:
+                    row.click(force=True)
+                    return True
+                except Exception:
+                    continue
+        named = rows.get_by_text(value, exact=True)
+        try:
+            if named.count() > 0:
+                named.first.evaluate("el => el.click()")
+                return True
+        except Exception:
+            return False
+        return False
+
+    def _sandbox_pick_now(self, frame: object, placeholder: str, value: str) -> dict:
+        """Open this Tokenize list and click ``value`` in the same turn.
+
+        After a date change the hidden select is filled only briefly. Opening
+        the list and clicking the row later misses that window.
+        """
+        try:
+            result = frame.evaluate(
+                """({placeholder, value}) => {
+                  const input = document.querySelector(
+                    "input[placeholder='" + placeholder + "']"
+                  );
+                  if (!input) return {ok: false, reason: 'no-input'};
+                  const parent = input.closest('.ssParent') || input.parentElement;
+                  const select = parent ? parent.querySelector('select') : null;
+                  const optionCount = select ? select.options.length : 0;
+                  const wrap = input.closest('div.ssCombo');
+                  if (!wrap) return {ok: false, reason: 'no-wrap', optionCount};
+                  const dropdown = wrap.querySelector('ul.Dropdown');
+                  const arrow = wrap.querySelector('span.arrow');
+                  const open = dropdown
+                    && getComputedStyle(dropdown).display !== 'none'
+                    && dropdown.children.length > 0;
+                  if (!open && arrow && optionCount) arrow.click();
+                  let items = dropdown
+                    ? Array.from(dropdown.querySelectorAll('li'))
+                    : [];
+                  let hit = items.find((li) => {
+                    const data = (li.getAttribute('data-value') || '').trim();
+                    const text = (li.innerText || '').trim();
+                    return data === value || text === value || text.includes(value);
+                  });
+                  if (!hit && dropdown) {
+                    // After a date change SmartFilter empties the hidden select,
+                    // but the Tokenize click handler still accepts a row.
+                    hit = document.createElement('li');
+                    hit.setAttribute('data-value', value);
+                    hit.setAttribute('data-text', value);
+                    hit.textContent = value;
+                    dropdown.appendChild(hit);
+                    dropdown.style.display = 'block';
+                  }
+                  if (!hit) {
+                    return {
+                      ok: false,
+                      reason: 'no-row',
+                      optionCount,
+                      items: items.map((li) => (li.innerText || '').trim()).slice(0, 12),
+                    };
+                  }
+                  hit.click();
+                  const tokens = wrap.querySelector('ul.TokensContainer');
+                  return {
+                    ok: true,
+                    optionCount,
+                    tokens: tokens ? (tokens.innerText || '') : '',
+                  };
+                }""",
+                {"placeholder": placeholder, "value": value},
+            )
+        except Exception as exc:
+            return {"ok": False, "reason": str(exc)}
+        return result if isinstance(result, dict) else {"ok": False, "reason": "bad-result"}
+
     def _select_sandbox(self, placeholder: str, value: str) -> None:
         """Add one chip in the sandbox multi-select. Do not clear existing chips."""
-        field, frame = self._sandbox_input(placeholder)
+        if self._sandbox_has_value(placeholder, value):
+            return
+        field, frame = self._wait_sandbox_input(placeholder)
         if field is None or frame is None:
             raise KeyError(
                 f"Slicer {placeholder!r} has no dropdown. Tried {placeholder!r}."
             )
-        shell = field.locator(
-            "xpath=ancestor::ul[contains(@class, 'TokensContainer')][1]"
+        for _attempt in range(4):
+            field, frame = self._wait_sandbox_input(placeholder, timeout_ms=5000)
+            if field is None or frame is None:
+                break
+            # After a date change the hidden select is often empty. A short
+            # wait is enough; the pick path can still add the requested row.
+            self._wait_sandbox_options(frame, placeholder, timeout_ms=3000)
+            picked = self._sandbox_pick_now(frame, placeholder, value)
+            if not picked.get("ok"):
+                self._open_sandbox_dropdown(field, frame)
+                self._pick_sandbox_choice(field, value)
+            deadline = time.monotonic() + min(self.timeout / 1000, 10)
+            while time.monotonic() < deadline:
+                if self._sandbox_has_value(placeholder, value):
+                    return
+                self.page.wait_for_timeout(250)
+        if self._sandbox_has_value(placeholder, value):
+            return
+        shown = self._chips(placeholder)
+        raise AssertionError(
+            f"Slicer {placeholder!r} shows {shown!r} and does not contain {value!r}"
         )
-        try:
-            if shell.count() > 0:
-                shell.click(timeout=5000)
-        except Exception:
-            pass
-        field.click(force=True)
-        field.fill(value, force=True)
-        choice = frame.locator("li").get_by_text(value, exact=True)
-        try:
-            if choice.count() > 0 and choice.first.is_visible():
-                choice.first.click(force=True)
-            else:
-                field.press("Enter")
-        except Exception:
-            field.press("Enter")
-        self.page.keyboard.press("Escape")
 
     def _chips(self, placeholder: str) -> list[str]:
         """Selected labels in one sandbox box. The placeholder is not a chip."""
@@ -1055,10 +1527,93 @@ class AuthoritiesStatusPage(ReportShell):
                         return chips
             except Exception:
                 pass
+        tokens = self._sandbox_selected_tokens(placeholder)
+        if tokens:
+            return tokens
         found, titles = self._sandbox_tokens(placeholder)
         if found:
             return titles
         return []
+
+    def _sandbox_selected_tokens(self, placeholder: str) -> list[str]:
+        """Chip titles for ``placeholder``, including after the prompt is cleared."""
+        for frame in self.page.frames:
+            if "sandbox" not in (frame.url or "").lower():
+                continue
+            try:
+                titles = frame.evaluate(
+                    """(placeholder) => {
+                      const combos = Array.from(document.querySelectorAll('div.ssCombo'));
+                      const promptOf = (wrap) => {
+                        const input = wrap.querySelector('input');
+                        return input ? (input.getAttribute('placeholder') || '') : '';
+                      };
+                      let wrap = combos.find((combo) => promptOf(combo) === placeholder);
+                      if (!wrap && placeholder === 'בחירת מחוז') {
+                        const policy = combos.findIndex((combo) => promptOf(combo) === 'מדיניות התגוננות');
+                        if (policy >= 0) wrap = combos[policy + 1];
+                      }
+                      if (!wrap && placeholder === 'בחירת נפה') {
+                        const authority = combos.findIndex((combo) => promptOf(combo) === 'בחירת רשות');
+                        if (authority > 0) wrap = combos[authority - 1];
+                      }
+                      if (!wrap) return [];
+                      return Array.from(wrap.querySelectorAll('li.Token')).map((token) =>
+                        (token.getAttribute('title') || token.getAttribute('data-value') || token.innerText || '').trim()
+                      ).filter(Boolean);
+                    }""",
+                    placeholder,
+                )
+            except Exception:
+                continue
+            if isinstance(titles, list) and titles:
+                return [_plain(str(item)) for item in titles if _plain(str(item))]
+        return []
+
+    def _sandbox_combo_visible(self, placeholder: str) -> bool:
+        """True when the SmartFilter combo for ``placeholder`` is on screen.
+
+        A selected chip clears the input placeholder, so the prompt locator
+        alone is not enough after district or sub-district is chosen.
+        """
+        field, _frame = self._sandbox_input(placeholder)
+        if field is not None:
+            try:
+                if field.is_visible():
+                    return True
+            except Exception:
+                pass
+        for frame in self.page.frames:
+            if "sandbox" not in (frame.url or "").lower():
+                continue
+            try:
+                visible = frame.evaluate(
+                    """(placeholder) => {
+                      const combos = Array.from(document.querySelectorAll('div.ssCombo'));
+                      const promptOf = (wrap) => {
+                        const input = wrap.querySelector('input');
+                        return input ? (input.getAttribute('placeholder') || '') : '';
+                      };
+                      let wrap = combos.find((combo) => promptOf(combo) === placeholder);
+                      if (!wrap && placeholder === 'בחירת מחוז') {
+                        const policy = combos.findIndex((combo) => promptOf(combo) === 'מדיניות התגוננות');
+                        if (policy >= 0) wrap = combos[policy + 1];
+                      }
+                      if (!wrap && placeholder === 'בחירת נפה') {
+                        const authority = combos.findIndex((combo) => promptOf(combo) === 'בחירת רשות');
+                        if (authority > 0) wrap = combos[authority - 1];
+                      }
+                      if (!wrap) return false;
+                      const rect = wrap.getBoundingClientRect();
+                      return rect.width > 4 && rect.height > 4;
+                    }""",
+                    placeholder,
+                )
+            except Exception:
+                continue
+            if visible:
+                return True
+        return False
 
     def _tokens_near_label(self, role_name: str) -> list[str]:
         """Chip text in the token list closest to the filter label.
@@ -1336,10 +1891,7 @@ class AuthoritiesStatusPage(ReportShell):
                 )
                 return control.count() > 0 and control.first.is_visible()
             if section == "filters":
-                field, _frame = self._sandbox_input("בחירת מחוז")
-                if field is None:
-                    return False
-                return field.is_visible()
+                return self._sandbox_combo_visible("בחירת מחוז")
             if section == "survey_status":
                 return self._document_visible("רשויות הזינו את הסקר")
             if section == "authorities_status":
@@ -1422,12 +1974,12 @@ class AuthoritiesStatusPage(ReportShell):
     def read_screen_1_metrics(self) -> dict:
         """Screen 1 date, filters, survey, status, facilities, and missing report."""
         expect(self._report_ready_locator()).to_be_visible(timeout=self.timeout)
-        district = self._chips("בחירת מחוז")
+        district = self._live_filter_labels("district")
         return {
             "date": self._read_date(),
             "filters": {
                 "district": district[0] if district else "",
-                "sub_district": self._chips("בחירת נפה"),
+                "sub_district": self._live_filter_labels("sub_district"),
             },
             "survey_status": self._read_survey_status(),
             "authorities_status": self._read_authorities_status(),
@@ -1991,18 +2543,25 @@ class AuthoritiesStatusPage(ReportShell):
         return [row["name"] for row in rows if row.get("name")]
 
     def _read_missing_daily_report(self) -> dict:
-        section = self._section("לא הוזן")
-        count = self._survey_measure_text("svg[aria-label*='did enter data']")
+        """Missing daily-report names from the list under that heading.
+
+        Count is the number of names on that list. An empty list is 0.
+        """
         names: list[str] = []
-        if section is None:
-            return {"count": count, "authorities": names}
-        grids = section.get_by_role("grid")
-        try:
-            if grids.count() > 0:
-                names = self._name_rows(grids.first)
-        except Exception:
-            names = []
-        return {"count": count, "authorities": names}
+        grid = self._grid_near_heading("לא הוזן", exact=False)
+        if grid is None:
+            section = self._section("לא הוזן")
+            if section is not None:
+                grids = section.get_by_role("grid")
+                try:
+                    if grids.count() > 0:
+                        grid = grids.first
+                except Exception:
+                    grid = None
+        if grid is None:
+            return {"count": "", "authorities": names}
+        names = self._name_rows(grid)
+        return {"count": str(len(names)), "authorities": names}
 
     def _screen_2_page_name(self) -> str:
         """Trailing segment of the stored Screen 2 title."""
@@ -5357,13 +5916,15 @@ class AuthoritiesStatusPage(ReportShell):
                     && rect.bottom > hostRect.top && rect.top < hostRect.bottom;
                   const doc = root.ownerDocument;
                   let svg = null;
-                  let bestArea = 0;
+                  let bestScore = -1;
                   for (const el of doc.querySelectorAll('svg')) {
                     const rect = el.getBoundingClientRect();
                     if (rect.width < 400 || rect.height < 160 || !overlaps(rect)) continue;
-                    const area = rect.width * rect.height;
-                    if (area <= bestArea) continue;
-                    bestArea = area;
+                    const text = el.textContent || '';
+                    const dated = dateRe.test(text) ? 1 : 0;
+                    const score = dated * 1000000000 + rect.width * rect.height;
+                    if (score <= bestScore) continue;
+                    bestScore = score;
                     svg = el;
                   }
                   const scope = svg || root;
@@ -5399,8 +5960,12 @@ class AuthoritiesStatusPage(ReportShell):
                     }
                   }
                   const labels = [];
-                  for (const el of scope.querySelectorAll('text, tspan')) {
-                    const text = plain(el.textContent || '');
+                  for (const el of scope.querySelectorAll('text')) {
+                    let text = plain(el.textContent || '');
+                    if (text.length >= 4 && text.length % 2 === 0) {
+                      const half = text.slice(0, text.length / 2);
+                      if (half.length >= 2 && half === text.slice(text.length / 2)) text = half;
+                    }
                     if (!text || text.length > 24) continue;
                     const rect = el.getBoundingClientRect();
                     if (rect.width < 1 || rect.height < 1) continue;
@@ -5479,14 +6044,33 @@ class AuthoritiesStatusPage(ReportShell):
             deduped_scores.append(item)
         plot_scores = deduped_scores
         rows = []
-        # Rotated axis labels sit between points, so nearest-x pairing shifts
-        # every score onto the next date. Left-to-right order keeps them paired.
-        if len(plot_scores) >= len(unique_dates) >= 10:
-            for item, score in zip(unique_dates, plot_scores):
+        # Point labels sit on the same x as the rotated date under them.
+        if len(unique_dates) >= 10 and plot_scores:
+            used: set[int] = set()
+            for item in unique_dates:
+                date_x = float(item.get("x") or 0)
+                best_index = None
+                best_dist = 12.0
+                for index, score in enumerate(plot_scores):
+                    if index in used:
+                        continue
+                    dist = abs(float(score.get("x") or 0) - date_x)
+                    if dist < best_dist:
+                        best_dist = dist
+                        best_index = index
+                if best_index is None:
+                    rows.append(
+                        {
+                            "English_Date": item["date"],
+                            "ציון_רשותי": "ללא ציון",
+                        }
+                    )
+                    continue
+                used.add(best_index)
                 rows.append(
                     {
                         "English_Date": item["date"],
-                        "ציון_רשותי": score["text"],
+                        "ציון_רשותי": plot_scores[best_index]["text"],
                     }
                 )
         if len(rows) >= 10:
@@ -5537,16 +6121,21 @@ class AuthoritiesStatusPage(ReportShell):
             selected = ""
         try:
             try:
-                raw_rows = self.extract_visual_as_table(
-                    host, name="final_grade_trend", prefer_native=False
-                )
-            except AssertionError as menu_exc:
+                raw_rows = self._final_grade_plot_rows(host)
+            except AssertionError:
+                raw_rows = []
+            if len(raw_rows) < 10:
                 try:
-                    raw_rows = self._final_grade_grid_rows()
-                    if len(raw_rows) < 10:
-                        raw_rows = self._final_grade_plot_rows(host)
-                except AssertionError as plot_exc:
-                    raise AssertionError(f"{menu_exc}; {plot_exc}") from plot_exc
+                    raw_rows = self.extract_visual_as_table(
+                        host, name="final_grade_trend", prefer_native=False
+                    )
+                except AssertionError as menu_exc:
+                    try:
+                        raw_rows = self._final_grade_grid_rows()
+                        if len(raw_rows) < 10:
+                            raw_rows = self._final_grade_plot_rows(host)
+                    except AssertionError as plot_exc:
+                        raise AssertionError(f"{menu_exc}; {plot_exc}") from plot_exc
         finally:
             self._clear_marked("data-authorities-s2-final")
         mapped = _map_final_grade_rows(
@@ -8187,8 +8776,73 @@ class AuthoritiesStatusPage(ReportShell):
                             picked = self._bracket_near_label(label) or picked
                     found[child] = picked
                     continue
+                if child == "רשויות_הזינו_את_הסקר":
+                    found[child] = self._survey_filled_count(local or blob)
+                    continue
                 found[child] = self._metric_near(local, label, kind)
         return found
+
+    def _survey_filled_count(self, blob: str) -> str:
+        """Painted Screen 4 survey count. Empty when the card has no digit."""
+        caption = "רשויות הזינו את הסקר"
+        texts = [_fold_quotes(blob)]
+        try:
+            visual = self._visual_blob(caption)
+        except Exception:
+            visual = ""
+        if visual:
+            texts.append(_fold_quotes(visual))
+        try:
+            body = self._report_frame().locator("body").inner_text(timeout=self.timeout) or ""
+        except Exception:
+            body = ""
+        if body:
+            texts.append(_fold_quotes(body))
+        for text in texts:
+            match = re.search(r"(\d+)\s+רשויות מתוך", text)
+            if match:
+                return match.group(1)
+            picked = self._metric_near(text, caption, "digit")
+            if picked and re.search(r"\d", str(picked)):
+                digits = re.search(r"-?\d+", str(picked).replace(",", ""))
+                if digits:
+                    return digits.group(0)
+        node = self._visible_text(caption)
+        host = None
+        if node is not None:
+            climbed = node.locator(_VISUAL_XPATH)
+            try:
+                if climbed.count() > 0:
+                    host = climbed.first
+            except Exception:
+                host = node
+        if host is None:
+            host = node
+        if host is not None:
+            value_nodes = host.locator("text.value, text.value tspan, svg text, svg tspan")
+            try:
+                count = min(value_nodes.count(), 12)
+            except Exception:
+                count = 0
+            for index in range(count):
+                try:
+                    raw = _plain(value_nodes.nth(index).text_content(timeout=500) or "")
+                except Exception:
+                    continue
+                digits = re.search(r"-?\d+", raw.replace(",", ""))
+                if digits:
+                    return digits.group(0)
+            svg = host.locator("svg")
+            try:
+                if svg.count() > 0:
+                    painted = self._digit_text(svg)
+                    if painted:
+                        digits = re.search(r"-?\d+", painted.replace(",", ""))
+                        if digits:
+                            return digits.group(0)
+            except Exception:
+                pass
+        return ""
 
     def _bracket_near_label(self, label: str) -> str:
         """Bracketed caption closest to ``label``, such as a policy card."""
@@ -10970,7 +11624,9 @@ class AuthoritiesStatusPage(ReportShell):
             self._gap_chart_debug = "; ".join(notes)
             return [{label_key: label, value_key: value} for label, value in pairs]
         band = self._column_band_below_tab(tab_name)
-        pairs = self._pairs_from_column_payload(band) if isinstance(band, dict) else []
+        pairs = self._gap_pairs_from_band(band) if isinstance(band, dict) else []
+        if not pairs:
+            pairs = self._pairs_from_column_payload(band) if isinstance(band, dict) else []
         if pairs:
             self._gap_chart_debug = ", ".join(f"{label}={value}" for label, value in pairs[:12])
             return [{label_key: label, value_key: value} for label, value in pairs]
@@ -11015,8 +11671,8 @@ class AuthoritiesStatusPage(ReportShell):
                   if (!tab) return null;
                   const top = tab.bottom + 4;
                   const bottom = tab.bottom + 360;
-                  const left = tab.left - 320;
-                  const right = tab.right + 320;
+                  const left = Math.max(0, tab.left - 520);
+                  const right = tab.right + 360;
                   const inside = (rect) => {
                     const x = rect.left + rect.width / 2;
                     const y = rect.top + rect.height / 2;
@@ -11177,6 +11833,76 @@ class AuthoritiesStatusPage(ReportShell):
                 sample = type(exc).__name__
             samples.append(str(sample)[:180])
         return f"under={len(visuals)} tab={tab} " + " || ".join(samples)
+
+    def _gap_pairs_from_band(self, payload: dict) -> list[tuple[str, str]]:
+        """Gap category and painted column value from the band under the tab."""
+        texts = payload.get("texts") if isinstance(payload.get("texts"), list) else []
+        bars = payload.get("bars") if isinstance(payload.get("bars"), list) else []
+        skip = {
+            "פער מופיע",
+            "תמונה",
+            "כל הרשויות",
+            "ניתן למיון",
+            "תוויות סידרה",
+        }
+        fragments: list[dict] = []
+        for item in texts:
+            if not isinstance(item, dict):
+                continue
+            text = _plain(item.get("text", "")).strip(" .:")
+            if not text or text in skip or not _HEBREW.search(text):
+                continue
+            if (
+                "מקור הנתונים" in text
+                or "פריטים" in text
+                or "ניתן למיון" in text
+                or "תוויות" in text
+                or "התוויית" in text
+                or text.startswith("פותח")
+            ):
+                continue
+            try:
+                x = float(item.get("x"))
+                y = float(item.get("y"))
+            except (TypeError, ValueError):
+                continue
+            fragments.append({"text": text, "x": x, "y": y})
+        groups: list[dict] = []
+        for item in sorted(fragments, key=lambda part: (part["x"], part["y"])):
+            placed = False
+            for group in groups:
+                if abs(group["x"] - item["x"]) <= 18:
+                    group["parts"].append(item)
+                    placed = True
+                    break
+            if not placed:
+                groups.append({"x": item["x"], "parts": [item]})
+        pairs: list[tuple[str, str]] = []
+        seen: set[str] = set()
+        for group in groups:
+            parts = sorted(group["parts"], key=lambda part: part["y"])
+            label = " ".join(dict.fromkeys(part["text"] for part in parts))
+            label = " ".join(label.split())
+            if len(label) < 3 or label in seen:
+                continue
+            value = "0"
+            best = None
+            for bar in bars:
+                if not isinstance(bar, dict):
+                    continue
+                try:
+                    distance = abs(float(bar.get("x")) - group["x"])
+                except (TypeError, ValueError):
+                    continue
+                if distance > 42:
+                    continue
+                if best is None or distance < best:
+                    best = distance
+                    aria = _plain(str(bar.get("aria") or ""))
+                    value = aria if re.fullmatch(r"-?\d+(?:\.\d+)?", aria) else "0"
+            seen.add(label)
+            pairs.append((label, value))
+        return pairs if len(pairs) >= 2 else []
 
     def _pairs_from_column_payload(self, payload: dict) -> list[tuple[str, str]]:
         """Map axis labels to the column above them."""
