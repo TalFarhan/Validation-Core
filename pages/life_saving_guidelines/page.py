@@ -16,8 +16,7 @@ class LifeSavingGuidelinesPage(ReportShell):
 
     def __init__(self, page: Page):
         super().__init__(page)
-        self.url = settings.LOGIN_URL or settings.DASHBOARD_URL
-
+        self.url = settings.PORTAL_CATALOG_URL
     def _report_ready_locator(self):
         # Temporary: use the catalog search term as an exact-text ready visual
         # until the real landing title is confirmed from a live run.

@@ -498,6 +498,7 @@ def browser_context(video_run_dir):
 
         context = browser.new_context(**context_options)
         context.set_default_timeout(settings.DEFAULT_TIMEOUT)
+        context.set_default_navigation_timeout(settings.LOAD_TIMEOUT_MS)
 
         yield context
 

@@ -1,0 +1,130 @@
+dashboard:
+  screen_1_national_status:
+    title: 'כשירויות חילוץ במרחב האזרחי - תמ"צ כללי'
+    view_code: "02"
+    tags: [screen_1]
+    filters:
+      district:
+        label: "בחר/י מחוז"
+        value: "מחוז דרום"
+      sub_district:
+        label: "בחר/י נפה"
+        value: "נפת הבשור"
+      authority:
+        label: "בחר/י רשות"
+        value: null
+      unit:
+        label: "בחר/י יחידה"
+        value: null
+
+    card_titles:
+      total_units: "סך הכל מחלצים"
+      saar_units: 'מחלצי סע"ר'
+      units_02: "מחלצי 02"
+
+    summary_cards:
+      total_units: 27
+      saar_units: 0
+      units_02: 27
+
+    tabs:
+      saar:
+        label: 'סע"ר'
+        has_table: false
+        active_units_planned: 0
+        units_breakdown:
+          authority: 0
+          ministerial: 0
+        note: 'בכ- 100% מהרשויות אין יחידת סער'
+        avg_readiness_score_planned_year: 50
+        captions:
+          active_units_planned: "יחידות פעילות"
+          authority: "רשותיות"
+          ministerial: "ממשלתיות"
+          avg_readiness_score_planned_year: "ציון כשירות ממוצע"
+        chart:
+          units_readiness:
+            ready: null
+            not_ready: null
+
+      mihaletz_02:
+        label: "מחלץ 02"
+        has_table: true
+        active_units_planned:
+          value: 1
+          breakdown_text: "1 רשותיות | 0 ממשלתיות | 0 צבאית"
+          note_text: "בכ- 0% מהרשויות אין יחידת מחלץ"
+        avg_readiness_score_valid: 0
+        captions:
+          value: "יחידות פעילות"
+          avg_readiness_score_valid: "ציון כשירות ממוצע"
+        chart:
+          units_readiness:
+            total_label: 1
+            percentage: "100%"
+            ready: null
+            not_ready: null
+        table:
+          columns:
+            district: "מחוז"
+            sub_district: "נפה"
+            authority: "רשות"
+            unit: "יחידה"
+            establishment_year: "שנת הקמה"
+            unit_size: "גודל היחידה"
+            current_year_event: "מופע שנה נוכחית"
+            execution_status: "סטטוס ביצוע"
+            next_year_event: "מופע שנה הבאה"
+            score: "ציון"
+          rows:
+            - district: "מחוז דרום"
+              sub_district: "נפת הבשור"
+              authority: "אשכול"
+              unit: "מועצה אזורית אשכול"
+              establishment_year: 2024
+              unit_size: 27
+              current_year_event: "טרם בוצע מופע"
+              execution_status: "X"
+              next_year_event: "ביקורת חטיבה"
+              score: null
+          views:
+            drilldown:
+              kind: composed_path
+              path_field: next_year_event_path
+              parts:
+                - next_year_event
+                - unit
+                - authority
+                - sub_district
+                - district
+              join: ", "
+              overrides:
+                unit_size: "X"
+            total:
+              kind: summary
+              label: "סך הכל"
+              aggregate: copy_when_single
+              overrides:
+                unit_size: "X"
+
+    event_breakdown:
+      graph_1_2026:
+        year: 2026
+        legend:
+          - "הכשרה"
+          - "ביקורת חטיבה"
+          - "אימון חטיבה/גדוד"
+        percentage: 100.0
+        representation_table:
+          - event: "אימון רענון חטיבה/גדוד"
+            percentage: 1
+      graph_2_2027:
+        year: 2027
+        legend:
+          - "ביקורת חטיבה"
+          - "אימון חטיבה/גדוד"
+          - "לא ידוע"
+        percentage: 100.0
+        representation_table:
+          - event: "ביקורת חטיבה"
+            percentage: 1

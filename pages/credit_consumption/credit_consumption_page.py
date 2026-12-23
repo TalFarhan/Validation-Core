@@ -17,6 +17,7 @@ from config.settings import settings
 from core.components.kpi import KPI
 from core.components.slicer import Slicer, SlicerDefinition
 from core.portal.page import ReportShell
+from reports.test_run_report import get_current_report
 
 _POPUP_CLOSE_NAME = re.compile(r"Close|סגור|סגירה|Dismiss|×|✕|^X$", re.I)
 _VISUAL_CONTAINER = (
@@ -38,6 +39,11 @@ _WEEKDAYS = {"ראשון", "שני", "שלישי", "רביעי", "חמישי", "
 _DATE_TOKEN = re.compile(r"\d{1,2}/\d{1,2}/\d{4}")
 _NUMBER_TOKEN = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
 _DEFAULT_FILTER = "הכל"
+_EXPORT_NAV_LABEL = "לייצוא נתונים"
+_EXPORT_NAV_ROLES = ("button", "tab", "link", "option", "menuitem")
+_PERIOD_FILTER_IDS = frozenset({"time_range", "period"})
+_PERIOD_ROLE_NAMES = ("PeriodName", "תקופה")
+_SUMMARY_NAV_TOKEN = "תמ״צ"
 
 
 def _plain_cell(raw: str) -> str:
@@ -90,6 +96,7 @@ class CreditConsumptionPage(ReportShell):
         SlicerDefinition(id="guidelines_area", role_name="אזור הנחיות", kind="dropdown"),
         SlicerDefinition(id="district", role_name="מחוז", kind="dropdown"),
         SlicerDefinition(id="sub_district", role_name="נפה", kind="dropdown"),
+        # Period slicers are resolved at select time: PeriodName or תקופה.
         SlicerDefinition(id="time_range", role_name="תקופה", kind="dropdown"),
         SlicerDefinition(id="period", role_name="תקופה", kind="dropdown"),
         SlicerDefinition(id="sector", role_name="מגזר", kind="dropdown"),
@@ -137,13 +144,10 @@ class CreditConsumptionPage(ReportShell):
     )
 
     _METRIC_NAMES = {
-        "expense_amount": ("סכום הוצאה", "Expense amount"),
+        "expense_amount": ("סכום הוצאות", "Expense amount"),
         "transactions_count": ("מספר עסקאות", "Transactions count"),
     }
-    _VIZ_NAMES = {
-        "line": ("גרף קו", "Line"),
-        "bar": ("גרף עמודות", "Bar"),
-    }
+    _TRENDS_TITLE = "סכום הוצאות לפי יום בשבוע"
     _EXPORT_HEADERS = {
         "transaction_date": ("תאריך עסקה", "תאריך", "Transaction date"),
         "authority_name": ("שם רשות", "רשות", "Authority"),
@@ -157,7 +161,7 @@ class CreditConsumptionPage(ReportShell):
 
     def __init__(self, page: Page):
         super().__init__(page)
-        self.url = settings.LOGIN_URL or settings.DASHBOARD_URL
+        self.url = settings.DASHBOARD_URL
         self.timeout = 120_000
         page.set_default_navigation_timeout(self.timeout)
         page.set_default_timeout(self.timeout)
@@ -206,28 +210,124 @@ class CreditConsumptionPage(ReportShell):
             return False
 
     def open_export_page(self) -> None:
-        """Switch to the data-export page through a bilingual page-rail control."""
+        """Open Screen 2 from the export nav item, not the first rail control.
+
+        Several summary controls share the accessible name ניווט בין עמודים
+        (the תמ״צ buttons come first). The click target is the control whose
+        label, text, title, or aria-label is לייצוא נתונים, or the nav item
+        that leads to the export title.
+        """
         if self.export_page_is_open():
             self._on_export_page = True
             return
         frame = self._report_frame()
-        he = self._PAGE_NAV_HE
-        en = self._PAGE_NAV_EN
-        nav = (
-            frame.get_by_role("link", name=he)
-            .or_(frame.get_by_role("button", name=he))
-            .or_(frame.get_by_label(he, exact=False))
-            .or_(frame.get_by_role("link", name=en))
-            .or_(frame.get_by_role("button", name=en))
-            .or_(frame.get_by_label(en, exact=False))
-        )
-        visible = nav.filter(visible=True)
-        expect(visible.first).to_be_visible(timeout=self.timeout)
-        visible.first.click(force=True)
+        target = self._find_export_nav(frame)
+        if target is None:
+            target = self._export_nav_locator()
+            expect(target.first).to_be_visible(timeout=self.timeout)
+            target = self._find_export_nav(frame) or target.first
+        else:
+            expect(target).to_be_visible(timeout=self.timeout)
+        target.click(force=True)
         expect(self._iframe_phrase_locator(self.SCREEN_2_TITLE)).to_be_visible(
             timeout=self.timeout
         )
         self._on_export_page = True
+
+    def _fold_label(self, raw: str) -> str:
+        """Strip bidi marks and collapse whitespace. Gershayim fold to quotes."""
+        text = raw or ""
+        for mark in _BIDI_MARKS:
+            text = text.replace(mark, "")
+        text = text.replace("\u05f4", '"').replace("\u05f3", "'")
+        return " ".join(text.split())
+
+    def _control_labels(self, node: Locator) -> list[str]:
+        """aria-label, title, and inner text for one control, in that order."""
+        try:
+            raw = node.evaluate(
+                """(el) => [
+                    el.getAttribute('aria-label') || '',
+                    el.getAttribute('title') || '',
+                    el.innerText || ''
+                ]"""
+            )
+        except Error:
+            return []
+        labels: list[str] = []
+        for value in raw or []:
+            folded = self._fold_label(value or "")
+            if folded:
+                labels.append(folded)
+        return labels
+
+    def _labels_are_export_nav(self, labels: list[str]) -> bool:
+        """True when one of this control's own names is the export page.
+
+        A rail container whose text lists תמ״צ and לייצוא נתונים together is
+        not the export item. Each name is checked on its own.
+        """
+        export_needles = (
+            self._fold_label(_EXPORT_NAV_LABEL),
+            self._fold_label(self.SCREEN_2_TITLE),
+        )
+        summary = self._fold_label(_SUMMARY_NAV_TOKEN)
+        export_short = export_needles[0]
+        for label in labels:
+            if not any(needle in label for needle in export_needles):
+                continue
+            if summary in label and export_short in label:
+                continue
+            return True
+        return False
+
+    def _find_export_nav(self, frame) -> Locator | None:
+        """Visible button, tab, link, option, or menu item for the export page."""
+        for role in _EXPORT_NAV_ROLES:
+            try:
+                nodes = frame.get_by_role(role).filter(visible=True)
+                count = min(nodes.count(), 80)
+            except Error:
+                continue
+            for index in range(count):
+                node = nodes.nth(index)
+                try:
+                    labels = self._control_labels(node)
+                except Error:
+                    continue
+                if self._labels_are_export_nav(labels):
+                    return node
+        return None
+
+    def _export_nav_locator(self) -> Locator:
+        """Export-page control by label, text, title, or aria-label.
+
+        This locator does not match a control named only ניווט בין עמודים.
+        """
+        frame = self._report_frame()
+        label = _EXPORT_NAV_LABEL
+        title = self.SCREEN_2_TITLE
+        named = frame.get_by_role("button", name=label)
+        for role in ("tab", "link", "option", "menuitem"):
+            named = named.or_(frame.get_by_role(role, name=label))
+        for role in ("button", "tab", "link", "option"):
+            named = named.or_(frame.get_by_role(role, name=title))
+        return (
+            named.or_(frame.get_by_label(label, exact=False))
+            .or_(frame.get_by_label(title, exact=False))
+            .or_(frame.get_by_title(label, exact=False))
+            .or_(frame.get_by_title(title, exact=False))
+            .or_(frame.get_by_text(label, exact=True))
+            .or_(frame.get_by_text(title, exact=True))
+            .or_(
+                frame.locator(
+                    "[aria-label*='לייצוא נתונים'], [title*='לייצוא נתונים'], "
+                    "[aria-label*='צריכת אשראי - ייצוא נתונים'], "
+                    "[title*='צריכת אשראי - ייצוא נתונים']"
+                )
+            )
+            .filter(visible=True)
+        )
 
     def apply_filters(self, filters: dict[str, str]) -> None:
         """Apply YAML active_filters. Values of הכל are the default and are skipped."""
@@ -238,6 +338,9 @@ class CreditConsumptionPage(ReportShell):
                 continue
             if slicer_id not in {item.id for item in self._SLICER_DEFINITIONS}:
                 continue
+            if slicer_id in _PERIOD_FILTER_IDS:
+                self._select_period(str(value))
+                continue
             self._slicer.select(slicer_id, str(value))
         start = filters.get("start_date")
         end = filters.get("end_date")
@@ -245,6 +348,278 @@ class CreditConsumptionPage(ReportShell):
             self._fill_input("תאריך התחלה", "Start date", str(start))
             self._fill_input("תאריך סיום", "End date", str(end))
         expect(self._report_ready_locator()).to_be_visible(timeout=self.timeout)
+
+    def _period_name_locator(self, name: str, *, kind: str) -> Locator:
+        """Combobox or label for one period accessible name."""
+        frame = self.dashboard
+        if kind == "combobox":
+            return frame.get_by_role("combobox", name=name, exact=True)
+        return frame.get_by_label(name, exact=True)
+
+    def _visible_period_control(self) -> Locator | None:
+        """Visible period slicer named PeriodName, else the one named תקופה."""
+        for kind in ("combobox", "label"):
+            for name in _PERIOD_ROLE_NAMES:
+                candidate = self._period_name_locator(name, kind=kind).filter(
+                    visible=True
+                )
+                try:
+                    if candidate.count() > 0:
+                        return candidate.first
+                except Error:
+                    continue
+        return None
+
+    def _period_dropdown(self) -> Locator:
+        """Union of PeriodName and תקופה comboboxes and labels."""
+        locator = None
+        for kind in ("combobox", "label"):
+            for name in _PERIOD_ROLE_NAMES:
+                candidate = self._period_name_locator(name, kind=kind)
+                locator = candidate if locator is None else locator.or_(candidate)
+        return locator.filter(visible=True)
+
+    def _silence_visual_header(self, control: Locator) -> None:
+        """Keep the visual header from taking the click meant for the dropdown."""
+        try:
+            control.evaluate(
+                """(el) => {
+                    let node = el;
+                    for (let depth = 0; depth < 10 && node; depth += 1) {
+                        node.querySelectorAll('[role="toolbar"]').forEach((bar) => {
+                            bar.style.pointerEvents = 'none';
+                        });
+                        node = node.parentElement;
+                    }
+                }"""
+            )
+        except Error:
+            pass
+
+    def _click_period_control(self, control: Locator) -> None:
+        """Click the dropdown arrow inside the PeriodName or תקופה combobox."""
+        control.scroll_into_view_if_needed()
+        self._silence_visual_header(control)
+        chevron = control.locator("i.dropdown-chevron")
+        try:
+            if chevron.count() > 0 and chevron.first.is_visible(timeout=500):
+                chevron.first.click(force=True)
+                return
+        except Error:
+            pass
+        control.click(force=True)
+
+    def _period_popup(self, control: Locator) -> Locator | None:
+        """Popup named by the combobox aria-controls id, once the list is open."""
+        try:
+            popup_id = control.get_attribute("aria-controls") or ""
+        except Error:
+            popup_id = ""
+        if not popup_id:
+            return None
+        return self.dashboard.locator(f"#{popup_id}")
+
+    def _period_expanded(self, control: Locator) -> bool:
+        try:
+            return (control.get_attribute("aria-expanded") or "").lower() == "true"
+        except Error:
+            return False
+
+    def _period_restatement(self, control: Locator) -> str:
+        try:
+            text = control.locator(".slicer-restatement").inner_text(timeout=1_000)
+        except Error:
+            text = ""
+        return self._fold_label(text)
+
+    def _open_period_menu(self, control: Locator) -> Locator:
+        """Open the period list once. A second click on the arrow closes it."""
+        if not self._period_expanded(control):
+            self._click_period_control(control)
+        popup = self._period_popup(control)
+        if popup is None:
+            raise AssertionError("Period combobox has no dropdown popup")
+        expect(popup).to_be_visible(timeout=self.timeout)
+        return popup
+
+    def _close_period_menu(self, control: Locator) -> None:
+        """Close the list from the combobox. Page Escape does not reach it."""
+        self._restore_visual_header(control)
+        if self._period_expanded(control):
+            self._click_period_control(control)
+        try:
+            control.press("Escape")
+        except Error:
+            pass
+
+    def _restore_visual_header(self, control: Locator) -> None:
+        """Undo the pointer-events block used while opening the dropdown."""
+        try:
+            control.evaluate(
+                """(el) => {
+                    let node = el;
+                    for (let depth = 0; depth < 10 && node; depth += 1) {
+                        node.querySelectorAll('[role="toolbar"]').forEach((bar) => {
+                            bar.style.pointerEvents = '';
+                        });
+                        node = node.parentElement;
+                    }
+                }"""
+            )
+        except Error:
+            pass
+
+    def _option_title(self, option: Locator) -> str:
+        try:
+            title = option.get_attribute("title") or ""
+            if not title:
+                title = option.inner_text(timeout=500)
+        except Error:
+            title = ""
+        return self._fold_label(title)
+
+    def _option_checked(self, option: Locator) -> bool:
+        """Checked state is on the row or on the checkbox inside it."""
+        try:
+            if (option.get_attribute("aria-checked") or "").lower() == "true":
+                return True
+            return option.locator("[aria-checked='true']").count() > 0
+        except Error:
+            return False
+
+    def _click_option(self, option: Locator) -> None:
+        checkbox = option.locator(".slicerCheckbox")
+        try:
+            if checkbox.count() > 0 and checkbox.first.is_visible(timeout=500):
+                checkbox.first.click(force=True)
+                return
+        except Error:
+            pass
+        option.click(force=True)
+
+    def _clear_period_visual(self, control: Locator) -> None:
+        """Clear this slicer's header button before choosing one period."""
+        self._restore_visual_header(control)
+        try:
+            control.scroll_into_view_if_needed()
+            control.hover()
+        except Error:
+            pass
+        try:
+            found = control.evaluate(
+                """(el) => {
+                    let node = el;
+                    for (let depth = 0; depth < 12 && node; depth += 1) {
+                        const button = [...node.querySelectorAll('button')].find((item) => {
+                            const name = (
+                                item.getAttribute('aria-label')
+                                || item.getAttribute('title')
+                                || item.innerText
+                                || ''
+                            );
+                            return name.includes('נקה בחירות');
+                        });
+                        if (button) {
+                            button.setAttribute('data-period-clear', '1');
+                            return true;
+                        }
+                        node = node.parentElement;
+                    }
+                    return false;
+                }"""
+            )
+        except Error:
+            found = False
+        if not found:
+            return
+        button = self.dashboard.locator("[data-period-clear='1']")
+        try:
+            button.first.click(force=True)
+        except Error:
+            return
+
+    def _uncheck_other_periods(self, popup: Locator, value: str) -> None:
+        """Uncheck every visible period row other than ``value``.
+
+        The dropdown is multi-select. The checked flag lives on the inner
+        checkbox, so a row whose container has no aria-checked still counts.
+        """
+        folded = self._fold_label(value)
+        for _ in range(8):
+            options = popup.locator(".slicerItemContainer[role='option']")
+            try:
+                count = min(options.count(), 20)
+            except Error:
+                return
+            pending: Locator | None = None
+            for index in range(count):
+                option = options.nth(index)
+                title = self._option_title(option)
+                if not title or title == folded or title.startswith("בחר"):
+                    continue
+                if self._option_checked(option):
+                    pending = option
+                    break
+            if pending is None:
+                return
+            self._click_option(pending)
+
+    def _period_row(self, popup: Locator, value: str) -> Locator:
+        return popup.locator(f".slicerItemContainer[title='{value}']")
+
+    def _period_shows(self, dropdown: Locator, value: str) -> bool:
+        return self._period_restatement(dropdown) == self._fold_label(value)
+
+    def _select_period(self, value: str) -> None:
+        """Select one period on the slicer named PeriodName or תקופה.
+
+        The open list is virtualized, so the row is reached through the
+        popup search box. A different checked row is cleared first.
+        """
+        dropdown = self._period_dropdown()
+        expect(dropdown.first).to_be_visible(timeout=self.timeout)
+        control = self._visible_period_control() or dropdown.first
+        if not self._period_shows(control, value):
+            self._slicer_settle("before_select")
+            self._clear_period_visual(control)
+            popup = self._open_period_menu(control)
+            self._uncheck_other_periods(popup, value)
+            if not self._period_expanded(control):
+                popup = self._open_period_menu(control)
+            search = popup.locator("input.searchInput")
+            expect(search).to_be_visible(timeout=self.timeout)
+            search.click()
+            search.fill("")
+            search.press_sequentially(value, delay=40)
+            row = self._period_row(popup, value).or_(
+                popup.locator(".slicerItemContainer").filter(has_text=value)
+            )
+            try:
+                expect(row.first).to_be_visible(timeout=8_000)
+            except AssertionError:
+                titles = popup.locator(".slicerItemContainer").evaluate_all(
+                    "els => els.map((el) => el.getAttribute('title'))"
+                )
+                raise AssertionError(
+                    f"Period {value!r} was not in the open list. visible={titles}"
+                ) from None
+            if not self._option_checked(row.first):
+                self._click_option(row.first)
+            self._close_period_menu(control)
+            self._slicer_settle("after_select")
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                if self._period_shows(control, value):
+                    break
+                self.page.wait_for_timeout(300)
+            if not self._period_shows(control, value):
+                actual = self._period_restatement(control)
+                raise AssertionError(
+                    f"Period restatement is {actual!r}, expected {value!r}"
+                )
+        report = get_current_report()
+        if report is not None:
+            report.log_filter("תקופה", value)
 
     def _fill_input(self, hebrew: str, english: str, value: str) -> None:
         """Fill a date field through a bilingual aria-label prefix."""
@@ -320,10 +695,76 @@ class CreditConsumptionPage(ReportShell):
 
     def set_visualization(self, kind: str) -> None:
         """Select line or bar for the Screen 1 trends visual."""
-        names = self._VIZ_NAMES[kind]
-        self._click_bilingual(*names)
+        self._click_chart_type(kind)
         self._active_visualization = kind
         self.page.wait_for_timeout(400)
+
+    def _click_chart_type(self, kind: str) -> None:
+        """Click the line or bar bookmark on the trends visual title row.
+
+        Those controls are image bookmarks in the report frame. The clickable
+        node is a link named ``סימניה . לחץ כאן כדי מעקב`` inside a
+        ``visualContainerGroup``. It has no accessible name ``גרף קו`` or
+        ``גרף עמודות``. On the title row of ``סכום הוצאות לפי יום בשבוע``
+        the right-hand group is the line chart and the group beside it is
+        the bar chart.
+        """
+        if kind not in ("line", "bar"):
+            raise KeyError(kind)
+        frame = self._report_frame()
+        title = (
+            frame.locator("h3.preTextWithEllipsis")
+            .filter(has_text=self._TRENDS_TITLE)
+            .filter(visible=True)
+        )
+        expect(title).to_have_count(1, timeout=self.timeout)
+        title_box = title.bounding_box()
+        if title_box is None:
+            raise AssertionError(f"{self._TRENDS_TITLE!r} title has no box")
+        groups = frame.locator(
+            ".visualContainerGroup:has([role='link'][aria-label^='סימניה'])"
+        )
+        hits: list[tuple[float, Locator]] = []
+        try:
+            count = groups.count()
+        except Error:
+            count = 0
+        for index in range(count):
+            group = groups.nth(index)
+            try:
+                box = group.bounding_box()
+            except Error:
+                box = None
+            if box is None or not self._on_trends_title_row(title_box, box):
+                continue
+            hits.append((box["x"], group))
+        hits.sort(key=lambda item: item[0])
+        if len(hits) < 2:
+            raise AssertionError(
+                f"{self._TRENDS_TITLE!r} title row has {len(hits)} chart bookmarks"
+            )
+        chosen = hits[-1][1] if kind == "line" else hits[-2][1]
+        link = chosen.locator(
+            "[role='link'][aria-label^='סימניה']:has(img)"
+        )
+        expect(link).to_have_count(1, timeout=self.timeout)
+        link.click(force=True)
+
+    def _on_trends_title_row(self, title_box: dict, group_box: dict) -> bool:
+        """True when a bookmark group sits on the trends visual title row."""
+        if group_box["width"] > 120 or group_box["height"] > 80:
+            return False
+        on_row = (
+            title_box["y"] - 16
+            <= group_box["y"]
+            <= title_box["y"] + title_box["height"] + 20
+        )
+        in_span = (
+            title_box["x"] - 8
+            <= group_box["x"]
+            <= title_box["x"] + title_box["width"] + 8
+        )
+        return on_row and in_span
 
     def _click_bilingual(self, hebrew: str, english: str) -> None:
         """Click a button, tab, or labeled control under either language."""

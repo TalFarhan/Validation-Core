@@ -718,3 +718,325 @@ The KPI revisions and the frame-body revision add no new violation. The detail-g
 revision edits only the report-agnostic grid choice inside `VisualTable` and the page's
 call into `read_rows`. Fleet smoke remains the contract gate for that edit. The
 satisfaction sub-tab revision adds no layer violation and no new gate.
+
+## Revision 2026-12-16 — three Hasbara sanity failures
+
+Where this revision disagrees with an earlier bullet, this revision wins.
+`.specify/feature.json` still points at `specs/072-yaml-sanity-suite`. That
+rescue plan is not edited. This input is the Public Inquiries suite.
+
+Out of the ten tests in
+`tests/sanity/public_inquiries_dashboard/test_data_validation.py`, two pass
+today (`test_hasbara_screen2_filters_match_golden`,
+`test_hasbara_screen4_filters_match_golden`) and eight fail from three causes.
+No screen-specific hack. `core/` is not edited. Measure numbers in the golden
+file stay as they are. This revision stops at the plan. Tasks and code wait
+for approval.
+
+### 1. Codebase and fixture audit
+
+| Path | Symbol | Role in the three failures |
+|------|--------|----------------------------|
+| `tests/sanity/public_inquiries_dashboard/test_data_validation.py` | `_apply_screen` | `page.open_screen`, then `screen["dashboard_info"]["date_range"]`. Screen 1 has no `dashboard_info`, so filters, KPI, and charts raise `KeyError` before any compare. |
+| same file | `_assert_date_and_filters` | Reads `screen["dashboard_info"]["date_range"]` again after the slicer checks. |
+| same file | `_assert_phrase` | Calls `phrase_is_visible` with the whole golden string. |
+| same file | `test_hasbara_screen1_kpi_match_golden` | After the date apply, indexes `screen["dashboard_info"]` for `title` and `data_source`. Those keys are absent on screen 1 today. |
+| same file | `test_hasbara_screen2_investigation_rows_match_golden` | Asserts `platforms_included` before `assert_rows`. The phrase miss stops the row compare. |
+| same file | `test_hasbara_screen4_feedback_rows_match_golden` | Same phrase gate before feedback rows. |
+| same file | `test_hasbara_screen3_filters_match_golden`, `test_hasbara_screen3_surveys_match_golden`, `test_hasbara_screen3_distributions_match_golden` | All three call `_apply_screen(..., "screen_3", ...)`. They die inside `open_screen` and never reach their `pytest.skip`. The filter and survey tests also assert `platforms_included` once the screen opens. |
+| `pages/public_inquiries/page.py` | `PublicInquiriesPage.open_screen` | Screen 3 goes through `_wait_for_report_settled` → `_wait_until_ready`. |
+| same file | `_wait_until_ready` | For `screen_3`, expects the title, then `_wait_for_survey_cards`. |
+| same file | `_wait_for_survey_cards`, `_expect_survey_metrics_settled`, `_SURVEY_SETTLED_JS` | All three regions must show a stable whole-node metric or the poll raises `AssertionError("Survey cards did not settle")`. One empty or spinning region fails the screen. |
+| same file | `_SURVEY_SECTIONS` | `phone_center` / `written_response` / `quality_control`. Quality aliases list `אחוז תקינות` before the card title `בקרת איכות`. The script picks the smallest matching heading. |
+| same file | `phrase_is_visible`, `_body_contains` | Exact text, then a trailing parenthetical strip, then split on ` - `. Comma-separated items are not items. |
+| same file | `read_satisfaction` | Calls `_wait_for_survey_cards` before charts as well as the summary. |
+| `data/hasbara/db_sanity.yaml` | `hasbara_dashboard.screen_1_written_response` | `date_range` sits on the screen root (line 3). No `dashboard_info`, no `title`, no `data_source`. `kpi_metrics` and `charts` stay. |
+| same file | `screen_2_written_response_investigation.dashboard_info` | Nested `date_range`. `platforms_included` is one comma-separated string. |
+| same file | `screen_3_satisfaction_feedback` | Regions match the page map (`phone_center`, `written_response`, `quality_control`) and already use `לא ידוע` and `אין מידע`. `platforms_included` is the same comma string. `service_reception` repeats `active_tab`; PyYAML keeps only `אופן מקצועי`. |
+| same file | `screen_4_feedback_investigation.dashboard_info` | Nested `date_range`. Same comma string for platforms. |
+| `tests/sanity/public_inquiries_dashboard/conftest.py` | `public_inquiries_dashboard` | Fixture only. Not edited. |
+| `core/` | — | Not edited. Hebrew, card titles, and the list rule stay on the page and in the YAML. |
+
+Not a cause of these eight failures: screen 2 and screen 4 filter tests, `apply_date_range`, the inquiries-widget settle, Show as a table, and the screen 4 comments-header gate.
+
+### 2. Proposed design
+
+#### Root cause 1 — Screen 1 metadata `KeyError`
+
+**Code changes**
+
+Add `_dashboard_info(screen) -> dict` in
+`tests/sanity/public_inquiries_dashboard/test_data_validation.py`.
+
+- Start from `screen["dashboard_info"]` when that value is a mapping. Otherwise start from `{}`.
+- When `date_range` is missing on that mapping and present on the screen root, copy the root value in.
+- When both exist, the nested value wins.
+- `_apply_screen` calls `page.open_screen`, then `page.apply_date_range` only when the resolved `date_range` is a non-empty string. A missing range does not raise.
+- `_assert_date_and_filters` compares `read_date_range()` only when a range was resolved. A missing range is unverified.
+- KPI, survey, investigation, and feedback tests read title, data source, and platforms through the same helper. A missing key is not asserted. A present key is asserted. Screen 1's KPI test no longer indexes a missing `dashboard_info`.
+
+**Genericity and backward compatibility**
+
+Every screen uses the helper. Screens 2–4 already nest `date_range`, so they still apply `01/10/2026 - 31/10/2026`. A future screen with only a root `date_range`, only a nested one, or neither, follows the same rule. No screen id is branched. `apply_date_range` itself is unchanged.
+
+**YAML**
+
+Normalize `screen_1_written_response` so it matches screens 2–4:
+
+```yaml
+screen_1_written_response:
+  dashboard_info:
+    title: "ניתוח פניות הסברה - תחקור פניות מענה כתוב"
+    date_range: "01/10/2026 - 31/10/2026"
+    data_source: "מענה כתוב דיגיטל 99"
+  kpi_metrics: # unchanged
+  charts: # unchanged
+```
+
+`title` and `data_source` are the strings already recorded for this screen in `data-model.md`. Implementation confirms both are visible on the open report before they are written. A phrase that is not on screen is omitted, and the helper skips that key. `kpi_metrics` and `charts` are not rewritten. The root `date_range` key is removed once the nested copy exists.
+
+#### Root cause 2 — Screen 3 survey cards fail before skip
+
+**Code changes**
+
+`open_screen("screen_3")` stays a navigation wait. `_wait_until_ready("screen_3")` expects `ניתוח משובי שביעות רצון` and returns. It does not call `_wait_for_survey_cards`. A missing screen title remains a timeout. The page-level spinner hide in `_wait_for_report_settled` stays.
+
+Survey settle moves to the summary read and becomes per region (`phone_center`, `written_response`, `quality_control`):
+
+| State | Meaning | Result |
+|-------|---------|--------|
+| `settled` | Two reads show the same metric: a grouped integer, an optional decimal, an optional `%`, `לא ידוע`, or `אין מידע`. Tooltip, `aria-hidden`, and empty boxes stay excluded. | Summary compare uses that text. |
+| `empty` | The section title is visible, no local spinner remains, and two reads find no metric. | Not a timeout. The golden compare fails later with the YAML path when the golden block has a value. |
+| `absent` | The section title is not visible. | Not a timeout. The existing `pytest.skip` in the survey and distribution tests can run. |
+| `loading` | The section title is visible and that card's own spinner is still visible at the deadline, or the metric is still changing. | `AssertionError("Survey cards did not settle")` when the summary is read. |
+
+The spinner that counts is inside the title's own visual and must not be an ancestor that also contains another survey title. A foreign spinner no longer resets every region.
+
+`quality_control` resolves `בקרת איכות` first. `אחוז תקינות` and `שיחות שנבדקו` are fallbacks only when the card title is absent, so a metric caption is not treated as the card heading.
+
+`read_satisfaction` chart sections (`message_reception`, `service_reception`, `leading_contact_channels`, `platforms_breakdown`) do not wait on the three survey cards. `surveys_summary` uses the per-region states. Distributions can skip or compare charts without the summary gate. The three screen 3 tests therefore reach the skip that is already written:
+
+- surveys: skip when `מוקד טלפוני` and `בקרת איכות` are both absent
+- distributions: skip when none of the four chart titles are rendered
+- filters: no card requirement
+
+**Genericity and backward compatibility**
+
+The region map stays `_SURVEY_SECTIONS`. No `if screen_3` branch is added in the test beyond the screen id `open_screen` already takes. Screen 1's inquiries settle, screen 2's grid wait, and screen 4's comments header are untouched. A card that is genuinely still loading still raises the same error string when the summary is read. `null` golden leaves are not invented. Empty rendered cards are mismatches, not skips.
+
+**YAML**
+
+The three `surveys_summary` regions already match the page. `לא ידוע`, `אין מידע`, and the written-response counts stay. Do not rewrite those leaves to force the wait to pass.
+
+`service_reception` repeats `active_tab`. A load keeps only `אופן מקצועי` and drops `אופן אדיב`. After the settle fix, the distributions test would assert one courtesy question. Replace the duplicate map with a list the loader can walk:
+
+```yaml
+service_reception:
+  questions:
+    - active_tab: "אופן אדיב"
+      question: "האם השירות שהתקבל היה אדיב"
+      responses: # existing אדיב rows, unchanged
+    - active_tab: "אופן מקצועי"
+      question: "האם השירות שהתקבל היה מקצועי"
+      responses: # existing מקצועי rows, unchanged
+```
+
+`test_hasbara_screen3_distributions_match_golden` selects each `active_tab` and compares that item's `question` and `responses`. One courtesy block is the same loop with one item. Response counts are not edited.
+
+#### Root cause 3 — platforms are items, not one string
+
+**Code changes**
+
+Leave the exact-phrase path and the ` - ` header path in `phrase_is_visible` as they are. They still return true before any list rule runs.
+
+Add `items_are_visible(self, items) -> bool` on `PublicInquiriesPage`. Each item uses the existing single-phrase check (exact locator, then body text). It does not split that item on commas.
+
+`_assert_phrase` accepts the golden value as either shape:
+
+- A list: every item must be visible. Order is not required. Extra on-screen items are ignored.
+- A string: `phrase_is_visible` as today. When that returns false and the string contains `", "` with two or more tokens, each token is checked with `items_are_visible`. Tokens are not split a second time. A string that matched as an exact phrase or as ` - ` parts never reaches this fallback.
+
+Investigation and feedback tests call this helper for `platforms_included` and then continue into `assert_rows`. Table cells, including comma-separated `topic` values, stay on `assert_value` / `assert_rows` and are not split.
+
+**Genericity and backward compatibility**
+
+Titles, data-source phrases, and questions stay strings. `ניתוח פניות הסברה - תחקור פניות מענה כתוב` still matches through the ` - ` split and does not need the comma rule. A golden file that still stores the platform line as one string keeps working through the fallback. A list is the explicit form. No platform name is hardcoded in the test. Screen 2 and screen 4 filter tests do not read this field, so their pass path is unchanged.
+
+**YAML**
+
+On screens 2, 3, and 4, replace the single string with:
+
+```yaml
+platforms_included:
+  - SMS
+  - Facebook/Instagram Messenger
+  - WhatsApp
+  - Email
+  - Facebook Feed
+```
+
+Screen 1 has no platform list and does not gain one. The names stay the current tokens. `Whatsapp` inside `platforms_breakdown` and feedback rows is a different leaf and stays spelled as it is.
+
+### 3. Regression and edge cases
+
+- Screen 2 and screen 4 filter tests still resolve `dashboard_info.date_range`, still do not click `הכל`, and still do not assert `platforms_included`.
+- A title that is one exact string, or a title split on ` - `, returns true on the current path. The comma fallback runs only after both of those fail.
+- A table `topic` such as `לא לשלוח סקר, תחזוקת ממד` is still an exact cell compare.
+- An omitted `date_range` skips the date apply and the date assert. A present range that the UI does not show still fails with the YAML path.
+- An omitted `title`, `data_source`, or `platforms_included` is skipped. A present value that is absent on screen still fails.
+- Screen 3 with the title missing still times out in `open_screen`. That is a real navigation failure.
+- A survey card whose own spinner never hides still raises `Survey cards did not settle` on the summary read. The filter test and the distribution chart read do not take that failure.
+- A titled card with a stable blank metric is `empty`. The summary compare fails with the path. It does not skip a card the golden file says has a value.
+- Both survey titles absent still hits the existing survey `pytest.skip`. No distribution title still hits the existing distribution `pytest.skip`.
+- Screen 1 KPI settle text (`Inquiries widget counts did not settle`) is unchanged.
+- `_report_ready_locator`, `navigate`, and `verify_freshness` are unchanged, so the public-inquiries smoke test is not part of this edit.
+- `core/`, root `conftest.py`, and the other sanity packages are not edited. Fleet smoke is not a gate for this revision.
+
+### 4. Verification
+
+Run from the repo root with the existing virtualenv. Do not start these until this plan is approved.
+
+Screen 1 metadata, after the helper and the YAML move:
+
+```powershell
+.\venv\Scripts\python.exe -m pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -k "screen1_filters or screen1_kpi or screen1_charts" -v
+```
+
+Screen 3 open, skip, and courtesy list:
+
+```powershell
+.\venv\Scripts\python.exe -m pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -k "screen3_filters or screen3_surveys or screen3_distributions" -v
+```
+
+Platform items, then the row compares that the phrase gate blocks today:
+
+```powershell
+.\venv\Scripts\python.exe -m pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -k "screen2_investigation or screen4_feedback" -v
+```
+
+Passing filter tests, same command, after the helper change:
+
+```powershell
+.\venv\Scripts\python.exe -m pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -k "screen2_filters or screen4_filters" -v
+```
+
+Full module once the three targeted runs are green:
+
+```powershell
+.\venv\Scripts\python.exe -m pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -v
+```
+
+### Constitution Check (this revision)
+
+- **I. Layered portal**: PASS. `PublicInquiriesPage` still subclasses `ReportShell`. Login, catalog search, and iframe wait stay on the shell.
+- **II. Zero domain leakage**: PASS. No edit under `core/`. Card titles, platform tokens, and date text stay in `data/hasbara/db_sanity.yaml` and on the page.
+- **III. Existing tests**: PASS. The two green filter tests keep their asserts. `navigate` and the ready locator stay. Fleet smoke is not required because `core/` and `pages/fleet_dashboard/` stay.
+- **IV. Page object discipline**: PASS. The test calls page methods. The new region state is a dict. Locators stay on the page.
+- **V. Warehouse**: PASS. The contract remains UI versus `data/hasbara/db_sanity.yaml`. No SQL.
+- **VI. Observability**: PASS. `validation_step` stays. A compare failure still names the YAML path, `ui`, and `golden`.
+- **VII. Extract shared behavior only**: PASS. The date resolver and the list check live in the Hasbara test and page. They are not a new `core/` API.
+
+**Post-design re-check**: PASS. Edits are the test module, `pages/public_inquiries/page.py`, and structural keys in `data/hasbara/db_sanity.yaml`. Measure leaves, `core/`, and the rescue suite stay. No Complexity Tracking row. This revision does not generate `tasks.md`.
+
+## Revision 2026-12-16 — five remaining Hasbara failures
+
+Live pass on `01/10/2026 - 31/10/2026` after the previous revision. Five tests still fail. Five pass (the four filter tests and `test_hasbara_screen3_surveys_match_golden`). `core/` stays untouched. This revision does not generate `tasks.md` and does not edit production code or the golden file until it is approved.
+
+### Root cause 1 — Screen 1 `leading_topics` is `[]`
+
+`_visual_container` keeps the smallest visible host that contains the title and is at least 40×40. For `נושאים מובילים` that host is the title chip (164×43). A right-click on the chip has no Show as a table item. `_read_category_chart` swallows that error and returns `[]`.
+
+The chart body is the next host (about 611×354). Right-clicking that host returns all 10 golden topics and counts (`לא לשלוח סקר` 185 through `מוקד 106` 6). The table headers are `ConversationLabels` and `#CountTicketLabelID`. The existing cell fallback already maps the label and the integer. Add those two headers to the topic and count aliases so the mapping does not depend on cell order.
+
+`written_media_breakdown` and `recurring_requests_breakdown` already match. `language_breakdown` matches the golden Hebrew row (`1,234`, `100.0%`). The table also contains zero-count rows for אנגלית, ערבית, and רוסית. `assert_rows` ignores extra UI rows, so those rows are not a failure and are not added to the golden file.
+
+### Root cause 2 — hourly labels stop at `10:00`
+
+The hourly table has all 24 hours. Hours `0:00` through `9:00` fail `_HOUR_LABEL` (`\d{2}:\d{2}`), so the reader emits only `10:00`–`23:00`. Both series values match the golden arrays exactly (`מקסימום פניות` starts 5, 5, 1, 7… and ends 4, 12; `ממוצע פניות` starts 2, 2, 1, 2… and ends 2, 3). The chart test compares labels, not the arrays, so this fails as soon as `leading_topics` is fixed.
+
+Page fix: in `_hourly_from_rows`, accept a one-digit hour and emit `HH:MM` (`0:00` → `00:00`). No golden edit.
+
+### Root cause 3 — Screen 4 feedback grid has no data cell
+
+The visual is `visual-tableEx` with `allow-deferred-rendering`. Its header viewport is 44px tall and exposes 13 column headers, including `שליחת הסקר`. `.mid-viewport` exists and is not a painted body. The iframe has no canvas, no nested iframe, and no `gridcell` / `td`. Golden ids (`124455`, `124422`, `124386`) and the golden phone numbers are absent from the iframe text.
+
+Show as a table does open: Back to report appears and a second row is added. That view still has zero data cells. `VisualTable._visible_table` then raises `'feedback grid' has no accessible table`. The core reader is doing what it should. `_wait_until_ready("screen_4")` returns on the header alone, which is this empty state. `גלול למטה` is not an accessible button on the canvas, so the scroll click inside `VisualTable` never reaches a body.
+
+Page fix, `core/` unchanged:
+
+1. Treat the feedback visual as a deferred table. Before `read_rows`, scroll that `visual-tableEx` into view and wait until `.mid-viewport` inside it is taller than the header, or until it contains a row that is not the column-header row. The header text `שליחת הסקר` is no longer a sufficient ready signal.
+2. Call the existing `VisualTable.read_rows` only after that body is present.
+3. If the body paints as `pivotTableCellWrap` cells without `gridcell` / `td`, map those cells on the page from the same visual. That path runs only after the body has height and `read_rows` still raises `has no accessible table`.
+
+Header aliases to add so the mapped fields fill once rows exist:
+
+| YAML field | Live header that the map misses today |
+|---|---|
+| `agent_name` | `שם מטפל` (same gap on the Screen 2 investigation grid) |
+| `survey_sent_time` | `מועד שליחת הסקר` (the current alias omits ה) |
+| `info_helpful` | `האם מידע סייע` |
+
+`מועד פתיחת הפנייה` already matches `מועד פתיחה`. `מועד מענה ראשוני`, `פלטפורמה`, `שם לקוח`, `מספר טלפון`, and `הערות` already match. `האם השירות אדיב` and `האם השירות מקצועי` match through `אדיב` and `מקצועי`.
+
+The test looks rows up by `inquiry_id`. The golden key is `request_id`, and the page emits `inquiry_id`. Align the page id field and the courtesy fields to the golden names (`request_id`, `service_courteous`, `service_professional`, `info_helpful`) and change the Screen 4 `assert_rows` key to `request_id`. That is reader/test schema alignment. It is not a golden rewrite.
+
+`_map_table_rows` drops a blank id and a repeated id. The golden feedback list has five blank `request_id` values and `124386` twice. Every feedback row in the file has a distinct `phone_number`. Keep every scraped row. On Screen 4, match a blank or repeated `request_id` by `phone_number`. Do not rewrite those golden cells until the body has rendered and a field actually differs.
+
+### Root cause 4 — Screen 3 `platforms_breakdown` reads the message chart
+
+`פילוח פלטפורמות` is a 34px title, so the 40px minimum rejects it. The only remaining host that contains the title is the whole report. Right-clicking that host returns the message chart (`במידה רבה` 92, `במידה בינונית` 14, `במידה מועטה` 62). The distributions test never reaches this chart today because the channel label fails first.
+
+The chart body is the sibling under the title (about 379×325 at the title's x). Its text is `(76.79%) (19.64%) 129 33 (1.79%) 3 מוקד טלפוני Whatsapp Messenger SMS`. That matches the golden labels and the two larger measures. `Whatsapp` in the golden chart already matches this visual (the platforms list elsewhere uses `WhatsApp`). Do not change these counts in the golden file. After the container fix, read the sibling and compare. Report a numeric diff only if that read disagrees.
+
+Same container rule as the topics chart, still in `_visual_container`:
+
+1. Ignore a host that wraps the report chrome.
+2. Among hosts that contain the title and are chart-sized (height at least 80, width at least 160), pick the smallest.
+3. When the title is only a detached text box, pick the chart-sized visual that overlaps the title horizontally and starts at or just below the title.
+
+### YAML diff inventory
+
+Change the golden file only for these three. No other numeric measure changes.
+
+| Path | Kind | Golden now | Live UI |
+|---|---|---|---|
+| `kpi_metrics.inquiries_summary.total_conversations` | schema key | key `total_conversations`, value 779 | reader key `total_chats`, value `779` |
+| `investigation_table_data[request_id=124485].customer_name` | spelling | `Sureshbhadur Kunwar` | `Sureshbahadur Kunwar` |
+| `investigation_table_data[request_id=124484].customer_name` | spelling | `Sureshbhadur Kunwar` | `Sureshbahadur Kunwar` |
+| `leading_contact_channels[channel=מידע מהרשויות המקומיות]` | spelling | `מידע מהרשויות המקומיות`, count 9 | `מידע מהרשות המקומית`, count `9` |
+
+Confirmed equal, so leave the golden values:
+
+- Screen 1 KPI: `total_requests` 1234 (`1,234`), `open_requests` 0, `closed_requests` 1234 (`1,234`), both duration widgets (`00:04:35:46`, `16:14:33:22`, `00:01:36:13`, `00:08:11:12`).
+- Screen 1 media chart (five platforms) and recurring chart (610 / 58%, 434 / 42%).
+- Screen 1 leading-topic counts, once the chart body is read.
+- Screen 1 hourly series values, once labels are zero-padded.
+- Screen 2: the other 12 golden rows, every field. `124480` `agent_name` is `Admin` in the cell `שם מטפל`. The blank UI value is the missing alias, not a golden change.
+- Screen 3 surveys (`לא ידוע`, 129, `1,063`, 39, `אין מידע`, `אין מידע`), message reception (92 / 55%, 14 / 8%, 62 / 37%), and both courtesy tabs (אדיב 123 / 73%, 34 / 20%, 11 / 7%; מקצועי 105 / 63%, 53 / 32%, 10 / 6%).
+- The other five contact channels and their counts.
+
+Not a golden change: Screen 4 row values were not in the DOM. Re-diff them after the deferred body renders. If a cell then disagrees, stop and report the path, the golden value, and the UI value. Do not edit that cell to force the test green.
+
+### Verification
+
+Use `.\.venv\Scripts\python.exe`. Set `PLAYWRIGHT_BROWSERS_PATH` to `%USERPROFILE%\AppData\Local\ms-playwright` before pytest. `.\venv\Scripts\python.exe` is not the environment in this repo.
+
+1. Screen 1 filters, KPI, and charts.
+2. Screen 3 filters, surveys, and distributions.
+3. Screen 2 investigation rows and Screen 4 feedback rows. On Screen 4, print any remaining field diff before editing a golden cell.
+4. Screen 2 and Screen 4 filter tests (must stay green).
+5. The full 10-test module.
+
+```powershell
+$env:PLAYWRIGHT_BROWSERS_PATH = "$env:USERPROFILE\AppData\Local\ms-playwright"
+.\.venv\Scripts\python.exe -m pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -k "screen1_filters or screen1_kpi or screen1_charts" -v
+.\.venv\Scripts\python.exe -m pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -k "screen3_filters or screen3_surveys or screen3_distributions" -v
+.\.venv\Scripts\python.exe -m pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -k "screen2_investigation or screen4_feedback" -v
+.\.venv\Scripts\python.exe -m pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -k "screen2_filters or screen4_filters" -v
+.\.venv\Scripts\python.exe -m pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -v
+```
+
+### Constitution Check (this revision)
+
+- **I–VII**: PASS, on the same grounds as the previous revision. `core/` is not edited. `VisualTable` still owns Show as a table. The page chooses the chart body and waits for the deferred table body before that call.
+- **Post-design**: PASS. No new Complexity Tracking row. Measure numbers stay unless a later Screen 4 body read shows a real cell difference, which is reported and not rewritten in this plan.

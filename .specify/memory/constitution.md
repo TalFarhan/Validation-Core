@@ -71,8 +71,15 @@ MUST pass at 100%. Public test-facing APIs (`navigate`,
 methods) MUST keep their contracts unless tests are updated in the same
 change. A refactor that "looks equivalent" but breaks smoke is rejected.
 
+When adapting behavior for a specific report, do not alter shared defaults,
+selectors, or interaction assumptions in `core/` unless explicitly required.
+Scope report-specific behavior to the target report or opt-in parameters,
+preserve existing behavior for other callers and dashboards, and verify
+against other callers before completing the change.
+
 Rationale: The suite is the executable specification of portal load, SLA,
-and dashboard visibility. Extraction without that gate is incomplete.
+and dashboard visibility. Changes that alter shared behavior without
+isolation or verification risk breaking unrelated dashboards silently.
 
 ### IV. Page Object Discipline
 UI tests MUST drive the browser through page objects, not ad-hoc locators

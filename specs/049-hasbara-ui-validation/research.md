@@ -511,3 +511,141 @@ and the four-screen rail stay.
   the test. Rejected — the loader exposes one map, and this defect is the
   click, not the compare. Putting `התקבלות השירות` in `core/components/`.
   Rejected — Constitution II.
+
+## R20 — Screen metadata resolution (2026-12-16)
+
+Supersedes the assumption that every screen already stores `date_range` under
+`dashboard_info`. Measure values are not part of this decision.
+
+- **Decision**: `_dashboard_info` in
+  `tests/sanity/public_inquiries_dashboard/test_data_validation.py` reads a
+  mapping at `dashboard_info` when present, and copies a root `date_range`
+  only when the mapping lacks one. Nested wins when both exist. `_apply_screen`
+  and `_assert_date_and_filters` use that string when it is non-empty and skip
+  the date apply and the date assert when it is absent. `title`,
+  `data_source`, and `platforms_included` are asserted only when the key is
+  present. `data/hasbara/db_sanity.yaml` moves screen 1's `date_range` under
+  `dashboard_info` and restores `title` and `data_source` from this data model
+  after a live visibility check. A phrase that is not on screen is omitted.
+- **Rationale**: `_apply_screen` raises `KeyError` on
+  `screen_1_written_response` because `date_range` is on the screen root.
+  The KPI test would raise again on a missing `dashboard_info` after that
+  index is guarded. Screens 2–4 already use the nested shape. One helper
+  covers all four without a screen id branch.
+- **Alternatives considered**: Wrapping only the screen 1 call in `.get`.
+  Rejected — the next screen with a root `date_range` would fork again.
+  Leaving screen 1's root key and teaching every test the exception.
+  Rejected — the file would keep two schemas. Inventing KPI numbers while
+  moving the block. Rejected — the failure is the missing mapping, not the
+  measures.
+
+## R21 — Survey settle is per region (2026-12-16)
+
+Supersedes the part of the survey wait that makes `open_screen("screen_3")`
+require all three cards, and supersedes the R19 rejection of a courtesy list.
+The sub-tab click itself stays.
+
+- **Decision**: `_wait_until_ready("screen_3")` expects the screen title and
+  returns. `_wait_for_survey_cards` classifies each `_SURVEY_SECTIONS` entry
+  as `settled`, `empty`, `absent`, or `loading`. A stable metric includes a
+  grouped integer, an optional decimal, an optional percent sign, `לא ידוע`,
+  and `אין מידע`. A spinner counts only inside that title's visual and not on
+  an ancestor that also holds another section title. `בקרת איכות` is the
+  quality title; metric captions are fallbacks. `read_satisfaction` chart
+  reads do not wait on the cards. The summary read raises
+  `Survey cards did not settle` only for `loading`. `empty` fails later at
+  the YAML path. `absent` lets the existing `pytest.skip` run.
+  `service_reception` becomes a `questions` list so both `active_tab` values
+  survive the load. The distributions test loops that list. Survey numbers
+  are not rewritten.
+- **Rationale**: The three screen 3 tests raise inside `open_screen` before
+  their skip. The poll returns false for the whole screen when any region
+  lacks a whole-node metric or when a parent spinner stays visible. PyYAML
+  drops the first `service_reception.active_tab`, so a settle-only fix would
+  still assert a single courtesy question.
+- **Alternatives considered**: Raising the page timeout. Rejected — a region
+  that never matches the metric pattern still fails, and the skip still never
+  runs. Treating every blank card as `pytest.skip`. Rejected — a visible card
+  whose golden value is `1,063` must fail the path, not pass. Hard-coding the
+  three Hebrew titles in the test. Rejected — `_SURVEY_SECTIONS` already
+  names them. Keeping the duplicate YAML keys. Rejected — the loader cannot
+  represent both questions.
+
+## R22 — Platform lists (2026-12-16)
+
+Supersedes the R10 sentence that `platforms_included` is one visible phrase.
+Titles and data-source strings stay single phrases.
+
+- **Decision**: `platforms_included` on screens 2, 3, and 4 becomes a YAML
+  list of the current tokens. `phrase_is_visible` still returns true for an
+  exact phrase and for ` - ` header parts before any list rule.
+  `items_are_visible` checks each item with that single-phrase path.
+  `_assert_phrase` walks a list item by item. A legacy comma-separated string
+  is split on `", "` only after the exact phrase and the ` - ` split both
+  fail. Table cells stay exact compares. Screen 1 does not gain this field.
+- **Rationale**: The UI paints each platform separately, so the contiguous
+  string is absent and `assert_rows` never runs. Splitting every phrase on
+  commas inside `phrase_is_visible` would also change header matching.
+  Checking items after the existing match fails keeps current titles green.
+- **Alternatives considered**: Joining the list with commas and searching once.
+  Rejected — that is the check that fails today. Splitting `topic` cells on
+  commas. Rejected — those cells are one value. Putting the platform names in
+  `core/`. Rejected — Constitution II.
+
+## R23 — Chart host is the body, not the title chip (2026-12-16)
+
+- **Decision**: `_visual_container` ignores a host that wraps the report chrome.
+  It then picks the smallest host that contains the title and is chart-sized
+  (height at least 80, width at least 160). When the title is a detached text
+  box, it picks the chart-sized visual that overlaps the title horizontally
+  and starts at or just below the title. Topic and count aliases gain
+  `ConversationLabels` and `#CountTicketLabelID`.
+- **Rationale**: The 164×43 title chip for `נושאים מובילים` has no Show as a
+  table item, so the reader returns `[]`. The 611×354 body returns the 10
+  golden topics and counts. `פילוח פלטפורמות` is 34px tall, so the current
+  40px rule falls through to the report host and reads the message chart.
+  The sibling body under that title paints the golden platform labels and the
+  129 / 76.79% and 33 / 19.64% measures.
+- **Alternatives considered**: Picking the largest host. Rejected — that is
+  the report chrome, and a right-click there returns the language chart or
+  the message chart. Editing `VisualTable` to ignore a missing menu.
+  Rejected — Constitution II, and the menu is missing only because the click
+  missed the chart.
+
+## R24 — Hour labels are zero-padded (2026-12-16)
+
+- **Decision**: `_hourly_from_rows` accepts `H:MM` and emits `HH:MM`.
+- **Rationale**: The live table has `0:00` through `23:00`. The current
+  `\d{2}:\d{2}` pattern drops the first ten hours, so the chart test fails
+  on `x_axis_labels` as soon as topics are read. Both series arrays match
+  the golden file. The golden labels stay `00:00` through `23:00`.
+- **Alternatives considered**: Rewriting the golden labels to `0:00`.
+  Rejected — the golden axis is already zero-padded, and the series values
+  match. Changing `core/` scroll. Rejected — the rows are already collected;
+  the page filter drops them.
+
+## R25 — Screen 4 waits for the deferred table body (2026-12-16)
+
+- **Decision**: Screen 4 ready waits until `.mid-viewport` inside the
+  `visual-tableEx` is taller than the header, or contains a non-header row.
+  `read_rows` runs after that. If the body then has no `gridcell` / `td`,
+  the page maps `pivotTableCellWrap` cells from that same visual.
+  Investigation and feedback header maps gain `שם מטפל`. Feedback also gains
+  `מועד שליחת הסקר` and `האם מידע סייע`. The page id field and the Screen 4
+  test key become `request_id`. Courtesy fields keep the golden names
+  `service_courteous`, `service_professional`, and `info_helpful`. Blank and
+  duplicate ids stay in the row list and match on `phone_number`.
+- **Rationale**: The live grid is header-only (`allow-deferred-rendering`,
+  header viewport 44px, zero data cells, golden ids absent from the iframe
+  text). Show as a table opens and still has no data cell, which is why
+  `VisualTable` raises. `124480` `שם מטפל` is `Admin` on Screen 2; the
+  golden value is already `Admin`. Five blank feedback ids and a repeated
+  `124386` cannot be keyed by id alone. Each golden feedback row has a
+  distinct phone number.
+- **Alternatives considered**: Adding `gridcell` alternatives inside
+  `core/components/visual_table.py`. Rejected — Constitution II. The body
+  is not painted yet, so a wider role list would still see no cells.
+  Treating the header-only visual as `pytest.skip`. Rejected — the golden
+  rows are the assertion, and the header is already on screen. Rewriting
+  Screen 4 golden cells before the body renders. Rejected — those cells
+  were not in the DOM.

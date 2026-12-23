@@ -5,13 +5,14 @@ from __future__ import annotations
 import re
 import time
 
-from playwright.sync_api import Locator, Page, expect
+from playwright.sync_api import Error, Locator, Page, expect
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from config.settings import settings
 from core.components.kpi import KPI
 from core.components.slicer import Slicer, SlicerDefinition
 from core.components.virtual_grid import collect_virtualized_rows
-from core.components.visual_table import VisualTable
+from core.components.visual_table import VisualTable, target_within_bounds
 from core.portal.page import ReportShell
 
 _BIDI = ("\u200f", "\u200e", "\u202a", "\u202b", "\u202c")
@@ -328,7 +329,7 @@ class HosenStatusPage(ReportShell):
 
     def __init__(self, page: Page):
         super().__init__(page)
-        self.url = settings.LOGIN_URL or settings.DASHBOARD_URL
+        self.url = settings.PORTAL_CATALOG_URL
         self._screen_2_title = ""
         self._screen_3_title = ""
         self._screen_4_title = ""
@@ -1947,8 +1948,14 @@ class HosenStatusPage(ReportShell):
             return ""
 
     def _fill_date_textbox(self, label: str, value: str) -> None:
-        """Type one geographic date and commit it with Enter."""
+        """Type one geographic date and commit it with Enter.
+
+        Power BI can replace the textbox while the calendar commits. Enter
+        and the value check each use a newly resolved node. The press stays
+        on a short action timeout.
+        """
         shown = ""
+        cause: Exception | None = None
         for _attempt in range(2):
             field = self._date_textbox(label)
             if field is None:
@@ -1956,19 +1963,43 @@ class HosenStatusPage(ReportShell):
             expect(field).to_be_visible(timeout=self.timeout)
             field.click(force=True)
             field.fill(value)
-            field.press("Enter")
-            self._screen_3_settle("after_select")
             try:
-                expect(field).to_have_value(
+                field.press("Enter", timeout=3_000)
+            except (PlaywrightTimeoutError, Error) as exc:
+                cause = exc
+                fresh = self._date_textbox(label)
+                if fresh is None:
+                    continue
+                try:
+                    current = _plain(fresh.input_value(timeout=1000))
+                except Exception as read_exc:
+                    cause = read_exc
+                    continue
+                if value not in current:
+                    shown = current
+                    continue
+                try:
+                    fresh.press("Enter", timeout=3_000)
+                except (PlaywrightTimeoutError, Error) as press_exc:
+                    cause = press_exc
+                    self.page.keyboard.press("Enter")
+            self._screen_3_settle("after_select")
+            check = self._date_textbox(label)
+            if check is None:
+                continue
+            try:
+                expect(check).to_have_value(
                     re.compile(re.escape(value)), timeout=8_000
                 )
                 return
-            except AssertionError:
+            except AssertionError as exc:
+                cause = exc
                 shown = self._read_textbox_date(label)
                 if value in shown:
                     return
         raise AssertionError(
-            f"Slicer 'date_range' textbox {shown!r} does not contain {value!r}"
+            f"Slicer 'date_range' textbox {label!r} shows {shown!r}, "
+            f"expected {value!r}; cause={cause}"
         )
 
     def _read_date_range_labels(self) -> tuple[str, str]:
@@ -2531,7 +2562,11 @@ class HosenStatusPage(ReportShell):
             self._report_frame(),
             timeout_ms=self.timeout,
         )
+        saw_title = False
+        cause = "no in-bounds svg or canvas"
+        last_chart: dict | None = None
         for node in nodes[:4]:
+            saw_title = True
             host = None
             if phrase == "נרטיב":
                 host = self._title_visual(node)
@@ -2552,16 +2587,9 @@ class HosenStatusPage(ReportShell):
                 host.scroll_into_view_if_needed(timeout=self.timeout)
             except Exception:
                 pass
-            target = self._plot_click_target(host, node)
             try:
-                try:
-                    raw_rows = table.read_rows(target, name=name)
-                except AssertionError:
-                    raw_rows = table.read_rows(host, name=name)
-            except AssertionError:
-                self._clear_mark(host, "data-hosen-chart")
-                self._clear_plot_mark()
-                continue
+                target = self._plot_click_target(host, node)
+                raw_rows = table.read_rows(target, name=name, bounds=host)
             finally:
                 self._clear_mark(host, "data-hosen-chart")
                 self._clear_plot_mark()
@@ -2574,8 +2602,17 @@ class HosenStatusPage(ReportShell):
                 mapped = self._map_chart_row(raw)
                 if mapped.get("date"):
                     data.append(mapped)
+            chart = {"title": title, "legend": legend, "data": data}
             if data or not name.startswith("category_"):
-                return {"title": title, "legend": legend, "data": data}
+                return chart
+            last_chart = chart
+        if last_chart is not None:
+            return last_chart
+        if saw_title:
+            raise AssertionError(
+                f"{phrase}: right_click_target failed; "
+                f"target=chart host; cause={cause}"
+            )
         return None
 
     def _legend_from_headers(self, raw: dict) -> str:
@@ -2588,12 +2625,17 @@ class HosenStatusPage(ReportShell):
         return ""
 
     def _read_final_score_chart(self) -> dict:
-        """Final resilience chart. Empty when its title is not on screen."""
+        """Final resilience chart. Empty only when its title is not on screen."""
+        if not self.screen_3_section_visible("final_resilience_score"):
+            return {"title": "", "legend": "", "data": []}
         chart = self._read_chart(
             _FINAL_SCORE_HINT, exact=False, name="final_resilience_score"
         )
         if chart is None:
-            return {"title": "", "legend": "", "data": []}
+            raise AssertionError(
+                "final_resilience_score: right_click_target failed; "
+                "target=chart host; cause=title is visible but no in-bounds plot was read"
+            )
         return chart
 
     def _read_category_charts(self) -> list[dict]:
@@ -2602,6 +2644,12 @@ class HosenStatusPage(ReportShell):
         for index, title in enumerate(_CATEGORY_TITLES):
             chart = self._read_chart(title, exact=True, name=f"category_{index}")
             if chart is None:
+                if self._chart_present(title, exact=True):
+                    raise AssertionError(
+                        f"{title}: right_click_target failed; "
+                        "target=chart host; "
+                        "cause=title is visible but no in-bounds plot was read"
+                    )
                 continue
             charts.append({"title": chart["title"], "data": chart["data"]})
         return charts
@@ -2658,48 +2706,80 @@ class HosenStatusPage(ReportShell):
         return None
 
     def _plot_click_target(self, host: Locator, title_node: Locator) -> Locator:
-        """The plot directly under this chart title, never the title strip.
+        """Svg or canvas inside this host, directly under the title.
 
-        A point in the middle of a tall group can land on the next chart.
-        The svg that sits just below the title belongs to this visual.
+        A plot outside the host is not a candidate. A taller neighbor in the
+        same host is not chosen unless its box overlaps the title by 40px.
+        The closest plot below the title wins. The host body is used only
+        when it is visible and already contains a plot.
         """
-        frame = self._report_frame()
         try:
-            marked = title_node.evaluate(
-                """(el) => {
-                  const titleBox = el.getBoundingClientRect();
-                  const plots = [...el.ownerDocument.querySelectorAll('svg, canvas')];
-                  let best = null;
-                  let bestDy = Infinity;
-                  for (const plot of plots) {
-                    const box = plot.getBoundingClientRect();
-                    if (box.width < 120 || box.height < 80) continue;
-                    if (box.width > 1200 || box.height > 720) continue;
-                    const overlap = Math.min(titleBox.right, box.right) - Math.max(titleBox.left, box.left);
-                    if (overlap < 40) continue;
-                    const dy = box.top - titleBox.bottom;
-                    if (dy < -30 || dy > 280) continue;
-                    if (dy < bestDy) {
-                      bestDy = dy;
-                      best = plot;
-                    }
-                  }
-                  if (!best) return false;
-                  best.setAttribute('data-hosen-plot', 'active');
-                  return true;
-                }"""
+            host_box = host.bounding_box()
+        except Exception as exc:
+            raise AssertionError(
+                f"chart host has no box; target={host}; cause={exc}"
+            ) from exc
+        if not target_within_bounds(host_box, host_box):
+            raise AssertionError(
+                f"chart host has no box; target={host}; cause=box={host_box}"
             )
-        except Exception:
-            marked = False
-        if not marked:
-            return host
-        target = frame.locator("[data-hosen-plot='active']")
         try:
-            if target.count() == 0:
-                return host
+            title_box = title_node.bounding_box()
         except Exception:
+            title_box = None
+        plots = host.locator("svg, canvas")
+        try:
+            count = min(plots.count(), 12)
+        except Exception as exc:
+            raise AssertionError(
+                "chart plot is outside the host or missing; "
+                f"target={host}; cause={exc}"
+            ) from exc
+        best: Locator | None = None
+        best_key: tuple[float, float] | None = None
+        for index in range(count):
+            plot = plots.nth(index)
+            try:
+                if not plot.is_visible():
+                    continue
+                box = plot.bounding_box()
+            except Exception:
+                continue
+            if not box or not target_within_bounds(box, host_box):
+                continue
+            if float(box["width"]) < 120 or float(box["height"]) < 80:
+                continue
+            if float(box["width"]) > 1200 or float(box["height"]) > 720:
+                continue
+            if title_box is None:
+                continue
+            overlap = min(
+                float(title_box["x"]) + float(title_box["width"]),
+                float(box["x"]) + float(box["width"]),
+            ) - max(float(title_box["x"]), float(box["x"]))
+            if overlap < 40:
+                continue
+            dy = float(box["y"]) - (
+                float(title_box["y"]) + float(title_box["height"])
+            )
+            if dy < -30 or dy > 280:
+                continue
+            key = (dy, -float(box["height"]))
+            if best_key is None or key < best_key:
+                best = plot
+                best_key = key
+        if best is not None:
+            return best
+        try:
+            host_visible = host.is_visible()
+        except Exception:
+            host_visible = False
+        if host_visible and self._host_has_plot(host):
             return host
-        return target.first
+        raise AssertionError(
+            "chart plot is outside the host or missing; "
+            f"target={host}; cause=no in-bounds svg or canvas"
+        )
 
     def _clear_plot_mark(self) -> None:
         try:

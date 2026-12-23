@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+import time
 
 from playwright.sync_api import Locator, Page, expect
 
@@ -15,16 +16,15 @@ from core.portal.page import ReportShell
 
 _ANCHOR = "העוגן לא נמצא ולכן הבלוק לא נבדק"
 _MEASURES = ("value", "total", "percentage")
-_ECHO = ("id", "title", "label", "chart_type", "type")
+_ECHO = ("id", "title", "label", "chart_type", "type", "theme")
 _SKIP_WALK = {"title", "direction", "theme", "table_columns", "chart_type", "type"}
-_NUMBER = re.compile(r"-?\d[\d,.\s]*\d%?|-?\d%?")
+_NUMBER = re.compile(r"-?\d[\d,.\u00a0\u202f]*\d%?|-?\d%?")
 _DATE_VALUE = re.compile(r"\d{1,2}/\d{1,2}/\d{4}")
 _BIDI = ("\u200e", "\u200f", "\u202a", "\u202b", "\u202c")
 _VISUAL_XPATH = (
-    'xpath=ancestor::*[contains(@class,"visualContainerHost")][1]',
-    'xpath=ancestor::*[contains(@class,"visual-container-host")][1]',
-    'xpath=ancestor::*[contains(@class,"visualContainer")][1]',
-    'xpath=ancestor::*[contains(@class,"visual-container")][1]',
+    'xpath=ancestor::*[@data-testid="visual-container"][1]',
+    'xpath=ancestor::*[contains(@class,"visual-container-component")][1]',
+    'xpath=ancestor::div[contains(concat(" ", normalize-space(@class), " "), " visualContainer ")][1]',
     'xpath=ancestor::*[@role="group"][1]',
 )
 _ROW_JS = """(root, needle) => {
@@ -47,6 +47,155 @@ _ROW_JS = """(root, needle) => {
     }
     return best;
 }"""
+_ROW_PAIR_JS = """(root, needle) => {
+    const marks = /[\\u200e\\u200f\\u202a-\\u202c]/g;
+    const canon = (value) => (value || "")
+        .replace(marks, "")
+        .replace(/\\u05f4/g, '"')
+        .replace(/״/g, '"')
+        .replace(/\\s+/g, " ")
+        .trim();
+    const dedupe = (value) => {
+        const text = canon(value);
+        if (text.length >= 2 && text.length % 2 === 0) {
+            const half = text.length / 2;
+            if (text.slice(0, half) === text.slice(half)) return text.slice(0, half);
+        }
+        return text;
+    };
+    const labelOf = (el) => {
+        const aria = dedupe(el.getAttribute("aria-label") || "");
+        if (aria) return aria;
+        const title = el.querySelector(":scope > title");
+        if (title) return dedupe(title.textContent || "");
+        if (el.childElementCount === 0) return dedupe(el.textContent || "");
+        return "";
+    };
+    const want = canon(needle);
+    if (!want || !root) return "";
+    for (const el of root.querySelectorAll("[aria-label]")) {
+        const aria = canon(el.getAttribute("aria-label") || "");
+        if (!aria.includes(want)) continue;
+        const nums = aria.match(/-?\\d[\\d,.]*/g) || [];
+        const value = [...nums].reverse().find((item) => item !== want);
+        if (value) return want + " " + value;
+    }
+    const visible = (el) => {
+        const rect = el.getBoundingClientRect();
+        return rect.width >= 2 && rect.height >= 2;
+    };
+    const nodes = root.querySelectorAll("text, title, rect, tspan, span, div");
+    let label = null;
+    for (const el of nodes) {
+        if (!visible(el) && el.tagName !== "TITLE") continue;
+        const text = labelOf(el);
+        if (text === want || text.includes(want)) {
+            label = el.tagName === "TITLE" ? el.parentElement : el;
+            if (text === want) break;
+        }
+    }
+    if (!label) return "";
+    const labelText = labelOf(label) || want;
+    if (/\\d/.test(labelText) && labelText !== want && !/^-?\\d/.test(want)) {
+        return labelText;
+    }
+    const hashNumber = (aria) => {
+        const text = canon(aria || "");
+        if (!text.startsWith("#")) return "";
+        const pct = text.match(/-?\\d[\\d,.]*\\s*%/);
+        if (pct) return pct[0].replace(/\\s+/g, "");
+        const nums = text.match(/-?\\d[\\d,.]*/g) || [];
+        return nums.length === 1 ? nums[0] : "";
+    };
+    const decorative = (aria) =>
+        !aria ||
+        aria.startsWith("#") ||
+        /^\\d/.test(aria) ||
+        /פריטים/.test(aria) ||
+        /סימניה/.test(aria) ||
+        aria === "תמונה";
+    if (!/^-?\\d/.test(want)) {
+        const labeled = Array.from(root.querySelectorAll("[aria-label]"));
+        const labelIndex = labeled.findIndex(
+            (el) => canon(el.getAttribute("aria-label") || "") === want
+        );
+        if (labelIndex >= 0) {
+            const parts = [];
+            for (let i = labelIndex + 1; i < labeled.length; i++) {
+                const aria = canon(labeled[i].getAttribute("aria-label") || "");
+                const hashed = hashNumber(aria);
+                if (hashed) {
+                    parts.push(hashed);
+                    continue;
+                }
+                if (aria && aria !== want && !decorative(aria)) break;
+            }
+            if (parts.length) return want + " " + parts.join(" ");
+        }
+    }
+    const labelBox = label.getBoundingClientRect();
+    const labelMid = labelBox.y + labelBox.height / 2;
+    const numeric = (el) => {
+        const text = labelOf(el);
+        if (/^-?\\d[\\d,.\\u00a0\\u202f]*%?$/.test(text) && text !== want) return text;
+        const aria = canon(el.getAttribute("aria-label") || "");
+        if (aria.startsWith("#") && aria !== want) {
+            const nums = aria.match(/-?\\d[\\d,.]*/g) || [];
+            if (nums.length === 1) return nums[0];
+        }
+        return "";
+    };
+    let host = label.parentElement;
+    for (let depth = 0; depth < 5 && host && host !== root; depth++) {
+        const hostText = canon(host.innerText || "");
+        if (hostText.includes(want)) {
+            const leftover = hostText
+                .split(want)
+                .join(" ")
+                .replace(/\\d+\\s*פריטים/g, " ");
+            const hostNums = leftover.match(/-?\\d[\\d,.]*/g) || [];
+            if (hostNums.length === 1) return want + " " + hostNums[0];
+        }
+        const local = [];
+        for (const el of host.querySelectorAll("[aria-label], rect, text, tspan")) {
+            if (el === label) continue;
+            const box = el.getBoundingClientRect();
+            const aria = canon(el.getAttribute("aria-label") || "");
+            if (!aria.startsWith("#") && box.height < 2 && box.width < 2) continue;
+            const text = numeric(el);
+            if (text) local.push(text);
+        }
+        if (local.length === 1) {
+            let match = null;
+            for (const el of host.querySelectorAll("[aria-label], rect, text, tspan")) {
+                if (numeric(el) === local[0]) match = el;
+            }
+            if (match) {
+                const box = match.getBoundingClientRect();
+                const gap = Math.abs((box.y + box.height / 2) - labelMid);
+                if (gap <= 36) return want + " " + local[0];
+            }
+        }
+        host = host.parentElement;
+    }
+    let best = "";
+    let bestGap = 1e9;
+    for (const el of root.querySelectorAll("[aria-label], rect, text, tspan")) {
+        if (el === label) continue;
+        const rect = el.getBoundingClientRect();
+        const aria = canon(el.getAttribute("aria-label") || "");
+        if (!aria.startsWith("#") && rect.height < 2 && rect.width < 2) continue;
+        const text = numeric(el);
+        if (!text) continue;
+        const gap = Math.abs((rect.y + rect.height / 2) - labelMid);
+        if (gap < bestGap) {
+            bestGap = gap;
+            best = text;
+        }
+    }
+    if (!best || bestGap > 36) return labelText;
+    return want + " " + best;
+}"""
 _CHART_IMAGE_JS = """el => {
     const host = el.closest("[class*='visualContainer']");
     if (!host) return false;
@@ -54,6 +203,7 @@ _CHART_IMAGE_JS = """el => {
     const combo = host.querySelector("[role='combobox']") !== null;
     return chart && !combo;
 }"""
+_FILTER_POLL_MS = 200
 _LOGO_WIDTH_JS = """el => {
     const width = () => el.naturalWidth || 0;
     if (width() > 0 || el.complete) return width();
@@ -101,8 +251,8 @@ class MarsalPage(ReportShell):
 
     def __init__(self, page: Page):
         super().__init__(page)
-        self.url = settings.LOGIN_URL or settings.DASHBOARD_URL
-
+        self.url = settings.PORTAL_CATALOG_URL
+        self._filter_lookup_error: BaseException | None = None
     def _report_ready_locator(self):
         return self._iframe_phrase_locator(self.DASHBOARD_SEARCH_TERM)
 
@@ -130,13 +280,141 @@ class MarsalPage(ReportShell):
             pass
         expect(self._report_ready_locator()).to_be_visible(timeout=self.timeout)
 
+    def _filter_deadline(self) -> float:
+        """Monotonic deadline for one filter lookup, in seconds."""
+        return time.monotonic() + (self.timeout / 1000)
+
+    def _pause_until(self, deadline: float) -> bool:
+        """Sleep a short poll slice. Return False when the deadline has passed."""
+        remaining_ms = int((deadline - time.monotonic()) * 1000)
+        if remaining_ms <= 0:
+            return False
+        self.page.wait_for_timeout(min(_FILTER_POLL_MS, remaining_ms))
+        return time.monotonic() < deadline
+
+    def _filter_dropdown_name(self, caption: str, *, deadline: float | None = None) -> str:
+        """Accessible name of the dropdown owned by a ``span.textRun`` caption.
+
+        The caption is a ``span.textRun``. The returned string is the dropdown
+        ``aria-label`` that ``Slicer`` already matches on the combobox and the listbox.
+        The walk repeats until that name is found or the page timeout ends.
+        """
+        end = self._filter_deadline() if deadline is None else deadline
+        while True:
+            live = self._lookup_filter_dropdown_once(caption)
+            if live:
+                self._filter_lookup_error = None
+                return live
+            if not self._pause_until(end):
+                if self._filter_lookup_error is None:
+                    self._filter_lookup_error = RuntimeError(
+                        "filter dropdown name stayed empty"
+                    )
+                return ""
+
+    def _lookup_filter_dropdown_once(self, caption: str) -> str:
+        """One caption-to-dropdown pass. An empty result keeps the last miss."""
+        miss: BaseException = RuntimeError("filter caption was not visible")
+        script = """(node) => {
+            const sel = "div.slicer-dropdown-menu[role='combobox'][data-testid='slicer-dropdown']";
+            const visible = (el) => {
+                const style = window.getComputedStyle(el);
+                if (!style || style.visibility === 'hidden' || style.display === 'none') {
+                    return false;
+                }
+                const rect = el.getBoundingClientRect();
+                return rect.width > 0 && rect.height > 0;
+            };
+            let current = node.parentElement;
+            while (current) {
+                const drops = Array.from(current.querySelectorAll(sel)).filter((el) => {
+                    if ((el.getAttribute('aria-label') || '') === 'SlicerDate') {
+                        return false;
+                    }
+                    return visible(el);
+                });
+                if (drops.length === 1) {
+                    return drops[0].getAttribute('aria-label') || '';
+                }
+                if (drops.length > 1) {
+                    return null;
+                }
+                current = current.parentElement;
+            }
+            return null;
+        }"""
+        for frame in self.page.frames:
+            for variant in self._quote_variants(caption):
+                try:
+                    spans = frame.locator("span.textRun").get_by_text(variant, exact=True)
+                    count = spans.count()
+                except Exception as exc:
+                    miss = exc
+                    continue
+                for index in range(count):
+                    span = spans.nth(index)
+                    try:
+                        if not span.is_visible():
+                            continue
+                        text = _plain(span.inner_text(timeout=1000))
+                    except Exception as exc:
+                        miss = exc
+                        continue
+                    if _fold(text) != _fold(variant):
+                        continue
+                    try:
+                        found = span.evaluate(script)
+                    except Exception as exc:
+                        miss = exc
+                        continue
+                    if not found:
+                        miss = RuntimeError(
+                            "filter dropdown was not paired with the caption"
+                        )
+                        continue
+                    live = _plain(found)
+                    if live:
+                        self._filter_lookup_error = None
+                        return live
+        self._filter_lookup_error = miss
+        return ""
+
+    def _wait_for_filter_ready(self, slicer_id: str, label: str) -> None:
+        """Wait until ``label`` has a visible, pairable dropdown.
+
+        Dashboard idle still means the spinner is gone and the report title
+        is visible. It does not mean this filter has settled.
+        """
+        path = f"dashboard.right_sidebar.filters[{slicer_id}]"
+        deadline = self._filter_deadline()
+        live = self._filter_dropdown_name(label, deadline=deadline)
+        if live:
+            return
+        cause = getattr(self, "_filter_lookup_error", None)
+        error = _anchor(path)
+        if isinstance(cause, BaseException):
+            raise error from cause
+        raise error
+
     def _slicer_for(self, slicer_id: str, role_name: str) -> Slicer:
         def settle(kind: str = "after_select", **_kwargs) -> bool:
             if kind == "after_select":
                 self.wait_for_dashboard_idle()
             return False
 
-        live_name = self._combobox_name_for_caption(role_name) or role_name
+        path = f"dashboard.right_sidebar.filters[{slicer_id}]"
+        deadline = self._filter_deadline()
+        live_name = ""
+        while True:
+            live_name = self._filter_dropdown_name(role_name, deadline=deadline)
+            if live_name:
+                break
+            if not self._pause_until(deadline):
+                cause = getattr(self, "_filter_lookup_error", None)
+                error = _anchor(path)
+                if isinstance(cause, BaseException):
+                    raise error from cause
+                raise error
         return Slicer(
             page=self.page,
             frame=self._frame_for_role("combobox", live_name),
@@ -146,6 +424,18 @@ class MarsalPage(ReportShell):
             settle=settle,
             timeout_ms=self.timeout,
         )
+
+    def _select_filter_value(self, slicer: Slicer, slicer_id: str, selected: str) -> None:
+        """Open the dropdown through Slicer and retry once if the option list misses."""
+        self.page.mouse.move(8, 8, steps=6)
+        try:
+            slicer.select(slicer_id, selected)
+            return
+        except Exception:
+            self.page.keyboard.press("Escape")
+            self.page.mouse.move(8, 8, steps=6)
+            self.wait_for_dashboard_idle()
+        slicer.select(slicer_id, selected)
 
     def _combobox_name_for_caption(self, caption: str) -> str:
         """Accessible name of the dropdown on the same row as ``caption``.
@@ -262,13 +552,200 @@ class MarsalPage(ReportShell):
                         return variant
                 except Exception:
                     continue
+        # Wrapped titles keep the same words with a line break between them.
+        for variant in self._quote_variants(text):
+            parts = [part for part in variant.split() if part]
+            if len(parts) < 2:
+                continue
+            pattern = re.compile(r"\s+".join(re.escape(part) for part in parts))
+            locator = host.get_by_text(pattern)
+            try:
+                if locator.first.is_visible(timeout=1200):
+                    return variant
+            except Exception:
+                continue
         return None
 
-    def _visual_container(self, title: str) -> Locator | None:
+    def _title_node(self, title: str) -> Locator | None:
+        """Visible title node, including a title wrapped across lines."""
+        frame = self._report_frame()
         shown = self._matching_text(title)
         if shown is None:
             return None
-        node = self._report_frame().get_by_text(shown, exact=True).first
+        exact = frame.get_by_text(shown, exact=True)
+        try:
+            if exact.first.is_visible(timeout=800):
+                return exact.first
+        except Exception:
+            pass
+        parts = [part for part in shown.split() if part]
+        if len(parts) >= 2:
+            pattern = re.compile(r"\s+".join(re.escape(part) for part in parts))
+            wrapped = frame.get_by_text(pattern)
+            try:
+                if wrapped.first.is_visible(timeout=800):
+                    return wrapped.first
+            except Exception:
+                pass
+        loose = frame.get_by_text(shown, exact=False)
+        try:
+            if loose.first.is_visible(timeout=800):
+                return loose.first
+        except Exception:
+            pass
+        return None
+
+    def _items_scope(self, node: dict) -> Locator | None:
+        """Smallest group that contains every item identity on an untitled card."""
+        needles: list[str] = []
+        for key in ("items", "breakdown", "metrics"):
+            for child in node.get(key) or []:
+                if not isinstance(child, dict):
+                    continue
+                pairs = self._identity_pairs(child)
+                if pairs:
+                    needles.append(str(pairs[0][1]))
+        if not needles:
+            return None
+        frame = self._report_frame()
+        groups = frame.get_by_role("group")
+        try:
+            count = min(groups.count(), 40)
+        except Exception:
+            return None
+        best = None
+        best_len = 10**9
+        folded_needles = [_fold(item) for item in needles]
+        for index in range(count):
+            group = groups.nth(index)
+            try:
+                if not group.is_visible():
+                    continue
+                text = _fold(group.inner_text(timeout=800))
+            except Exception:
+                continue
+            if not all(needle and needle in text for needle in folded_needles):
+                continue
+            if len(text) < best_len:
+                best = group
+                best_len = len(text)
+        return best
+
+    def _needle_scope(self, needle: str) -> Locator | None:
+        """Smallest visible group that contains ``needle`` and a painted number."""
+        frame = self._report_frame()
+        groups = frame.get_by_role("group")
+        try:
+            count = min(groups.count(), 40)
+        except Exception:
+            return None
+        best = None
+        best_len = 10**9
+        wants = [_fold(item) for item in self._quote_variants(needle)]
+        for index in range(count):
+            group = groups.nth(index)
+            try:
+                if not group.is_visible():
+                    continue
+                text = _plain(group.inner_text(timeout=800))
+            except Exception:
+                continue
+            folded = _fold(text)
+            if not any(want and want in folded for want in wants):
+                continue
+            if not re.search(r"\d", text):
+                continue
+            if len(text) < best_len:
+                best = group
+                best_len = len(text)
+        return best
+
+    def _paired_scope(self, title: str) -> Locator | None:
+        """Smallest group that holds this title together with its painted numbers."""
+        node = self._title_node(title)
+        if node is None:
+            return self._visual_container(title)
+        groups = node.locator("xpath=ancestor::*[@role='group']")
+        try:
+            count = min(groups.count(), 8)
+        except Exception:
+            count = 0
+        folded_titles = [_fold(item) for item in self._quote_variants(title)]
+        best = None
+        best_len = 10**9
+        for index in range(count):
+            group = groups.nth(index)
+            try:
+                text = _plain(group.inner_text(timeout=1000))
+            except Exception:
+                continue
+            folded = _fold(text)
+            if not any(item and item in folded for item in folded_titles):
+                # Wrapped titles split across lines still share the same words.
+                words = [word for word in _fold(title).split() if word]
+                if not words or not all(word in folded for word in words):
+                    continue
+            if not re.search(r"\d", text):
+                continue
+            if len(text) > 1200 or len(text) >= best_len:
+                continue
+            best = group
+            best_len = len(text)
+        return best if best is not None else self._visual_container(title)
+
+    def _percent_scope(self, title: str, scope: Locator | None) -> Locator | None:
+        """Widen a title group until the painted percent sits with the value."""
+        if scope is None:
+            return None
+        try:
+            text = _plain(scope.inner_text(timeout=1000))
+        except Exception:
+            text = ""
+        if "%" in text:
+            return scope
+        try:
+            parents = scope.locator("xpath=ancestor::*[@role='group']")
+            count = min(parents.count(), 8)
+        except Exception:
+            return scope
+        folded_titles = [_fold(item) for item in self._quote_variants(title)]
+        best = None
+        best_len = 10**9
+        for index in range(count):
+            group = parents.nth(index)
+            try:
+                parent_text = _plain(group.inner_text(timeout=1000))
+            except Exception:
+                continue
+            if "%" not in parent_text or len(parent_text) > 1200:
+                continue
+            folded = _fold(parent_text)
+            if not any(item and item in folded for item in folded_titles):
+                continue
+            if len(parent_text) < best_len:
+                best = group
+                best_len = len(parent_text)
+        return best if best is not None else scope
+
+    def _visual_container(self, title: str) -> Locator | None:
+        node = self._title_node(title)
+        if node is None:
+            named = self._named_kpi_variant(title)
+            if named is None:
+                return None
+            pattern = re.compile(re.escape(named))
+            frame = self._report_frame()
+            group = frame.get_by_role("group", name=pattern)
+            button = frame.get_by_role("button", name=pattern)
+            try:
+                if button.count() > 0:
+                    node = button.first
+                elif group.count() > 0:
+                    node = group.first
+            except Exception:
+                return None
+            if node is None:
+                return None
         for xpath in _VISUAL_XPATH:
             try:
                 found = node.locator(xpath)
@@ -382,6 +859,9 @@ class MarsalPage(ReportShell):
         _start_field, end_field = self._date_fields(label)
         self._write_input(end_field, end_token)
         self.page.keyboard.press("Escape")
+        # Date typing leaves the pointer on the date visual and its toolbar.
+        self.page.mouse.move(8, 8, steps=6)
+        self.wait_for_dashboard_idle()
         for item in sidebar.get("filters") or []:
             if not isinstance(item, dict):
                 continue
@@ -393,6 +873,7 @@ class MarsalPage(ReportShell):
             slicer_id = str(item.get("id") or "")
             role_name = str(item.get("label") or "")
             path = f"dashboard.right_sidebar.filters[{slicer_id}]"
+            self._wait_for_filter_ready(slicer_id, role_name)
             slicer = self._slicer_for(slicer_id, role_name)
             control = slicer.control(slicer_id)
             try:
@@ -406,8 +887,9 @@ class MarsalPage(ReportShell):
             except Exception:
                 shown = ""
             if not any(_fold(variant) in _fold(shown) for variant in self._quote_variants(selected)):
-                slicer.select(slicer_id, selected)
+                self._select_filter_value(slicer, slicer_id, selected)
                 self.page.keyboard.press("Escape")
+                self.page.mouse.move(8, 8, steps=6)
                 self.wait_for_dashboard_idle()
 
     def _kpi(self) -> KPI:
@@ -653,9 +1135,32 @@ class MarsalPage(ReportShell):
             rows.append(row)
         return rows
 
+    def _row_hosts(self, scope: Locator | None) -> list[Locator]:
+        hosts: list[Locator] = []
+        if scope is None:
+            return [self._report_frame().locator("body")]
+        hosts.append(scope)
+        try:
+            parents = scope.locator("xpath=ancestor::*[@role='group']")
+            count = min(parents.count(), 5)
+        except Exception:
+            count = 0
+        for index in range(count):
+            hosts.append(parents.nth(index))
+        return hosts
+
     def _row_text(self, needle: str, scope: Locator | None) -> str:
-        host = scope if scope is not None else self._report_frame().locator("body")
+        hosts = self._row_hosts(scope)
         for variant in self._quote_variants(needle):
+            for host in hosts:
+                paired = ""
+                try:
+                    paired = str(host.evaluate(_ROW_PAIR_JS, variant) or "")
+                except Exception:
+                    paired = ""
+                if paired and self._numbers_after(paired, [variant]):
+                    return paired
+            host = hosts[0]
             try:
                 text = host.evaluate(_ROW_JS, variant)
             except Exception:
@@ -685,23 +1190,114 @@ class MarsalPage(ReportShell):
             assigned[key] = pool.pop(index)
         return assigned
 
+    def _named_kpi_variant(self, title: str) -> str | None:
+        """Quote variant whose KPI card is a named button or group, if any."""
+        frame = self._report_frame()
+        for variant in self._quote_variants(title):
+            pattern = re.compile(re.escape(variant))
+            try:
+                if frame.get_by_role("button", name=pattern).count() > 0:
+                    return variant
+                if frame.get_by_role("group", name=pattern).count() > 0:
+                    return variant
+            except Exception:
+                continue
+        return None
+
+    def _parse_metric_token(self, token: str):
+        cleaned = token.replace(",", "").replace("%", "").strip()
+        try:
+            parsed = float(cleaned)
+        except ValueError:
+            return token
+        if parsed.is_integer():
+            return int(parsed)
+        return parsed
+
+    def _card_value_under_title(self, title: str):
+        """Value from the nearest group that pairs this title with one card."""
+        node = self._title_node(title)
+        if node is None:
+            return None
+        try:
+            text = node.evaluate(
+                """el => {
+                    let current = el.parentElement;
+                    while (current) {
+                        const cards = current.querySelectorAll('.visual-card');
+                        const body = current.innerText || '';
+                        if (cards.length === 1 && /\\d/.test(body)) {
+                            return body;
+                        }
+                        current = current.parentElement;
+                    }
+                    return '';
+                }"""
+            )
+        except Exception:
+            text = ""
+        numbers = self._numbers_after(_plain(text), [title])
+        if not numbers:
+            return None
+        return self._parse_metric_token(numbers[0])
+
+    def _metric_card_number(self, title: str):
+        """Number painted on the metric visual. A shown 0 stays 0."""
+        container = self._visual_container(title)
+        text = ""
+        if container is not None:
+            try:
+                text = _plain(container.inner_text(timeout=2000))
+            except Exception:
+                text = ""
+            if not text:
+                text = self._row_text(title, container)
+        numbers = self._numbers_after(text, [title]) if text else []
+        if not numbers and container is not None:
+            try:
+                images = container.locator("img")
+                count = min(images.count(), 8)
+            except Exception:
+                count = 0
+            for index in range(count):
+                try:
+                    label = _plain(images.nth(index).get_attribute("aria-label") or "")
+                except Exception:
+                    continue
+                numbers = self._numbers_after(label, [title])
+                if numbers:
+                    break
+        if numbers:
+            return self._parse_metric_token(numbers[0])
+        # Title textboxes and value cards are sometimes separate visuals.
+        return self._card_value_under_title(title)
+
     def _kpi_value(self, title: str):
         shown = self._matching_text(title)
-        if shown is None:
+        named = self._named_kpi_variant(title)
+        if shown is None and named is None:
             return _OMIT
-        kpi = self._kpi()
-        try:
-            return kpi.number(shown)
-        except ValueError:
+        if named:
+            kpi = self._kpi()
             try:
-                return kpi.read_text(shown)
+                return kpi.number(named)
+            except ValueError:
+                try:
+                    text = kpi.read_text(named)
+                except Exception:
+                    text = ""
+                if text:
+                    return text
             except Exception:
-                return ""
-        except Exception:
-            return ""
+                pass
+        # Some metric cards show the title and value without a KPI role name.
+        number = self._metric_card_number(title)
+        if number is not None:
+            return number
+        return ""
 
     def _info_visible(self, title: str) -> bool:
-        container = self._visual_container(title)
+        container = self._paired_scope(title) or self._visual_container(title)
         if container is None:
             return False
         variants = {_fold(item) for item in self._quote_variants(title)}
@@ -740,7 +1336,29 @@ class MarsalPage(ReportShell):
         if _plain(text):
             return True
         try:
-            return container.locator("svg, img, canvas, path").count() > 0
+            if container.locator("svg, img, canvas, path").count() > 0:
+                return True
+        except Exception:
+            pass
+        # Title textboxes and chart marks are sometimes separate visuals.
+        node = self._title_node(title)
+        if node is None:
+            return False
+        try:
+            return bool(
+                node.evaluate(
+                    """el => {
+                        let current = el.parentElement;
+                        for (let depth = 0; depth < 20 && current; depth++) {
+                            if (current.querySelector('svg, canvas, path')) {
+                                return true;
+                            }
+                            current = current.parentElement;
+                        }
+                        return false;
+                    }"""
+                )
+            )
         except Exception:
             return False
 
@@ -871,17 +1489,60 @@ class MarsalPage(ReportShell):
             )
         return parsed
 
+    def _visible_rows(self, title: str, golden_rows: list) -> list[dict] | None:
+        """Read golden identities from painted visual text. No table menu."""
+        container = self._paired_scope(title) or self._visual_container(title)
+        if container is None or not golden_rows:
+            return None
+        parsed: list[dict] = []
+        identities = []
+        for gold in golden_rows:
+            if isinstance(gold, dict):
+                identities.extend(str(value) for _key, value in self._identity_pairs(gold))
+        for gold in golden_rows:
+            if not isinstance(gold, dict):
+                return None
+            read = self._read_measure_row(gold, container)
+            if read is _OMIT:
+                return None
+            measures = self._measure_keys(gold)
+            if any(read.get(key) in ("", None) for key in measures):
+                return None
+            own = {str(value) for _key, value in self._identity_pairs(gold)}
+            for key in measures:
+                token = str(read.get(key))
+                if token in identities and token not in own:
+                    return None
+            parsed.append(read)
+        return parsed
+
     def _read_data_visual(self, node: dict) -> dict:
         title = str(node.get("title") or "")
         rows = node.get("data") or []
         sample = next((row for row in rows if isinstance(row, dict)), {})
         columns = list(node.get("table_columns") or [])
         if columns:
-            data = self._table_rows(title, columns, sample)
+            # Painted bars already show the table identities. The table menu
+            # can be covered, so use it only when the visual text is incomplete.
+            visible_rows = self._visible_rows(title, rows)
+            if visible_rows is not None:
+                data = visible_rows
+            else:
+                try:
+                    data = self._table_rows(title, columns, sample)
+                except Exception:
+                    data = []
         else:
             chart_rows = self._chart_rows(title, rows)
             if chart_rows is None:
-                data = self._table_rows(title, [], sample) if sample else []
+                visible_rows = self._visible_rows(title, rows)
+                if visible_rows is not None:
+                    data = visible_rows
+                else:
+                    try:
+                        data = self._table_rows(title, [], sample) if sample else []
+                    except Exception:
+                        data = []
             else:
                 data = chart_rows
         result = self._echo(node)
@@ -925,21 +1586,28 @@ class MarsalPage(ReportShell):
 
     def _read_card(self, node: dict) -> dict:
         title = str(node.get("title") or "")
-        scope = self._visual_container(title) if title else None
+        scope = self._paired_scope(title) if title else None
         if title and scope is None:
             return _OMIT
-        result = self._echo(node)
         measure_keys = self._measure_keys(node)
-        if measure_keys and title and measure_keys == ["value"] and node.get("chart_type") != "metric_card":
-            value = self._kpi_value(title)
-            result["value"] = "" if value is _OMIT else value
-        elif measure_keys and title:
+        if title and "percentage" in measure_keys:
+            scope = self._percent_scope(title, scope)
+        result = self._echo(node)
+        if measure_keys and title:
             text = ""
             try:
                 text = _plain(scope.inner_text(timeout=2000)) if scope is not None else ""
             except Exception:
                 text = ""
             numbers = self._numbers_after(text, [title])
+            if not numbers:
+                paired = self._card_value_under_title(title)
+                if paired is not None:
+                    numbers = [str(paired)]
+            if not numbers and measure_keys == ["value"]:
+                value = self._kpi_value(title)
+                if value is not _OMIT and value != "":
+                    numbers = [str(value)]
             result.update(self._assign_measures(numbers, measure_keys))
         elif measure_keys:
             result.update({key: "" for key in measure_keys})
@@ -950,7 +1618,12 @@ class MarsalPage(ReportShell):
             for child in node[key]:
                 if not isinstance(child, dict):
                     continue
-                read = self._read_measure_row(child, scope)
+                child_scope = scope
+                if child_scope is None:
+                    pairs = self._identity_pairs(child)
+                    if pairs:
+                        child_scope = self._needle_scope(str(pairs[0][1]))
+                read = self._read_measure_row(child, child_scope)
                 if read is not _OMIT:
                     children.append(read)
             result[key] = children

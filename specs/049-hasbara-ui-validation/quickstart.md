@@ -145,3 +145,43 @@ Layer 0 and Layer 2 are unchanged by that click, so fleet smoke is not a new gat
   `.filter(visible=True)` and an exact tab, button, link, or text match in the
   report frame. `_tab_locator` still anchors the four report pages on
   `ניווט בין עמודים`. Comments and waits added for that click are English.
+
+## Revision 2026-12-16 — verify after approval
+
+The historical "do not edit `data/hasbara/db_sanity.yaml`" line above does not
+cover this revision. The edit is structural: screen 1 `dashboard_info`,
+`platforms_included` lists, and `service_reception.questions`. Measure leaves
+stay.
+
+Do not run these until the plan is approved.
+
+```powershell
+.\venv\Scripts\python.exe -m pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -k "screen1_filters or screen1_kpi or screen1_charts" -v
+.\venv\Scripts\python.exe -m pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -k "screen3_filters or screen3_surveys or screen3_distributions" -v
+.\venv\Scripts\python.exe -m pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -k "screen2_investigation or screen4_feedback" -v
+.\venv\Scripts\python.exe -m pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -k "screen2_filters or screen4_filters" -v
+.\venv\Scripts\python.exe -m pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -v
+```
+
+`core/` is not edited, so fleet smoke is not a gate for this revision.
+
+## Revision 2026-12-16 — five remaining failures
+
+Do not run these until this revision is approved. Use the repo `.venv`.
+`.\venv\Scripts\python.exe` is not present. Point Playwright at the installed
+browsers before pytest.
+
+Golden edits in this pass, and no others: rename `total_conversations` to
+`total_chats` (value 779), spell `Sureshbahadur Kunwar` on requests `124485`
+and `124484`, and spell the channel `מידע מהרשות המקומית` (count 9). After
+the Screen 4 body renders, print any field diff and do not edit a golden cell
+that was not in this list.
+
+```powershell
+$env:PLAYWRIGHT_BROWSERS_PATH = "$env:USERPROFILE\AppData\Local\ms-playwright"
+.\.venv\Scripts\python.exe -m pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -k "screen1_filters or screen1_kpi or screen1_charts" -v
+.\.venv\Scripts\python.exe -m pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -k "screen3_filters or screen3_surveys or screen3_distributions" -v
+.\.venv\Scripts\python.exe -m pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -k "screen2_investigation or screen4_feedback" -v
+.\.venv\Scripts\python.exe -m pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -k "screen2_filters or screen4_filters" -v
+.\.venv\Scripts\python.exe -m pytest tests/sanity/public_inquiries_dashboard/test_data_validation.py -m sanity -v
+```

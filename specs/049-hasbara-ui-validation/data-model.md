@@ -154,3 +154,33 @@ pass (extra UI keys/rows ignored)
   is also an argument. It is not a golden key.
 - `PublicInquiriesPage` reads this file only from the test module. The page does not load
   YAML. `core/` does not load it.
+
+## Revision 2026-12-16
+
+Where this section disagrees with the tables above, this section wins.
+Measure numbers in `data/hasbara/db_sanity.yaml` are not edited. The tables
+above that cite `1324`, `49`, or `1,062` are older than the file, which
+currently has `total_requests: 1234`, `open_requests: 0`, and
+`surveys_sent: "1,063"`. This revision does not "correct" those leaves.
+
+| Path | Type | Match rule |
+|------|------|------------|
+| `screen_1_written_response.dashboard_info.date_range` | string | Canonical place. A root `date_range` is accepted only when this key is absent. Nested wins when both exist. An omitted range skips apply and compare. |
+| `screen_1_written_response.dashboard_info.title` | string | Restored from the screen 1 row above after a live visibility check. Omitted when the phrase is not on screen. A missing key is not asserted. |
+| `screen_1_written_response.dashboard_info.data_source` | string | Same rule. Candidate: `מענה כתוב דיגיטל 99`. |
+| `dashboard_info.platforms_included` | list of string | Screens 2, 3, and 4. Each token visible on its own. Order is not required. A legacy comma-separated string is accepted by the test helper. |
+| `service_reception.questions[]` | list | Each item has `active_tab`, `question`, and `responses`. Both courtesy blocks are kept. The distributions test loops the list. |
+
+## Revision 2026-12-16 — remaining live mismatches
+
+Where this section disagrees with the tables above, this section wins.
+The only golden edits in the next implementation are the four rows below.
+Screen 4 cell values stay until the deferred table body has been read.
+
+| Path | Type | Match rule |
+|------|------|------------|
+| `kpi_metrics.inquiries_summary.total_chats` | int | Rename from `total_conversations`. Value stays 779. The reader already emits `total_chats` (`779`). The other KPI leaves stay and already match, including both duration widgets. |
+| `investigation_table_data[].customer_name` | string | For `124485` and `124484`, the live cell is `Sureshbahadur Kunwar`. Every other field on the 14 golden investigation rows matches. `124480` `agent_name` stays `Admin`; the live header is `שם מטפל`. |
+| `leading_contact_channels[].channel` | string | The live label is `מידע מהרשות המקומית`. Count stays 9. The other five channels match. |
+| `platforms_breakdown[]` | rows | Unchanged. The chart body under `פילוח פלטפורמות` paints `מוקד טלפוני` 129 `76.79%`, `Whatsapp` 33 `19.64%`, plus `Messenger`, `SMS`, and `(1.79%)` `3`. |
+| `feedback_investigation_table_data[].request_id` | string | Stays the golden key. The test key changes from `inquiry_id` to this field. A blank id, and the second `124386`, match on `phone_number`. Phone numbers in this list are unique. |

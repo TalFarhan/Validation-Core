@@ -7,15 +7,19 @@ opaque caller data. Hover and drill-down stay on the domain page.
 
 from __future__ import annotations
 
+import logging
 import re
 import time
 from collections.abc import Mapping, Sequence
+from typing import NoReturn
 
 from playwright.sync_api import Error, FrameLocator, Locator, Page, expect
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from config.settings import settings
 from core.components.virtual_grid import collect_virtualized_rows
+
+logger = logging.getLogger(__name__)
 
 _SHOW_TABLE = ("הצג כטבלה", "Show as a table")
 _BACK_TO_REPORT = ("חזרה לדוח", "Back to report")
@@ -34,6 +38,63 @@ _ROW_CELLS_JS = """el => {
         '[role="rowheader"], [role="gridcell"], [role="cell"]'
     );
     return Array.from(nodes).map(node => (node.textContent || '').trim());
+}"""
+_HIT_PROBE_JS = """el => {
+    const box = el.getBoundingClientRect();
+    if (box.width < 1 || box.height < 1) return {kind: "none", hit: ""};
+    const label = (hit) => {
+        if (!hit) return "";
+        const raw = hit.className && hit.className.baseVal ? hit.className.baseVal : hit.className;
+        const cls = String(raw || "").trim().split(/\\s+/).filter(Boolean).slice(0, 3).join(".");
+        return (hit.tagName || "node") + (cls ? "." + cls : "");
+    };
+    const cover = (tagged) => tagged.indexOf("tooltip-overlay") >= 0
+        || tagged.indexOf("clearCatcher") >= 0;
+    const samples = [[0.5, 0.5], [0.5, 0.82], [0.5, 0.18], [0.28, 0.62], [0.72, 0.62]];
+    let blocked = null;
+    for (const pair of samples) {
+        const x = box.left + box.width * pair[0];
+        const y = box.top + box.height * pair[1];
+        const hit = el.ownerDocument.elementFromPoint(x, y);
+        if (hit === el) {
+            return {kind: "clear", x: box.width * pair[0], y: box.height * pair[1], hit: label(hit)};
+        }
+        if (hit && el.contains(hit)) {
+            const tagged = label(hit);
+            const point = {
+                hit: tagged,
+                x: box.width * pair[0],
+                y: box.height * pair[1]
+            };
+            if (cover(tagged)) {
+                blocked = {kind: "covered", ...point};
+            } else if (!blocked || blocked.kind !== "covered") {
+                blocked = {kind: "child", ...point};
+            }
+            continue;
+        }
+        if (!hit) {
+            blocked = blocked || {kind: "none", hit: ""};
+            continue;
+        }
+        const hitBox = hit.getBoundingClientRect();
+        const inside = hitBox.width > 0 && hitBox.height > 0
+            && hitBox.left >= box.left - 8 && hitBox.top >= box.top - 8
+            && hitBox.right <= box.right + 8 && hitBox.bottom <= box.bottom + 8;
+        if (inside) {
+            const tagged = label(hit);
+            if (cover(tagged) || !blocked || blocked.kind !== "covered") {
+                blocked = {
+                    kind: "covered",
+                    hit: tagged,
+                    x: box.width * pair[0],
+                    y: box.height * pair[1]
+                };
+            }
+        }
+        else if (!blocked) blocked = {kind: "outside", hit: label(hit)};
+    }
+    return blocked || {kind: "none", hit: ""};
 }"""
 _SHARES_HOST_JS = """(button, grid) => {
     if (!button || !grid) return false;
@@ -144,6 +205,67 @@ def _skipped(cells: Sequence[str], skip_labels: Sequence[str]) -> bool:
     return False
 
 
+def target_within_bounds(
+    target_box: Mapping[str, float] | None,
+    bounds_box: Mapping[str, float] | None,
+    slack_px: float = 8,
+) -> bool:
+    """True when the target box sits inside the bounds, with a small edge slack.
+
+    A missing box or a non-positive width or height is outside. Slack expands
+    the bounds so a plot flush with the visual border still counts.
+    """
+    if not target_box or not bounds_box:
+        return False
+    try:
+        width = float(target_box["width"])
+        height = float(target_box["height"])
+        if width <= 0 or height <= 0:
+            return False
+        left = float(target_box["x"])
+        top = float(target_box["y"])
+        bounds_left = float(bounds_box["x"]) - slack_px
+        bounds_top = float(bounds_box["y"]) - slack_px
+        bounds_right = float(bounds_box["x"]) + float(bounds_box["width"]) + slack_px
+        bounds_bottom = float(bounds_box["y"]) + float(bounds_box["height"]) + slack_px
+    except (KeyError, TypeError, ValueError):
+        return False
+    return (
+        left >= bounds_left
+        and top >= bounds_top
+        and left + width <= bounds_right
+        and top + height <= bounds_bottom
+    )
+
+
+def format_read_failure(name: str, step: str, target: str, cause: object) -> str:
+    """One failure line: caller name, step, target or selector, and the cause."""
+    return f"{name}: {step} failed; target={target}; cause={cause}"
+
+
+def click_point_action(kind: str, hit: str) -> str:
+    """Decide whether one probed point may be right-clicked.
+
+    ``click`` is a clear point on the target. ``overlay`` is an in-bounds
+    tooltip cover such as ``rect.tooltip-overlay``. A chart mark, an outside
+    hit, and any other cover are ``reject`` and must not be clicked.
+    """
+    label = hit or ""
+    if kind in ("covered", "child") and (
+        "tooltip-overlay" in label or "clearCatcher" in label
+    ):
+        return "overlay"
+    if kind == "clear":
+        return "click"
+    return "reject"
+
+
+def _node_detached(cause: BaseException) -> bool:
+    """True when Playwright says the node was replaced or is no longer attached."""
+    text = str(cause).lower()
+    return "detach" in text or "not attached" in text
+
+
 def rows_to_label_values(
     rows: Sequence[Mapping[str, str]],
     *,
@@ -181,29 +303,39 @@ class VisualTable:
         self._timeout = (
             timeout_ms if timeout_ms is not None else settings.DEFAULT_TIMEOUT
         )
+        self._last_hit = ""
 
     def read_rows(
         self,
         container: Locator,
         *,
         name: str = "visual",
+        bounds: Locator | None = None,
     ) -> list[dict[str, str]]:
         """Right-click ``container``, read the grid, and return to the canvas.
 
-        ``name`` is opaque text for error messages. Rows are header → cell
-        strings. Integers are not parsed here.
+        ``name`` is opaque text for error messages. ``bounds`` is the intended
+        visual. When it is omitted, ``container`` is its own bounds. Rows are
+        header → cell strings. Integers are not parsed here. A failed target
+        check, menu click, or grid read is logged and raised. An empty list is
+        returned only after the grid was present and had no data rows.
         """
         opened = False
         rows: list[dict[str, str]] | None = None
         error: Exception | None = None
         try:
-            container.click(button="right", force=True, timeout=self._timeout)
-            self._click_show_as_table(name)
+            self._require_click_target(container, bounds, name)
+            self._right_click(container, bounds, name)
+            item = self._click_show_as_table(name)
+            self._confirm_menu_click(item, name)
             opened = True
-            self._wait_for_back_button(name)
-            table = self._visible_table(name)
-            self._expect_data_cell(table)
-            rows = self._collect_rows(table)
+            try:
+                self._wait_for_back_button(name)
+                rows = self._collect_live_grid(name)
+            except Exception as exc:
+                self._raise_read_failure(
+                    name, "read_grid", "role=grid|table|treegrid", exc
+                )
         except Exception as exc:
             error = exc
             if not opened:
@@ -219,15 +351,227 @@ class VisualTable:
             raise error
         return rows or []
 
+    def _raise_read_failure(
+        self, name: str, step: str, target: str, cause: BaseException | str
+    ) -> NoReturn:
+        """Log the failed step and raise. Cleanup must not replace this error."""
+        logger.error(
+            "step=%s name=%s target=%s cause=%s",
+            step,
+            name,
+            target,
+            cause,
+        )
+        message = format_read_failure(name, step, target, cause)
+        if isinstance(cause, BaseException):
+            raise AssertionError(message) from cause
+        raise AssertionError(message)
+
+    def _require_click_target(
+        self, container: Locator, bounds: Locator | None, name: str
+    ) -> None:
+        """Visible target whose box lies inside the intended visual. No click."""
+        limit = container if bounds is None else bounds
+        box = None
+        try:
+            container.scroll_into_view_if_needed(timeout=self._timeout)
+            if not container.is_visible():
+                raise AssertionError("target is not visible")
+            box = container.bounding_box()
+            bounds_box = limit.bounding_box()
+            if not target_within_bounds(box, bounds_box):
+                raise AssertionError(f"box={box} bounds={bounds_box}")
+        except Exception as exc:
+            self._raise_read_failure(
+                name, "right_click_target", f"{container} box={box}", exc
+            )
+
+    def _right_click(
+        self, container: Locator, bounds: Locator | None, name: str
+    ) -> None:
+        """Right-click a clear point, or an in-bounds tooltip overlay.
+
+        A chart mark and a node outside the target are not clicked. An overlay
+        is dismissed once and probed again. ``force`` is used only when that
+        cover is still the hit, at the probed point inside the target.
+        """
+        last_hit = ""
+        for target in self._click_candidates(container, bounds):
+            try:
+                probe = target.evaluate(_HIT_PROBE_JS)
+            except Error as exc:
+                self._raise_read_failure(name, "right_click_target", str(target), exc)
+            if self._click_probed_point(target, probe, name):
+                return
+            last_hit = self._last_hit
+        self._raise_read_failure(
+            name,
+            "right_click_target",
+            str(container),
+            f"no point on the target receives the click; hit={last_hit}",
+        )
+
+    def _click_probed_point(self, target: Locator, probe: object, name: str) -> bool:
+        """Click one probe result. False means this candidate is rejected."""
+        if not isinstance(probe, dict):
+            self._last_hit = "probe returned nothing"
+            return False
+        kind = str(probe.get("kind") or "none")
+        hit = str(probe.get("hit") or kind)
+        self._last_hit = hit
+        action = click_point_action(kind, hit)
+        if action == "reject":
+            return False
+        if action == "overlay":
+            logger.warning(
+                "step=right_click_target name=%s target=%s covered_by=%s",
+                name,
+                target,
+                hit,
+            )
+            try:
+                self._page.keyboard.press("Escape")
+            except Error:
+                pass
+            try:
+                probe = target.evaluate(_HIT_PROBE_JS)
+            except Error as exc:
+                self._raise_read_failure(name, "right_click_target", str(target), exc)
+            if not isinstance(probe, dict):
+                self._last_hit = hit
+                return False
+            kind = str(probe.get("kind") or "none")
+            hit = str(probe.get("hit") or kind)
+            self._last_hit = hit
+            action = click_point_action(kind, hit)
+            if action == "reject":
+                return False
+            if action == "overlay":
+                self._click_overlay(target, probe, name, hit)
+                return True
+        self._click_at(target, probe, name, hit)
+        return True
+
+    def _position(self, target: Locator, probe: dict, name: str, hit: str) -> dict[str, float]:
+        """Probed point inside the target. A missing point is not clicked."""
+        if "x" not in probe or "y" not in probe:
+            self._raise_read_failure(
+                name,
+                "right_click_target",
+                f"{target} hit={hit}",
+                "probe has no point",
+            )
+        return {"x": float(probe["x"]), "y": float(probe["y"])}
+
+    def _click_at(self, target: Locator, probe: dict, name: str, hit: str) -> None:
+        """Unforced right-click at a clear probed point."""
+        try:
+            target.click(
+                button="right",
+                position=self._position(target, probe, name, hit),
+                timeout=self._timeout,
+            )
+        except Exception as exc:
+            self._raise_read_failure(
+                name,
+                "right_click_target",
+                f"{target} hit={hit}",
+                exc,
+            )
+
+    def _click_overlay(self, target: Locator, probe: dict, name: str, hit: str) -> None:
+        """Right-click an in-bounds tooltip overlay or clear-catcher cover."""
+        try:
+            target.click(
+                button="right",
+                force=True,
+                position=self._position(target, probe, name, hit),
+                timeout=self._timeout,
+            )
+        except Exception as exc:
+            self._raise_read_failure(
+                name,
+                "right_click_target",
+                f"{target} hit={hit}",
+                exc,
+            )
+
+    def _click_candidates(
+        self, container: Locator, bounds: Locator | None
+    ) -> tuple[Locator, ...]:
+        """Plot first, then the visual body when it is a different node."""
+        if bounds is None:
+            return (container,)
+        try:
+            same = container.evaluate(
+                "(el, other) => el === other",
+                bounds.element_handle(timeout=1_000),
+            )
+        except Error:
+            same = False
+        if same:
+            return (container,)
+        return (container, bounds)
+
+    def _confirm_menu_click(self, item: Locator, name: str) -> None:
+        """The show-as-table click counts only after the table starts to open."""
+        deadline = time.monotonic() + self._timeout / 1000
+        while time.monotonic() < deadline:
+            try:
+                if not item.is_visible():
+                    return
+            except Error:
+                return
+            if self._back_button_ready() or self._data_grids():
+                return
+            remaining_ms = int((deadline - time.monotonic()) * 1000)
+            if remaining_ms <= 0:
+                break
+            try:
+                item.wait_for(state="hidden", timeout=min(300, remaining_ms))
+                return
+            except PlaywrightTimeoutError:
+                continue
+        self._raise_read_failure(
+            name,
+            "show_as_table_click",
+            "הצג כטבלה | Show as a table",
+            "menu click did not open a grid",
+        )
+
+    def _back_button_ready(self) -> bool:
+        """True when Back to report is already painted. Does not spend the full timeout."""
+        for root in self._roots():
+            for label in _BACK_TO_REPORT:
+                candidate = root.get_by_role("button", name=label, exact=True).filter(
+                    visible=True
+                )
+                try:
+                    if candidate.count() > 0:
+                        return True
+                except Error:
+                    continue
+        return False
+
     def _roots(self) -> tuple[FrameLocator | Page, Page]:
         """Report iframe first, then the outer page. Menus mount in either."""
         return (self._frame, self._page)
 
-    def _click_show_as_table(self, name: str) -> None:
-        """Click the bilingual menu item. A short wait leaves time for both labels."""
+    def _click_show_as_table(self, name: str) -> Locator:
+        """Click the bilingual menu item once it is visible and enabled.
+
+        A visible context menu without that item is not a click. The item is
+        not clicked until it is visible and enabled.
+        """
         deadline = time.monotonic() + self._timeout / 1000
         while time.monotonic() < deadline:
             for root in self._roots():
+                menu = root.get_by_role("menu").filter(visible=True)
+                try:
+                    # A visible menu without the show-as-table item keeps the loop going.
+                    menu.count()
+                except Error:
+                    pass
                 for label in _SHOW_TABLE:
                     remaining_ms = int((deadline - time.monotonic()) * 1000)
                     if remaining_ms <= 0:
@@ -243,9 +587,47 @@ class VisualTable:
                             )
                         except PlaywrightTimeoutError:
                             continue
-                        visible.first.click()
-                        return
-        raise AssertionError(f"{name!r} has no show-as-table menu item")
+                        candidate = visible.first
+                        try:
+                            expect(candidate).to_be_visible(
+                                timeout=min(400, remaining_ms)
+                            )
+                            expect(candidate).to_be_enabled(
+                                timeout=min(400, remaining_ms)
+                            )
+                        except (AssertionError, PlaywrightTimeoutError):
+                            continue
+                        try:
+                            candidate.click()
+                        except Exception as exc:
+                            self._raise_read_failure(
+                                name,
+                                "show_as_table_click",
+                                "הצג כטבלה | Show as a table",
+                                exc,
+                            )
+                        return candidate
+        self._raise_read_failure(
+            name,
+            "context_menu",
+            "menuitem הצג כטבלה | Show as a table",
+            f"menu item not visible; hit={self._last_hit}",
+        )
+
+    def _collect_live_grid(self, name: str) -> list[dict[str, str]]:
+        """Read rows from an attached grid. One detach is resolved again."""
+        table = self._visible_table(name)
+        expect(table).to_be_visible(timeout=self._timeout)
+        try:
+            self._expect_data_cell(table)
+            return self._collect_rows(table)
+        except Error as exc:
+            if not _node_detached(exc):
+                raise
+            table = self._visible_table(name)
+            expect(table).to_be_visible(timeout=self._timeout)
+            self._expect_data_cell(table)
+            return self._collect_rows(table)
 
     def _visible_table(self, name: str) -> Locator:
         """Visible grid that already has a data cell.

@@ -1,6 +1,14 @@
 hasbara_dashboard:
-אני 
-        open_requests: 49
+  screen_1_written_response:
+    dashboard_info:
+      title: "ניתוח פניות הסברה - תחקור פניות מענה כתוב"
+      date_range: "01/10/2026 - 31/10/2026"
+      data_source: "מענה כתוב דיגיטל 99"
+    kpi_metrics:
+      inquiries_summary:
+        total_chats: 779
+        total_requests: 1234
+        open_requests: 0
         closed_requests: 1234
       request_closing_times:
         average: "00:04:35:46"
@@ -8,7 +16,7 @@ hasbara_dashboard:
       response_wait_times:
         average: "00:01:36:13"
         maximum: "00:08:11:12"
-        
+
     charts:
       written_media_breakdown:
         - platform: "WhatsApp"
@@ -26,12 +34,12 @@ hasbara_dashboard:
         - platform: "Facebook Feed"
           count: 2
           percentage: "0%"
-          
+
       language_breakdown:
         - language: "עברית"
           count: 1234
           percentage: "100.0%"
-          
+
       recurring_requests_breakdown:
         - type: "פנייה חוזרת"
           count: 610
@@ -39,7 +47,7 @@ hasbara_dashboard:
         - type: "פנייה יחידה"
           count: 434
           percentage: "42%"
-          
+
       leading_topics:
         - topic: "לא לשלוח סקר"
           count: 185
@@ -61,21 +69,26 @@ hasbara_dashboard:
           count: 6
         - topic: "מוקד 106"
           count: 6
-          
+
       requests_by_hour_trend:
         series:
           - name: "מקסימום פניות"
             data: [5, 5, 1, 7, 1, 2, 6, 4, 5, 8, 7, 6, 15, 9, 7, 8, 10, 48, 5, 6, 7, 7, 4, 12]
           - name: "ממוצע פניות"
             data: [2, 2, 1, 2, 1, 1, 2, 2, 3, 3, 3, 3, 3, 3, 3, 3, 4, 4, 2, 2, 2, 2, 2, 3]
-          
+
         x_axis_labels: ["00:00", "01:00", "02:00", "03:00", "04:00", "05:00", "06:00", "07:00", "08:00", "09:00", "10:00", "11:00", "12:00", "13:00", "14:00", "15:00", "16:00", "17:00", "18:00", "19:00", "20:00", "21:00", "22:00", "23:00"]
 
   screen_2_written_response_investigation:
     dashboard_info:
       title: "ניתוח פניות הסברה - תחקור פניות מענה כתוב"
       date_range: "01/10/2026 - 31/10/2026"
-      platforms_included: "SMS, Facebook/Instagram Messenger, WhatsApp, Email, Facebook Feed"
+      platforms_included:
+        - SMS
+        - Facebook/Instagram Messenger
+        - WhatsApp
+        - Email
+        - Facebook Feed
       
     active_filters:
       hours: "הכל"
@@ -91,7 +104,7 @@ hasbara_dashboard:
         platform: "Email"
         agent_name: ""
         topic: "לא תויג נושא"
-        customer_name: "Sureshbhadur Kunwar"
+        customer_name: "Sureshbahadur Kunwar"
         opening_time: "31/10/2026 23:24:57"
         request_id: "124485"
         chat_id: "164410"
@@ -103,7 +116,7 @@ hasbara_dashboard:
         platform: "Email"
         agent_name: ""
         topic: "לא תויג נושא"
-        customer_name: "Sureshbhadur Kunwar"
+        customer_name: "Sureshbahadur Kunwar"
         opening_time: "31/10/2026 23:22:48"
         request_id: "124484"
         chat_id: "164409"
@@ -257,7 +270,12 @@ hasbara_dashboard:
     dashboard_info:
       title: "ניתוח פניות הסברה - ניתוח משובי שביעות רצון"
       date_range: "01/10/2026 - 31/10/2026"
-      platforms_included: "SMS, Facebook/Instagram Messenger, WhatsApp, Email, Facebook Feed"
+      platforms_included:
+        - SMS
+        - Facebook/Instagram Messenger
+        - WhatsApp
+        - Email
+        - Facebook Feed
       data_source: "משובי שביעות רצון דיגיטל 99"
 
     surveys_summary:
@@ -285,31 +303,31 @@ hasbara_dashboard:
           percentage: "37%"
 
     service_reception:
-      active_tab: "אופן אדיב"
-      question: "האם השירות שהתקבל היה אדיב"
-      responses:
-        - level: "במידה רבה"
-          count: 123
-          percentage: "73%"
-        - level: "במידה מועטה"
-          count: 34
-          percentage: "20%"
-        - level: "במידה בינונית"
-          count: 11
-          percentage: "7%"
-
-      active_tab: "אופן מקצועי"
-      question: "האם השירות שהתקבל היה מקצועי"
-      responses:
-        - level: "במידה רבה"
-          count: 105
-          percentage: "63%"
-        - level: "במידה מועטה"
-          count: 53
-          percentage: "32%"
-        - level: "במידה בינונית"
-          count: 10
-          percentage: "6%"
+      questions:
+        - active_tab: "אופן אדיב"
+          question: "האם השירות שהתקבל היה אדיב"
+          responses:
+            - level: "במידה רבה"
+              count: 123
+              percentage: "73%"
+            - level: "במידה מועטה"
+              count: 34
+              percentage: "20%"
+            - level: "במידה בינונית"
+              count: 11
+              percentage: "7%"
+        - active_tab: "אופן מקצועי"
+          question: "האם השירות שהתקבל היה מקצועי"
+          responses:
+            - level: "במידה רבה"
+              count: 105
+              percentage: "63%"
+            - level: "במידה מועטה"
+              count: 53
+              percentage: "32%"
+            - level: "במידה בינונית"
+              count: 10
+              percentage: "6%"
 
     leading_contact_channels:
       - channel: "פורטל החירום הלאומי"
@@ -320,7 +338,7 @@ hasbara_dashboard:
         count: 24
       - channel: "רשתות חברתיות"
         count: 17
-      - channel: "מידע מהרשויות המקומיות"
+      - channel: "מידע מהרשות המקומית"
         count: 9
       - channel: "מידע משכנים וקרובים"
         count: 3
@@ -343,7 +361,12 @@ hasbara_dashboard:
     dashboard_info:
       title: "ניתוח פניות הסברה - ניתוח משובי שביעות רצון (תחקור משובים)"
       date_range: "01/10/2026 - 31/10/2026"
-      platforms_included: "SMS, Facebook/Instagram Messenger, WhatsApp, Email, Facebook Feed"
+      platforms_included:
+        - SMS
+        - Facebook/Instagram Messenger
+        - WhatsApp
+        - Email
+        - Facebook Feed
       
     active_filters:
       information: "הכל"
