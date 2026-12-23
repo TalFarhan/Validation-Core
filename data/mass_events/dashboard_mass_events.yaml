@@ -1,0 +1,217 @@
+dashboard:
+  title: "תמ\"ץ אירועים המוניים"
+  notice: "הנתונים בטיוב על ידי מחוזות פקע\"ר"
+
+  screen_1_nature_center_activities:
+    title: "פעילויות מוקד טבע"
+
+    filters:
+      guidance_area:
+        - "אילת"
+      district: "כלל המחוזות"
+      sub_district: "כלל הנפות"
+      authority: "כלל הרשויות"
+      participants_min: 0
+      participants_max: 100000
+      defense_policy: "כלל המדיניות"
+      event_status: "כלל הסטטוסים"
+      institution: "כלל המוסדות"
+    date: "23.12.2026 ומעלה"
+
+    summary:
+      total_planned_activities: 90
+
+    activities_status:
+      full_activity:
+        label: "פעילות מלאה"
+        description: "ניתן לקיים התקהלויות ללא הגבלות"
+        count: 90
+        visible_rows_count: 7
+        activities:
+          - institution: "בית הספר השיטה"
+            activity: "הליכה ביום"
+            activity_date: "23/12/26"
+            participants: 12
+            alerts_last_48h: 0
+            guidance_area: "אילת"
+            district: "מחוז דרום"
+            sub_district: "נפת אילת"
+            authority: "אילת"
+            location: "אילת - ביס\"ש"
+            defense_policy: "פעילות מלאה"
+
+          - institution: "אלי\"ן - איגוד ישראלי לילדים נ..."
+            activity: "הליכה ביום"
+            activity_date: "23/12/26"
+            participants: 45
+            alerts_last_48h: 0
+            guidance_area: "אילת"
+            district: "מחוז דרום"
+            sub_district: "נפת אילת"
+            authority: "אילת"
+            location: "אילת"
+            defense_policy: "פעילות מלאה"
+
+          - institution: "עירוני ג'"
+            activity: "הליכה לילית - בין שקיעה לח..."
+            activity_date: "23/12/26"
+            participants: 95
+            alerts_last_48h: 0
+            guidance_area: "אילת"
+            district: "מחוז דרום"
+            sub_district: "נפת אילת"
+            authority: "אילת"
+            location: "אילת"
+            defense_policy: "פעילות מלאה"
+
+          - institution: "אולפנא לבנות שילה"
+            activity: "הליכה ביום"
+            activity_date: "23/12/26"
+            participants: 108
+            alerts_last_48h: 0
+            guidance_area: "אילת"
+            district: "מחוז דרום"
+            sub_district: "נפת אילת"
+            authority: "אילת"
+            location: "אנ\"א אילת"
+            defense_policy: "פעילות מלאה"
+
+          - institution: "חט\"ב בר אילן"
+            activity: "הליכה ביום"
+            activity_date: "23/12/26"
+            participants: 55
+            alerts_last_48h: 0
+            guidance_area: "אילת"
+            district: "מחוז דרום"
+            sub_district: "נפת אילת"
+            authority: "אילת"
+            location: "אילת"
+            defense_policy: "פעילות מלאה"
+
+          - institution: "6 שנתי אולפנא הר חברון"
+            activity: "הליכה ביום"
+            activity_date: "23/12/26"
+            participants: 120
+            alerts_last_48h: 0
+            guidance_area: "אילת"
+            district: "מחוז דרום"
+            sub_district: "נפת אילת"
+            authority: "אילת"
+            location: "אילת"
+            defense_policy: "פעילות מלאה"
+
+          - institution: "מעלה שחרות"
+            activity: "הליכה ביום"
+            activity_date: "23/12/26"
+            participants: 80
+            alerts_last_48h: 0
+            guidance_area: "אילת"
+            district: "מחוז דרום"
+            sub_district: "נפת אילת"
+            authority: "אילת"
+            location: "הר / נחל צפחות שביל ישרא..."
+            defense_policy: "פעילות מלאה"
+
+      partial_activity:
+        label: "פעילות חלקית"
+        description: "בשטח פתוח - עד 30 אנשים | במבנה - עד 300 אנשים"
+        count: 0
+        activities: []
+
+      limited_activity:
+        label: "פעילות מצומצמת"
+        description: "בשטח פתוח - עד 10 אנשים | במבנה - עד 100 אנשים"
+        count: 0
+        activities: []
+
+      essential_activity:
+        label: "פעילות הכרחית"
+        description: "אין לקיים התקהלויות בשטח פתוח ובמבנה"
+        count: 0
+        activities: []
+
+  screen_2_mass_events:
+    title: "אירועים המוניים"
+
+    filters:
+      guidance_area:
+        - "אילת"
+      district: "כלל המחוזות"
+      sub_district: "כלל הנפות"
+      authority: "כלל הרשויות"
+      participants_min: 0
+      participants_max: 100000
+      defense_policy: "כלל המדיניות"
+      event_status: "כלל הסטטוסים"
+      institution: "כלל המוסדות"
+    date: "23.12.2026 ומעלה"
+
+    summary:
+      planned_events: 1
+      upcoming_events: 1
+      cancelled_events: 0
+
+    events_status:
+      full_activity:
+        label: "פעילות מלאה / שגרה"
+        description: "ניתן לקיים התקהלויות ללא הגבלות"
+        planned_events: 1
+        upcoming_events: 1
+        cancelled_events: 0
+        events:
+          - name: "אירוע חברת מנרב"
+            status: "מתקיים"
+            participants: 1800
+            start_time: "23/12/26, 21:30"
+            end_time: "23/12/26, 21:00"
+            duration_days: 1
+            alerts_last_48h: 0
+            includes_overnight: "לא"
+            excepted: null
+            notes: null
+            guidance_area: "אילת"
+            district: "מחוז דרום"
+            sub_district: "נפת אילת"
+            authority: "אילת"
+            settlement: "אילת"
+            location: "אילת- מלון קלא..."
+            open_area_or_structure: null
+            defense_policy: "פעילות מלאה"
+
+      partial_activity:
+        label: "פעילות חלקית"
+        description: "בשטח פתוח - עד 30 אנשים | במבנה - עד 300 אנשים"
+        planned_events: 0
+        upcoming_events: 0
+        cancelled_events: 0
+        events: []
+
+      limited_activity:
+        label: "פעילות מצומצמת"
+        description: "בשטח פתוח - עד 10 אנשים | במבנה - עד 100 אנשים"
+        planned_events: 0
+        upcoming_events: 0
+        cancelled_events: 0
+        events: []
+
+      essential_activity:
+        label: "פעילות הכרחית"
+        description: "אין לקיים התקהלויות בשטח פתוח ובמבנה"
+        planned_events: 0
+        upcoming_events: 0
+        cancelled_events: 0
+        events: []
+
+  map_legend:
+    mass_events:
+      - label: "מתקיים"
+        marker: "נקודה ירוקה"
+    nature_center_reports:
+      marker: "נקודה שחורה"
+    current_defense_policy:
+      - "פעילות מלאה"
+      - "פעילות מלאה ב"
+      - "פעילות חלקית"
+      - "פעילות חלקית ב"
+      - "פעילות מצומצמת"
+      - "שגרה"
