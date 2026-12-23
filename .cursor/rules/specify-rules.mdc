@@ -5,7 +5,7 @@ alwaysApply: true
 <!-- SPECKIT START -->
 For additional context about technologies to be used, project structure,
 shell commands, and other important information, read the current plan
-at specs/077-public-inquiries-feedback-date-range/plan.md
+at specs/078-marsal-filter-settle/plan.md
 
 When adapting behavior or fixing issues for a specific dashboard, keep changes
 scoped to the target report/component, preserve backward compatibility in shared
