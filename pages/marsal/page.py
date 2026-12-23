@@ -133,6 +133,17 @@ _ROW_PAIR_JS = """(root, needle) => {
             if (parts.length) return want + " " + parts.join(" ");
         }
     }
+    // A stacked icon card paints the number above the label. The ancestor
+    // leftover walk never inspects this root, and the 36px Y gate drops it.
+    const rootText = canon(root.innerText || "");
+    if (rootText.includes(want)) {
+        const rootNums = rootText
+            .split(want)
+            .join(" ")
+            .replace(/\\d+\\s*פריטים/g, " ")
+            .match(/-?\\d[\\d,.]*/g) || [];
+        if (rootNums.length === 1) return want + " " + rootNums[0];
+    }
     const labelBox = label.getBoundingClientRect();
     const labelMid = labelBox.y + labelBox.height / 2;
     const numeric = (el) => {
@@ -173,13 +184,15 @@ _ROW_PAIR_JS = """(root, needle) => {
             if (match) {
                 const box = match.getBoundingClientRect();
                 const gap = Math.abs((box.y + box.height / 2) - labelMid);
-                if (gap <= 36) return want + " " + local[0];
+                // Adjacent bars sit about 25px apart. Keep the pair on this row.
+                if (gap <= 18) return want + " " + local[0];
             }
         }
         host = host.parentElement;
     }
     let best = "";
     let bestGap = 1e9;
+    const labelMidX = labelBox.x + labelBox.width / 2;
     for (const el of root.querySelectorAll("[aria-label], rect, text, tspan")) {
         if (el === label) continue;
         const rect = el.getBoundingClientRect();
@@ -187,13 +200,17 @@ _ROW_PAIR_JS = """(root, needle) => {
         if (!aria.startsWith("#") && rect.height < 2 && rect.width < 2) continue;
         const text = numeric(el);
         if (!text) continue;
-        const gap = Math.abs((rect.y + rect.height / 2) - labelMid);
+        const dy = Math.abs((rect.y + rect.height / 2) - labelMid);
+        // Adjacent bars sit about 25px apart. Keep the pair on this row.
+        if (dy > 18) continue;
+        const dx = (rect.x + rect.width / 2) - labelMidX;
+        const gap = Math.hypot(dx, dy);
         if (gap < bestGap) {
             bestGap = gap;
             best = text;
         }
     }
-    if (!best || bestGap > 36) return labelText;
+    if (!best) return labelText;
     return want + " " + best;
 }"""
 _CHART_IMAGE_JS = """el => {
@@ -1152,7 +1169,7 @@ class MarsalPage(ReportShell):
     def _row_text(self, needle: str, scope: Locator | None) -> str:
         hosts = self._row_hosts(scope)
         for variant in self._quote_variants(needle):
-            for host in hosts:
+            for index, host in enumerate(hosts):
                 paired = ""
                 try:
                     paired = str(host.evaluate(_ROW_PAIR_JS, variant) or "")
@@ -1160,6 +1177,24 @@ class MarsalPage(ReportShell):
                     paired = ""
                 if paired and self._numbers_after(paired, [variant]):
                     return paired
+                # A stacked card host paints one leftover number. A chart host
+                # has many, so keep the ancestor pair walk for those visuals.
+                if index == 0:
+                    host_text = ""
+                    try:
+                        host_text = _plain(host.inner_text(timeout=1500))
+                    except Exception:
+                        host_text = ""
+                    host_numbers = (
+                        self._numbers_after(host_text, [variant]) if host_text else []
+                    )
+                    if len(host_numbers) == 1:
+                        try:
+                            painted = str(host.evaluate(_ROW_JS, variant) or "")
+                        except Exception:
+                            painted = ""
+                        if painted and self._numbers_after(painted, [variant]):
+                            return painted
             host = hosts[0]
             try:
                 text = host.evaluate(_ROW_JS, variant)
