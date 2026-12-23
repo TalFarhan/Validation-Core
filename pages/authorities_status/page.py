@@ -619,6 +619,7 @@ class AuthoritiesStatusPage(ReportShell):
         self._block_title = ""
         self._block_export_cache: list[dict] | None = None
         self._last_nav_match = ""
+        self._screen_1_selected: dict[str, list[str]] = {}
 
     def _report_ready_locator(self):
         return self._iframe_phrase_locator(self.DASHBOARD_SEARCH_TERM)
@@ -679,6 +680,13 @@ class AuthoritiesStatusPage(ReportShell):
         role_name = self._role_name(slicer_id)
         if slicer_id == "date":
             self._select_date(value)
+            self.wait_for_screen_1_idle()
+            # Date refresh can clear SmartFilter chips. Restore the labels that
+            # were selected before the date apply.
+            self._restore_screen_1_filters(
+                list(self._screen_1_selected.get("district", [])),
+                list(self._screen_1_selected.get("sub_district", [])),
+            )
             return
         slicer = self._slicer(slicer_id, role_name)
         control = self._visible_slicer_control(slicer, slicer_id)
@@ -693,6 +701,13 @@ class AuthoritiesStatusPage(ReportShell):
             self._select_sandbox(role_name, value)
         self.wait_for_screen_1_idle()
         self._require_filter_label(slicer_id, value)
+        chosen = self._screen_1_selected.setdefault(slicer_id, [])
+        if value not in chosen:
+            chosen.append(value)
+        if slicer_id == "sub_district":
+            district = self._current_filter_labels("district")
+            if district:
+                self._require_filter_label("district", district[0])
 
     def _visible_slicer_control(self, slicer: Slicer, slicer_id: str) -> Locator | None:
         """Visible combobox for ``slicer_id``, skipping a hidden duplicate."""
@@ -807,30 +822,130 @@ class AuthoritiesStatusPage(ReportShell):
         if field is not None:
             self._select_sandbox(role_name, value)
 
+    def _chip_texts_match_placeholder(self, placeholder: str, chips: list[str]) -> bool:
+        """True when chip text belongs to this SmartFilter prompt."""
+        if placeholder == "בחירת מחוז":
+            return any("מחוז" in item for item in chips)
+        if placeholder == "בחירת נפה":
+            return any("נפת" in item or "נפה" in item for item in chips)
+        return True
+
+    def _chips_match_slicer(self, slicer_id: str, chips: list[str]) -> bool:
+        """True when sandbox chips belong to this Screen 1 slicer."""
+        if slicer_id == "district":
+            return self._chip_texts_match_placeholder("בחירת מחוז", chips)
+        if slicer_id == "sub_district":
+            return self._chip_texts_match_placeholder("בחירת נפה", chips)
+        return True
+
+    def _current_filter_labels(self, slicer_id: str) -> list[str]:
+        """One live read of selected labels. Empty when the control is a placeholder."""
+        role_name = self._role_name(slicer_id)
+        chips = self._chips(role_name)
+        if chips and self._chips_match_slicer(slicer_id, chips):
+            return chips
+        slicer = self._slicer(slicer_id, role_name)
+        control = self._visible_slicer_control(slicer, slicer_id)
+        if control is None:
+            return []
+        try:
+            shown = _plain(control.inner_text(timeout=min(self.timeout, 2000)))
+        except Exception:
+            return []
+        if not shown or shown == role_name:
+            return []
+        if slicer_id in {"district", "sub_district"} and not self._chips_match_slicer(
+            slicer_id, [shown]
+        ):
+            return []
+        return [shown]
+
     def _live_filter_labels(self, slicer_id: str) -> list[str]:
         """Selected labels from a sandbox chip, else the combobox text."""
-        role_name = self._role_name(slicer_id)
-        deadline = time.monotonic() + min(self.timeout / 1000, 8)
-        chips: list[str] = []
+        deadline = time.monotonic() + self.timeout / 1000
+        labels: list[str] = []
         while True:
-            chips = self._chips(role_name)
-            if chips:
-                return chips
+            labels = self._current_filter_labels(slicer_id)
+            if labels:
+                return labels
             if time.monotonic() >= deadline:
                 break
             # Sandbox token lists can disappear for a few seconds after a pick.
             self.page.wait_for_timeout(250)
-        slicer = self._slicer(slicer_id, role_name)
-        control = self._visible_slicer_control(slicer, slicer_id)
-        if control is None:
-            return chips
-        try:
-            shown = _plain(control.inner_text(timeout=self.timeout))
-        except Exception:
-            return chips
-        if not shown or shown == role_name:
-            return chips
-        return [shown]
+        return labels
+
+    def _await_live_filter_labels(
+        self, slicer_id: str, expected: list[str] | None = None
+    ) -> list[str]:
+        """Wait until live labels return. Raise when the painted selection stays empty."""
+        shown = self._live_filter_labels(slicer_id)
+        if expected:
+            if any(
+                want in item or item in want
+                for want in expected
+                for item in shown
+            ):
+                return shown
+        elif shown:
+            return shown
+        role_name = self._role_name(slicer_id)
+        raise AssertionError(
+            f"Slicer {role_name!r} shows {shown!r} after waiting for {expected or 'a selected label'!r}"
+        )
+
+    def _restore_screen_1_filters(
+        self, district: list[str], sub_district: list[str]
+    ) -> None:
+        """Put district and sub-district back when a date apply cleared them."""
+        if district:
+            for label in district:
+                self._reselect_sandbox_after_date("בחירת מחוז", label)
+            self._await_live_filter_labels("district", district)
+        if sub_district:
+            for label in sub_district:
+                self._reselect_sandbox_after_date("בחירת נפה", label)
+            self._await_live_filter_labels("sub_district", sub_district)
+
+    def _reselect_sandbox_after_date(self, placeholder: str, value: str) -> None:
+        """Re-pick a SmartFilter chip after a date change emptied the hidden select."""
+        last_error = ""
+        for _attempt in range(3):
+            field, frame = self._wait_sandbox_input(placeholder)
+            if field is None or frame is None:
+                last_error = "no sandbox input"
+                continue
+            self._wait_sandbox_options(frame, placeholder, timeout_ms=self.timeout)
+            picked = self._sandbox_pick_now(frame, placeholder, value)
+            if not picked.get("ok"):
+                self._open_sandbox_dropdown(field, frame)
+                self._pick_sandbox_choice(field, value)
+            deadline = time.monotonic() + self.timeout / 1000
+            while time.monotonic() < deadline:
+                if self._sandbox_has_value(placeholder, value):
+                    self.wait_for_screen_1_idle()
+                    if self._sandbox_has_value(placeholder, value):
+                        return
+                    break
+                self.page.wait_for_timeout(250)
+            last_error = str(self._chips(placeholder))
+        raise AssertionError(
+            f"Slicer {placeholder!r} shows {last_error!r} and does not contain {value!r}"
+        )
+
+    def wait_for_screen_1_filter_labels(self) -> None:
+        """Wait until Screen 1 district and sub-district labels are live."""
+        self.wait_for_screen_1_idle()
+        remembered_district = list(self._screen_1_selected.get("district", []))
+        remembered_sub = list(self._screen_1_selected.get("sub_district", []))
+        if remembered_district or remembered_sub:
+            self._restore_screen_1_filters(remembered_district, remembered_sub)
+            return
+        district = self._live_filter_labels("district")
+        sub_district = self._live_filter_labels("sub_district")
+        if not district and not sub_district:
+            raise AssertionError(
+                "Screen 1 district and sub-district labels were empty after settle"
+            )
 
     def _require_filter_label(self, slicer_id: str, value: str) -> None:
         """Fail when the live district or sub-district control does not show ``value``."""
@@ -849,8 +964,10 @@ class AuthoritiesStatusPage(ReportShell):
     ) -> None:
         """Open the date combobox and choose ``value``.
 
-        ``Slicer.select`` runs when the open listbox is named ``בחירת תאריך``
-        or ``SlicerDate``. Otherwise the visible row or the slicer search is used.
+        A date that is already painted is clicked at once. A virtualized
+        list that opened on another month is scrolled with ``_pick_open_date``.
+        The shared slicer wait is not used, because that wait sits on a
+        missing option for the full action timeout.
         """
         settle = settle or self._screen_1_settle
         role_name = self._role_name("date")
@@ -867,24 +984,12 @@ class AuthoritiesStatusPage(ReportShell):
         for attempt in range(2):
             control = self._visible_date_control() or control
             expect(control).to_be_visible(timeout=self.timeout)
-            control.click(force=True)
-            listbox_name, listbox_frame = self._date_listbox()
-            if listbox_name in {role_name, "SlicerDate"} and listbox_frame is not None:
-                self.page.keyboard.press("Escape")
-                Slicer(
-                    page=self.page,
-                    frame=listbox_frame,
-                    definitions=(
-                        SlicerDefinition(
-                            id="date",
-                            role_name=listbox_name,
-                            kind="dropdown",
-                        ),
-                    ),
-                    settle=settle,
-                    timeout_ms=self.timeout,
-                ).select("date", value)
+            self._ensure_date_dropdown_open(control)
+            choice = self._visible_date_choice(value)
+            if choice is not None:
+                choice.click(force=True)
             else:
+                self._ensure_date_dropdown_open(control)
                 self._pick_open_date(control, value)
             settle("after_select")
             control = self._visible_date_control() or control
@@ -900,6 +1005,32 @@ class AuthoritiesStatusPage(ReportShell):
         raise AssertionError(
             f"Slicer 'date' combobox {shown!r} does not contain {value!r}"
         )
+
+    def _ensure_date_dropdown_open(self, control: Locator) -> None:
+        """Open the date list when it is closed, then wait for a painted row."""
+        if self._date_scroll_container() is None and self._visible_date_choice_row() is None:
+            control.click(force=True)
+        self._wait_for_date_rows()
+        if self._date_scroll_container() is None and self._visible_date_choice_row() is None:
+            control.click(force=True)
+            self._wait_for_date_rows()
+
+    def _visible_date_choice_row(self) -> Locator | None:
+        """Any visible date row, used to tell whether the dropdown is open."""
+        for frame in self.page.frames:
+            rows = frame.locator(self._date_row_selector())
+            try:
+                count = min(rows.count(), 8)
+            except Exception:
+                continue
+            for index in range(count):
+                row = rows.nth(index)
+                try:
+                    if row.is_visible():
+                        return row
+                except Exception:
+                    continue
+        return None
 
     def _visible_date_control(self) -> Locator | None:
         """Visible ``בחירת תאריך`` combobox on the current screen."""
@@ -1229,7 +1360,11 @@ class AuthoritiesStatusPage(ReportShell):
         )
 
     def _sandbox_input(self, placeholder: str) -> tuple[Locator | None, object]:
-        """Smart-filter input inside the visual sandbox."""
+        """Smart-filter input inside the visual sandbox.
+
+        A chosen chip clears the prompt, so the input is also found from the
+        combo whose token belongs to this placeholder.
+        """
         for frame in self.page.frames:
             url = frame.url or ""
             if "sandbox" not in url.lower():
@@ -1240,7 +1375,44 @@ class AuthoritiesStatusPage(ReportShell):
                     return field.first, frame
             except Exception:
                 continue
+            combo = self._sandbox_combo_for_placeholder(frame, placeholder)
+            if combo is None:
+                continue
+            field = combo.locator("input").first
+            try:
+                if field.count() > 0:
+                    return field, frame
+            except Exception:
+                continue
         return None, None
+
+    def _sandbox_combo_for_placeholder(self, frame: object, placeholder: str) -> Locator | None:
+        """Sandbox combo for ``placeholder``, including after the prompt is cleared."""
+        combos = frame.locator("div.ssCombo")
+        try:
+            count = combos.count()
+        except Exception:
+            return None
+        for index in range(count):
+            combo = combos.nth(index)
+            try:
+                prompt = ""
+                field = combo.locator("input")
+                if field.count() > 0:
+                    prompt = _plain(field.first.get_attribute("placeholder") or "")
+                if prompt == placeholder:
+                    return combo
+                tokens = [
+                    _plain(text)
+                    for text in combo.locator("li.Token").all_inner_texts()
+                    if _plain(text)
+                ]
+            except Exception:
+                continue
+            if self._chip_texts_match_placeholder(placeholder, tokens):
+                if placeholder in {"בחירת מחוז", "בחירת נפה"}:
+                    return combo
+        return None
 
     def _wait_sandbox_input(
         self, placeholder: str, timeout_ms: int | None = None
@@ -1523,15 +1695,15 @@ class AuthoritiesStatusPage(ReportShell):
                         ):
                             continue
                         chips.append(cleaned)
-                    if chips:
+                    if chips and self._chip_texts_match_placeholder(placeholder, chips):
                         return chips
             except Exception:
                 pass
         tokens = self._sandbox_selected_tokens(placeholder)
-        if tokens:
+        if tokens and self._chip_texts_match_placeholder(placeholder, tokens):
             return tokens
         found, titles = self._sandbox_tokens(placeholder)
-        if found:
+        if found and titles and self._chip_texts_match_placeholder(placeholder, titles):
             return titles
         return []
 
@@ -1548,7 +1720,16 @@ class AuthoritiesStatusPage(ReportShell):
                         const input = wrap.querySelector('input');
                         return input ? (input.getAttribute('placeholder') || '') : '';
                       };
+                      const tokenText = (combo) => Array.from(combo.querySelectorAll('li.Token')).map((token) =>
+                        (token.getAttribute('title') || token.getAttribute('data-value') || token.innerText || '').trim()
+                      ).filter(Boolean);
                       let wrap = combos.find((combo) => promptOf(combo) === placeholder);
+                      if (!wrap && placeholder === 'בחירת מחוז') {
+                        wrap = combos.find((combo) => tokenText(combo).some((text) => text.includes('מחוז')));
+                      }
+                      if (!wrap && placeholder === 'בחירת נפה') {
+                        wrap = combos.find((combo) => tokenText(combo).some((text) => text.includes('נפת') || text.includes('נפה')));
+                      }
                       if (!wrap && placeholder === 'בחירת מחוז') {
                         const policy = combos.findIndex((combo) => promptOf(combo) === 'מדיניות התגוננות');
                         if (policy >= 0) wrap = combos[policy + 1];
@@ -1558,9 +1739,7 @@ class AuthoritiesStatusPage(ReportShell):
                         if (authority > 0) wrap = combos[authority - 1];
                       }
                       if (!wrap) return [];
-                      return Array.from(wrap.querySelectorAll('li.Token')).map((token) =>
-                        (token.getAttribute('title') || token.getAttribute('data-value') || token.innerText || '').trim()
-                      ).filter(Boolean);
+                      return tokenText(wrap);
                     }""",
                     placeholder,
                 )
@@ -1594,7 +1773,16 @@ class AuthoritiesStatusPage(ReportShell):
                         const input = wrap.querySelector('input');
                         return input ? (input.getAttribute('placeholder') || '') : '';
                       };
+                      const tokenText = (combo) => Array.from(combo.querySelectorAll('li.Token')).map((token) =>
+                        (token.getAttribute('title') || token.getAttribute('data-value') || token.innerText || '').trim()
+                      ).filter(Boolean);
                       let wrap = combos.find((combo) => promptOf(combo) === placeholder);
+                      if (!wrap && placeholder === 'בחירת מחוז') {
+                        wrap = combos.find((combo) => tokenText(combo).some((text) => text.includes('מחוז')));
+                      }
+                      if (!wrap && placeholder === 'בחירת נפה') {
+                        wrap = combos.find((combo) => tokenText(combo).some((text) => text.includes('נפת') || text.includes('נפה')));
+                      }
                       if (!wrap && placeholder === 'בחירת מחוז') {
                         const policy = combos.findIndex((combo) => promptOf(combo) === 'מדיניות התגוננות');
                         if (policy >= 0) wrap = combos[policy + 1];
@@ -1879,6 +2067,24 @@ class AuthoritiesStatusPage(ReportShell):
             if sibling_prompt and len(unique_other) == 1:
                 return True, unique_other[0]
         if named_empty:
+            identity: list[str] = []
+            for item in described:
+                for title in _chip_values(item):
+                    if title not in identity:
+                        identity.append(title)
+            matched = [
+                title
+                for title in identity
+                if (
+                    (wanted == "בחירת מחוז" and "מחוז" in title)
+                    or (
+                        wanted == "בחירת נפה"
+                        and ("נפת" in title or "נפה" in title)
+                    )
+                )
+            ]
+            if matched:
+                return True, matched
             return True, []
         return False, []
 
@@ -1974,13 +2180,15 @@ class AuthoritiesStatusPage(ReportShell):
     def read_screen_1_metrics(self) -> dict:
         """Screen 1 date, filters, survey, status, facilities, and missing report."""
         expect(self._report_ready_locator()).to_be_visible(timeout=self.timeout)
-        district = self._live_filter_labels("district")
+        self.wait_for_screen_1_filter_labels()
+        district = self._await_live_filter_labels("district")
+        sub_district = self._await_live_filter_labels("sub_district")
         return {
-            "date": self._read_date(),
             "filters": {
                 "district": district[0] if district else "",
-                "sub_district": self._live_filter_labels("sub_district"),
+                "sub_district": sub_district,
             },
+            "date": self._read_date(),
             "survey_status": self._read_survey_status(),
             "authorities_status": self._read_authorities_status(),
             "facilities": self._read_facilities(),
@@ -2096,12 +2304,78 @@ class AuthoritiesStatusPage(ReportShell):
             return None
         return frame.locator('[data-authorities-grid="active"]').first
 
+    def _painted_svg_digit(self, svg: Locator) -> str:
+        """Digit from SVG text or tspan. aria-label is used only as a fallback."""
+        digit = re.compile(r"\d")
+        try:
+            if svg.count() == 0:
+                return ""
+            expect(svg.first).to_be_visible(timeout=self.timeout)
+        except Exception:
+            return ""
+        text = svg.first.locator("text, tspan").filter(has_text=digit)
+        try:
+            expect(text.first).to_be_visible(timeout=self.timeout)
+            painted = _plain(text.first.text_content(timeout=self.timeout) or "")
+            numbers = re.findall(r"\d+", painted.replace(",", ""))
+            if numbers:
+                return numbers[0]
+        except Exception:
+            pass
+        try:
+            painted = _plain(svg.first.text_content(timeout=self.timeout) or "")
+            numbers = re.findall(r"\d+", painted.replace(",", ""))
+            if numbers:
+                return numbers[0]
+        except Exception:
+            pass
+        try:
+            label = _plain(svg.first.get_attribute("aria-label") or "")
+        except Exception:
+            label = ""
+        numbers = re.findall(r"\d+", label)
+        return numbers[0] if numbers else ""
+
+    def _survey_filled_digit(self) -> str:
+        """Painted Screen 1 survey count beside רשויות הזינו את הסקר."""
+        caption = "רשויות הזינו את הסקר"
+        node = self._visible_text(caption)
+        host = None
+        if node is not None:
+            climbed = node.locator(_VISUAL_XPATH)
+            try:
+                if climbed.count() > 0:
+                    host = climbed.first
+            except Exception:
+                host = node
+        if host is None:
+            host = node
+        svg = None
+        if host is not None:
+            named = host.locator("svg[aria-label^='GOALS_COUNT_MUNI']")
+            try:
+                if named.count() > 0:
+                    svg = named
+            except Exception:
+                svg = None
+            if svg is None:
+                scoped = host.locator("svg")
+                try:
+                    if scoped.count() > 0:
+                        svg = scoped
+                except Exception:
+                    svg = None
+        if svg is None:
+            svg = self._report_frame().locator("svg[aria-label^='GOALS_COUNT_MUNI']")
+        painted = self._painted_svg_digit(svg)
+        if painted:
+            return painted
+        return self._survey_measure_text("svg[aria-label^='GOALS_COUNT_MUNI']")
+
     def _read_survey_status(self) -> dict:
-        """Filled count and the out-of total from the report-frame measure SVGs."""
+        """Filled count from the painted survey card, then the out-of total."""
         return {
-            "filled": self._survey_measure_text(
-                "svg[aria-label^='GOALS_COUNT_MUNI']"
-            ),
+            "filled": self._survey_filled_digit(),
             "out_of": self._survey_measure_text("svg[aria-label*='Muni_Code']"),
         }
 
@@ -5283,25 +5557,46 @@ class AuthoritiesStatusPage(ReportShell):
                 continue
         return False
 
+    def _dismiss_context_menu(self) -> None:
+        """Close a leftover Power BI context menu without treating it as table view."""
+        for _ in range(2):
+            try:
+                self.page.keyboard.press("Escape")
+            except Exception:
+                return
+            self.page.wait_for_timeout(150)
+
+    def _hierarchy_only_menu(self) -> bool:
+        """True when the open menu is drill commands and not Show as a table."""
+        items = [item for item in self._open_menu_text() if item]
+        if not items:
+            return False
+        pattern = self._show_table_pattern()
+        if any(pattern.search(item) for item in items):
+            return False
+        return any("הרמה הבאה" in item for item in items)
+
     def _back_to_report(self, name: str) -> None:
         """Leave Show as a table so the next sub-tab can open.
 
         A missing control is a clean return when the export grid is already
-        gone. The authority table is not that grid.
+        gone. The authority table is not that grid. A hierarchy menu left
+        open after a missed Show as a table is dismissed and is not a
+        table-view failure.
         """
-        if self._menu_blocks_back():
-            try:
-                self.page.keyboard.press("Escape")
-            except Exception:
-                pass
+        if self._hierarchy_only_menu():
+            self._dismiss_context_menu()
+        if self._compact_back_box() is None and not self._export_grid_open():
+            return
         clicked = self._click_back_to_report()
         if not clicked and self._compact_back_visible(4000):
             clicked = self._click_back_to_report()
         if not clicked:
-            if self._export_grid_open():
+            if self._export_view_open():
                 raise AssertionError(
-                    f"{name}: 'חזרה לדוח' was not visible to leave Show as a table "
-                    "(export_grid=True)"
+                    f"{name}: 'חזרה לדוח' did not leave Show as a table "
+                    f"(back_visible={self._compact_back_box() is not None}, "
+                    f"export_grid={self._export_grid_open()})"
                 )
             return
         try:
@@ -5392,12 +5687,13 @@ class AuthoritiesStatusPage(ReportShell):
         )
         for x, y in gestures:
             self.page.mouse.click(x, y, button="right")
-            if self._click_show_table_in_any_frame():
+            if self._click_show_table_in_any_frame() and self._show_table_confirmed(4000):
                 return
-            try:
-                self.page.keyboard.press("Escape")
-            except Exception:
-                pass
+            if self._hierarchy_only_menu():
+                # The plot rectangle opened drill commands. Stop right-clicking it.
+                self._dismiss_context_menu()
+                break
+            self._dismiss_context_menu()
         try:
             visual.click(
                 position={
@@ -5408,9 +5704,9 @@ class AuthoritiesStatusPage(ReportShell):
                 timeout=3000,
             )
             self.page.keyboard.press("Shift+F10")
-            if self._click_show_table_in_any_frame():
+            if self._click_show_table_in_any_frame() and self._show_table_confirmed(4000):
                 return
-            self.page.keyboard.press("Escape")
+            self._dismiss_context_menu()
         except Exception:
             pass
         more = visual.get_by_role(
@@ -5421,8 +5717,10 @@ class AuthoritiesStatusPage(ReportShell):
             try:
                 if more.count() > 0:
                     more.first.click(force=True, timeout=2000)
-                    if self._click_show_table_in_any_frame():
+                    if self._click_show_table_in_any_frame() and self._show_table_confirmed(4000):
                         return
+                    if self._hierarchy_only_menu():
+                        self._dismiss_context_menu()
             except Exception:
                 pass
         try:
@@ -5435,9 +5733,9 @@ class AuthoritiesStatusPage(ReportShell):
             ).filter(visible=True)
             if button.count() > 0:
                 button.first.click(timeout=2000)
-                if self._click_show_table_in_any_frame():
+                if self._click_show_table_in_any_frame() and self._show_table_confirmed(4000):
                     return
-                self.page.keyboard.press("Escape")
+                self._dismiss_context_menu()
         except Exception:
             pass
         try:
@@ -5472,9 +5770,9 @@ class AuthoritiesStatusPage(ReportShell):
                     "y": 0,
                 }
                 self.page.mouse.click(origin["x"] + point["x"], origin["y"] + point["y"])
-                if self._click_show_table_in_any_frame():
+                if self._click_show_table_in_any_frame() and self._show_table_confirmed(4000):
                     return
-                self.page.keyboard.press("Escape")
+                self._dismiss_context_menu()
         except Exception:
             pass
         raise AssertionError(
@@ -6654,6 +6952,16 @@ class AuthoritiesStatusPage(ReportShell):
         """True when Show as a table has a data grid besides the authority table."""
         return self._non_authority_export_grid() is not None
 
+    def _export_view_open(self) -> bool:
+        """True when Show as a table is open.
+
+        Compact Back to report is enough, including a grid that has a רשות
+        column. A normal authority grid without that control stays closed.
+        """
+        if self._compact_back_box() is not None:
+            return True
+        return self._export_grid_open()
+
     def _compact_back_visible(self, timeout_ms: int) -> bool:
         """True once a compact Back to report control is visible in any frame."""
         if self._compact_back_box() is not None:
@@ -7059,6 +7367,8 @@ class AuthoritiesStatusPage(ReportShell):
         """Open the page named by ``title``. Do not assert the title as data."""
         self._block_title = title
         self._block_export_cache = None
+        if self._compact_back_box() is not None:
+            self._back_to_report(title)
         labels = self._page_nav_labels(title)
         opened = self._click_page_nav(labels)
         if not opened and not self._locator_visible(self._block_ready_locator()):
@@ -7401,6 +7711,7 @@ class AuthoritiesStatusPage(ReportShell):
             return
         for key, value in filters.items():
             if value is None:
+                self._clear_block_filter(str(key))
                 continue
             if key == "בחירת_משימות_מתוך_יעדים":
                 self._ensure_targets_page(block)
@@ -7413,6 +7724,54 @@ class AuthoritiesStatusPage(ReportShell):
                     used_checkbox = True
             if used_checkbox:
                 self._click_filter_button(str(key))
+
+    def _clear_block_filter(self, key: str) -> None:
+        """Clear a leftover slicer when the golden filter is null."""
+        role_name = self._filter_role_name(key)
+        chips = self._chips(role_name)
+        if not chips:
+            return
+        cleared = False
+        for frame in self.page.frames:
+            if "sandbox" not in (frame.url or "").lower():
+                continue
+            try:
+                cleared = bool(
+                    frame.evaluate(
+                        """(placeholder) => {
+                          const combos = Array.from(document.querySelectorAll('div.ssCombo'));
+                          const promptOf = (wrap) => {
+                            const input = wrap.querySelector('input');
+                            return input ? (input.getAttribute('placeholder') || '') : '';
+                          };
+                          const tokenText = (combo) => Array.from(combo.querySelectorAll('li.Token')).map((token) =>
+                            (token.getAttribute('title') || token.getAttribute('data-value') || token.innerText || '').trim()
+                          ).filter(Boolean);
+                          let wrap = combos.find((combo) => promptOf(combo) === placeholder);
+                          if (!wrap && placeholder === 'בחירת מחוז') {
+                            wrap = combos.find((combo) => tokenText(combo).some((text) => text.includes('מחוז')));
+                          }
+                          if (!wrap && placeholder === 'בחירת נפה') {
+                            wrap = combos.find((combo) => tokenText(combo).some((text) => text.includes('נפת') || text.includes('נפה')));
+                          }
+                          if (!wrap) return false;
+                          const tokens = Array.from(wrap.querySelectorAll('li.Token'));
+                          if (!tokens.length) return false;
+                          for (const token of tokens) {
+                            const closer = token.querySelector('.TokenClose, a, span, button') || token;
+                            closer.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+                          }
+                          return true;
+                        }""",
+                        role_name,
+                    )
+                )
+            except Exception:
+                continue
+            if cleared:
+                break
+        if cleared:
+            self.wait_for_block_idle()
 
     def _checked_slicer_labels(self, role_name: str) -> list[str]:
         """Full titles of checked rows in a checkbox slicer."""
@@ -8779,6 +9138,9 @@ class AuthoritiesStatusPage(ReportShell):
                 if child == "רשויות_הזינו_את_הסקר":
                     found[child] = self._survey_filled_count(local or blob)
                     continue
+                if child == "רשויות_מתוך":
+                    found[child] = self._survey_out_of_count(local or blob)
+                    continue
                 found[child] = self._metric_near(local, label, kind)
         return found
 
@@ -8843,6 +9205,27 @@ class AuthoritiesStatusPage(ReportShell):
             except Exception:
                 pass
         return ""
+
+    def _survey_out_of_count(self, blob: str) -> str:
+        """Total beside רשויות מתוך on the Screen 4 survey card."""
+        texts = [_fold_quotes(blob)]
+        try:
+            visual = self._visual_blob("רשויות הזינו את הסקר")
+        except Exception:
+            visual = ""
+        if visual:
+            texts.append(_fold_quotes(visual))
+        try:
+            body = self._report_frame().locator("body").inner_text(timeout=self.timeout) or ""
+        except Exception:
+            body = ""
+        if body:
+            texts.append(_fold_quotes(body))
+        for text in texts:
+            match = re.search(r"רשויות מתוך\s+(\d+)", text)
+            if match:
+                return match.group(1)
+        return self._metric_near(blob, "רשויות מתוך", "digit")
 
     def _bracket_near_label(self, label: str) -> str:
         """Bracketed caption closest to ``label``, such as a policy card."""
@@ -9104,6 +9487,36 @@ class AuthoritiesStatusPage(ReportShell):
         except Exception:
             pass
         return box, scope
+
+    def _await_tab_measure_grid(
+        self, tab_name: str, distinctive: set[str]
+    ) -> Locator | None:
+        """Visible tab grid whose headers include the golden measure.
+
+        A grid that only shows ``סה\"כ אירועים`` is not a match. The wait
+        stays inside the page timeout.
+        """
+        deadline = time.monotonic() + self.timeout / 1000
+        while True:
+            for visual in self._visuals_under_tab(tab_name):
+                for role in ("grid", "table", "treegrid"):
+                    nodes = visual.get_by_role(role)
+                    try:
+                        count = min(nodes.count(), 8)
+                    except Exception:
+                        continue
+                    for index in range(count):
+                        candidate = nodes.nth(index)
+                        try:
+                            if not candidate.is_visible():
+                                continue
+                        except Exception:
+                            continue
+                        if self._grid_matches_distinctive(candidate, distinctive):
+                            return candidate
+            if time.monotonic() >= deadline:
+                return None
+            self.page.wait_for_timeout(250)
 
     def _visuals_under_tab(self, tab_name: str) -> list[Locator]:
         """Visible visuals under the tab, closest first.
@@ -10151,12 +10564,20 @@ class AuthoritiesStatusPage(ReportShell):
                     if _plain(value) and not _plain(current.get(key, "")):
                         current[key] = value
 
+        def walk_across() -> None:
+            _scroll(host, "x-start")
+            for _ in range(12):
+                absorb(self._rows_from_pivot_matrix(self._pivot_matrix(host), schema))
+                if not _scroll(host, "x"):
+                    break
+
         _scroll(host, "top")
-        _scroll(host, "x-start")
-        for _ in range(8):
-            absorb(self._rows_from_pivot_matrix(self._pivot_matrix(host), schema))
-            if not _scroll(host, "x"):
+        walk_across()
+        _scroll(host, "top")
+        for _ in range(20):
+            if not _scroll(host, "down"):
                 break
+            walk_across()
         return list(found.values())
 
     def _fill_summary_blanks(self, aligned: dict, schema: dict) -> dict:
@@ -10314,8 +10735,9 @@ class AuthoritiesStatusPage(ReportShell):
         Cells stay on one row by ``aria-colindex`` while the grid scrolls
         sideways. ``_read_screen3_visible`` is not used.
         """
-        self._open_show_as_table(self._menu_host(), name)
         try:
+            if not self._export_view_open():
+                self._open_show_as_table(self._menu_host(), name)
             if not self._export_back_visible(self.timeout):
                 raise AssertionError(
                     f"{name}: 'חזרה לדוח' was not visible after Show as a table"
@@ -10340,15 +10762,35 @@ class AuthoritiesStatusPage(ReportShell):
                 if not moved:
                     break
                 absorb()
+            for grid in grids:
+                _scroll(grid, "top")
+                _scroll(grid, "x-start")
+                _wait_for_paint(grid)
+            for _ in range(20):
+                moved = False
+                for grid in grids:
+                    if _scroll(grid, "down"):
+                        moved = True
+                        _wait_for_paint(grid)
+                if not moved:
+                    break
+                absorb()
+                for grid in grids:
+                    if _scroll(grid, "x"):
+                        _wait_for_paint(grid)
+                        absorb()
             rows: list[dict] = []
             indexed = False
             for bucket in buckets:
                 if bucket.get("indexed"):
                     indexed = True
                     rows.extend(self._rows_from_export_bucket(bucket))
+            extra = self._read_open_export_rows()
+            if extra:
+                rows.extend(extra)
             if indexed and rows:
                 return rows
-            return self._read_open_export_rows()
+            return rows or extra
         finally:
             self._back_to_report(name)
 
@@ -10370,19 +10812,76 @@ class AuthoritiesStatusPage(ReportShell):
                     merged[label] = text
         return merged
 
+    def _merge_blank_identity_rows(self, rows: list[dict]) -> list[dict]:
+        """Join totals slices that have no רשות. Horizontal scroll changes their joined id."""
+        detail: list[dict] = []
+        totals: dict[str, str] = {}
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            if _plain(row.get("רשות", "")):
+                detail.append(row)
+                continue
+            for key, value in row.items():
+                if _plain(value) and not _plain(totals.get(key, "")):
+                    totals[key] = value
+        if totals:
+            detail.append(totals)
+        return detail
+
+    def _read_visible_summary_rows(self, schema: dict) -> list[dict]:
+        """Rows from the table or pivot already on screen. Does not open a menu."""
+        rows: list[dict] = []
+        rows.extend(self._read_pivot_wide(schema))
+        rows.extend(self._read_pivot_rows(schema))
+        rows.extend(self._read_open_export_rows())
+        return self._merge_blank_identity_rows(rows)
+
+    def _fill_summary_from_totals(self, aligned: dict, rows: list[dict], schema: dict) -> dict:
+        """Copy blank summary cells from the totals row, not a רשות detail row."""
+        totals = [
+            row
+            for row in rows
+            if isinstance(row, dict) and not self._row_is_detail(row, {"רשות": ""})
+        ]
+        if not totals:
+            return aligned
+        extra = self._align_record(totals[-1], schema)
+        filled = dict(aligned)
+        for key, value in extra.items():
+            if not _plain(filled.get(key, "")) and _plain(value):
+                filled[key] = value
+        return filled
+
     def _read_summary_record(self, key: str, schema: dict, block: dict) -> dict:
         """One totals mapping from the Show-as-a-table export."""
-        rows = self._read_wide_menu_rows(key) if self._view_mode_is_table(block) else self._read_menu_rows(
-            self._menu_host(), key
-        )
-        summary = self._collapsed_summary(rows)
-        aligned = self._align_record(summary, schema)
-        if any(_plain(value) for value in aligned.values()):
-            return self._fill_summary_blanks(aligned, schema)
-        bare = [row for row in rows if not self._row_is_detail(row, {"רשות": ""})]
-        if bare:
-            return self._fill_summary_blanks(self._align_record(bare[-1], schema), schema)
-        return aligned
+        already_open = self._export_view_open()
+        table_mode = self._view_mode_is_table(block)
+        try:
+            if already_open:
+                rows = self._read_visible_summary_rows(schema)
+            elif table_mode:
+                rows = self._read_wide_menu_rows(key)
+            else:
+                rows = self._read_menu_rows(self._menu_host(), key)
+            summary = self._collapsed_summary(rows)
+            aligned = self._align_record(summary, schema)
+            if already_open or table_mode:
+                aligned = self._fill_summary_from_totals(aligned, rows, schema)
+            if any(_plain(value) for value in aligned.values()):
+                if already_open or table_mode:
+                    return aligned
+                return self._fill_summary_blanks(aligned, schema)
+            bare = [row for row in rows if not self._row_is_detail(row, {"רשות": ""})]
+            if bare:
+                filled = self._align_record(bare[-1], schema)
+                if already_open or table_mode:
+                    return filled
+                return self._fill_summary_blanks(filled, schema)
+            return aligned
+        finally:
+            if already_open:
+                self._back_to_report(key)
 
     def _read_total(self, raw_rows: list[dict], schema: dict) -> dict:
         """Totals mapping beside a detail table."""
@@ -12070,33 +12569,14 @@ class AuthoritiesStatusPage(ReportShell):
                     # runs only when that grid is absent. The split table lives in
                     # the open report view, so the tab title is not its locator.
                     tab_name = str(spec["tab_name"])
-                    grid = None
-                    for visual in self._visuals_under_tab(tab_name):
-                        for role in ("grid", "table", "treegrid"):
-                            nodes = visual.get_by_role(role)
-                            try:
-                                count = min(nodes.count(), 8)
-                            except Exception:
-                                continue
-                            for index in range(count):
-                                candidate = nodes.nth(index)
-                                try:
-                                    if not candidate.is_visible():
-                                        continue
-                                except Exception:
-                                    continue
-                                if self._grid_matches_distinctive(candidate, distinctive):
-                                    grid = candidate
-                                    break
-                            if grid is not None:
-                                break
-                        if grid is not None:
-                            break
+                    grid = self._await_tab_measure_grid(tab_name, distinctive)
                     if grid is not None:
                         raw_rows = self._read_header_rows(grid, schema)
                     else:
+                        opened = False
                         try:
                             self._open_show_as_table(self._open_tab_chart(), tab_name)
+                            opened = True
                             open_headers = self._open_view_column_headers()
                             if not self._export_back_visible(self.timeout):
                                 raise AssertionError(
@@ -12109,7 +12589,11 @@ class AuthoritiesStatusPage(ReportShell):
                                     schema,
                                 )
                         finally:
-                            self._back_to_report(tab_name)
+                            if opened:
+                                self._back_to_report(tab_name)
+                            else:
+                                # A menu miss must stay the original error.
+                                self._dismiss_context_menu()
                 else:
                     tab_name = str(spec["tab_name"])
                     # Stay inside the tab region until its own grid is painted.

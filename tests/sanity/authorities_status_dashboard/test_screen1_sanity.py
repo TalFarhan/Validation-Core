@@ -130,8 +130,8 @@ def test_authorities_screen1_matches_golden(authorities_status_dashboard):
     including golden date and filters when present.
 
     Test Steps:
-    1. Apply the golden report date and each golden slicer from the block.
-    2. Wait for Screen 1 idle and read metrics from the UI.
+    1. Apply the golden district, then each remaining slicer, then the report date.
+    2. Wait for Screen 1 idle and live filter labels, then read metrics from the UI.
     3. Compare each visible section anchor to the golden block.
 
     Expected Result: Visible sections match the golden YAML. When every anchor
@@ -139,19 +139,32 @@ def test_authorities_screen1_matches_golden(authorities_status_dashboard):
     """
     page = authorities_status_dashboard
     expected = load_sanity_data().get(_BLOCK) or {}
+    filters = expected.get("filters") or {}
+    district = filters.get("district") if isinstance(filters, dict) else None
+    if district:
+        with validation_step("Apply the golden district on Screen 1"):
+            for label in _labels(district):
+                page.select_screen_1_filter("district", label)
+                page.wait_for_screen_1_idle()
+    
+    if isinstance(filters, dict):
+        with validation_step("Apply each remaining golden slicer from the block"):
+            for slicer_id, value in filters.items():
+                if slicer_id == "district":
+                    continue
+                for label in _labels(value):
+                    page.select_screen_1_filter(str(slicer_id), label)
+                    page.wait_for_screen_1_idle()
     report_date = expected.get("date")
     if report_date:
         with validation_step("Apply the golden report date on Screen 1"):
             page.select_screen_1_filter("date", str(report_date))
             page.wait_for_screen_1_idle()
-    filters = expected.get("filters") or {}
-    with validation_step("Apply each golden slicer from the block"):
-        for slicer_id, value in filters.items():
-            for label in _labels(value):
-                page.select_screen_1_filter(str(slicer_id), label)
-                page.wait_for_screen_1_idle()
+            page.wait_for_screen_1_filter_labels()
+
     with validation_step("Wait for Screen 1 idle before reading metrics"):
         page.wait_for_screen_1_idle()
+        page.wait_for_screen_1_filter_labels()
     with validation_step("Read Screen 1 metrics from the UI"):
         actual = page.read_screen_1_metrics()
     with validation_step("Compare visible section anchors to the golden block"):
