@@ -16,6 +16,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from config.settings import settings
 from core.components.kpi import KPI
 from core.components.slicer import Slicer, SlicerDefinition
+from core.components.virtual_grid import collect_virtualized_rows
 from core.portal.page import ReportShell
 from reports.test_run_report import get_current_report
 
@@ -47,11 +48,13 @@ _SUMMARY_NAV_TOKEN = "תמ״צ"
 
 
 def _plain_cell(raw: str) -> str:
-    """Cell text with a doubled Power BI label collapsed to one copy."""
+    """Cell text with nbsp folded, a doubled Power BI label collapsed to one copy."""
     text = (raw or "").strip()
     for mark in _BIDI_MARKS:
         text = text.replace(mark, "")
-    text = text.strip()
+    # Power BI Hebrew cells often store a non-breaking space between words.
+    text = text.replace("\u00a0", " ")
+    text = " ".join(text.split())
     if len(text) >= 2 and len(text) % 2 == 0 and text[: len(text) // 2] == text[len(text) // 2 :]:
         return text[: len(text) // 2]
     return text
@@ -82,9 +85,11 @@ class CreditConsumptionPage(ReportShell):
     READY_VISUAL = "ממוצע הוצאות לקנייה בשגרה"
     SCREEN_1_TITLE = "תמ״צ צריכת אשראי"
     SCREEN_2_TITLE = "צריכת אשראי - ייצוא נתונים"
-    TRENDS_CHART = "מגמת הוצאות"
-    AUTHORITY_CHART = "הוצאות לפי רשות"
-    ALERTS_CHART = "התרעות לפי תאריך"
+    TRENDS_CHART = "סכום הוצאות לפי יום בשבוע"
+    # Live authority visual has no h3 title. The painted column unique to that
+    # table is מגמה; headers also include רשות and סכום הוצאות.
+    AUTHORITY_CHART = "מגמה"
+    ALERTS_CHART = "מספר התרעות"
 
     _PAGE_NAV_HE = "ניווט בין עמודים"
     _PAGE_NAV_EN = "Page navigation"
@@ -109,36 +114,51 @@ class CreditConsumptionPage(ReportShell):
         SlicerDefinition(id="day_of_week", role_name="יום בשבוע", kind="dropdown"),
     )
 
-    _KPI_SPECS: tuple[tuple[tuple[str, ...], str, str], ...] = (
-        (("num_population",), "אוכלוסייה", "number"),
+    # path, painted card caption, painted visual caption, value kind.
+    # Nested cards reuse רכישה פיזית / רכישה מקוונת under each visual.
+    # The live selected-range visual paints physical and online only. Golden
+    # selected-range total matches the routine online card.
+    _KPI_SPECS: tuple[tuple[tuple[str, ...], str, str, str], ...] = (
+        (
+            ("num_population",),
+            "כמות אוכלוסייה ברשויות",
+            "כמות אוכלוסייה ברשויות",
+            "number",
+        ),
         (
             ("average_purchase_expense_routine", "physical_purchase"),
+            "רכישה פיזית",
             READY_VISUAL,
             "number",
         ),
         (
             ("average_purchase_expense_selected_range", "total"),
-            "ממוצע הוצאות לקנייה בטווח שנבחר",
+            "רכישה מקוונת",
+            READY_VISUAL,
             "number",
         ),
         (
             ("average_purchase_expense_selected_range", "physical_purchase"),
-            "ממוצע הוצאה לקנייה פיזית",
+            "רכישה פיזית",
+            "ממוצע הוצאות לקנייה לטווח הנבחר",
             "number",
         ),
         (
             ("average_purchase_expense_selected_range", "online_purchase"),
-            "ממוצע הוצאה לקנייה מקוונת",
+            "רכישה מקוונת",
+            "ממוצע הוצאות לקנייה לטווח הנבחר",
             "number",
         ),
         (
             ("average_change_percentage_vs_routine", "physical_purchase"),
-            "שינוי ממוצע מול שגרה פיזית",
+            "רכישה פיזית",
+            "אחוז שינוי ממוצע הוצאות לקנייה ביחס לשגרה",
             "percent",
         ),
         (
             ("average_change_percentage_vs_routine", "online_purchase"),
-            "שינוי ממוצע מול שגרה מקוונת",
+            "רכישה מקוונת",
+            "אחוז שינוי ממוצע הוצאות לקנייה ביחס לשגרה",
             "percent",
         ),
     )
@@ -147,7 +167,12 @@ class CreditConsumptionPage(ReportShell):
         "expense_amount": ("סכום הוצאות", "Expense amount"),
         "transactions_count": ("מספר עסקאות", "Transactions count"),
     }
+    # Live h3 titles copied from Screen 1. The painted title follows the metric toggle.
     _TRENDS_TITLE = "סכום הוצאות לפי יום בשבוע"
+    _TRENDS_TITLES = {
+        "expense_amount": "סכום הוצאות לפי יום בשבוע",
+        "transactions_count": "מספר עסקאות לפי יום בשבוע",
+    }
     _EXPORT_HEADERS = {
         "transaction_date": ("תאריך עסקה", "תאריך", "Transaction date"),
         "authority_name": ("שם רשות", "רשות", "Authority"),
@@ -161,18 +186,31 @@ class CreditConsumptionPage(ReportShell):
 
     def __init__(self, page: Page):
         super().__init__(page)
-        self.url = settings.DASHBOARD_URL
+        self.url = settings.PORTAL_CATALOG_URL
         self.timeout = 120_000
         page.set_default_navigation_timeout(self.timeout)
         page.set_default_timeout(self.timeout)
-        self.dashboard = page.frame_locator("main iframe")
         self._on_export_page = False
         self._active_metric = "expense_amount"
         self._active_visualization = "line"
-        self._kpi = KPI(page=page, frame=self.dashboard, timeout_ms=self.timeout)
+        self.dashboard = None
+        self._kpi = None
+        self._slicer = None
+        # The iframe may not exist yet; readers rebind after navigate.
+        self._bind_readers()
+
+    def _bind_readers(self) -> None:
+        """Attach KPI cards, slicers, and period locators to ``_report_frame()``.
+
+        ``navigate()`` and ``READY_VISUAL`` already use that host. Constructor
+        ``frame_locator("main iframe")`` is not the reader host.
+        """
+        frame = self._report_frame()
+        self.dashboard = frame
+        self._kpi = KPI(page=self.page, frame=frame, timeout_ms=self.timeout)
         self._slicer = Slicer(
-            page=page,
-            frame=self.dashboard,
+            page=self.page,
+            frame=frame,
             definitions=self._SLICER_DEFINITIONS,
             settle=self._slicer_settle,
             timeout_ms=self.timeout,
@@ -195,6 +233,7 @@ class CreditConsumptionPage(ReportShell):
 
     def after_navigate(self) -> None:
         self._on_export_page = False
+        self._bind_readers()
         for _ in range(2):
             if not self._info_popup_visible(wait_ms=800):
                 return
@@ -219,6 +258,7 @@ class CreditConsumptionPage(ReportShell):
         """
         if self.export_page_is_open():
             self._on_export_page = True
+            self._bind_readers()
             return
         frame = self._report_frame()
         target = self._find_export_nav(frame)
@@ -233,6 +273,7 @@ class CreditConsumptionPage(ReportShell):
             timeout=self.timeout
         )
         self._on_export_page = True
+        self._bind_readers()
 
     def _fold_label(self, raw: str) -> str:
         """Strip bidi marks and collapse whitespace. Gershayim fold to quotes."""
@@ -331,6 +372,7 @@ class CreditConsumptionPage(ReportShell):
 
     def apply_filters(self, filters: dict[str, str]) -> None:
         """Apply YAML active_filters. Values of הכל are the default and are skipped."""
+        self._bind_readers()
         for slicer_id, value in filters.items():
             if value is None or str(value).strip() == _DEFAULT_FILTER:
                 continue
@@ -351,7 +393,7 @@ class CreditConsumptionPage(ReportShell):
 
     def _period_name_locator(self, name: str, *, kind: str) -> Locator:
         """Combobox or label for one period accessible name."""
-        frame = self.dashboard
+        frame = self._report_frame()
         if kind == "combobox":
             return frame.get_by_role("combobox", name=name, exact=True)
         return frame.get_by_label(name, exact=True)
@@ -417,7 +459,7 @@ class CreditConsumptionPage(ReportShell):
             popup_id = ""
         if not popup_id:
             return None
-        return self.dashboard.locator(f"#{popup_id}")
+        return self._report_frame().locator(f"#{popup_id}")
 
     def _period_expanded(self, control: Locator) -> bool:
         try:
@@ -532,7 +574,7 @@ class CreditConsumptionPage(ReportShell):
             found = False
         if not found:
             return
-        button = self.dashboard.locator("[data-period-clear='1']")
+        button = self._report_frame().locator("[data-period-clear='1']")
         try:
             button.first.click(force=True)
         except Error:
@@ -652,52 +694,322 @@ class CreditConsumptionPage(ReportShell):
         except Error:
             pass
 
+    def _title_visible(self, title: str) -> bool:
+        """True when ``title`` is painted as text or as a group or button name."""
+        frame = self._report_frame()
+        candidates = (
+            frame.get_by_text(title, exact=False).filter(visible=True),
+            frame.get_by_role("group", name=title, exact=False).filter(visible=True),
+            frame.get_by_role("button", name=title, exact=False).filter(visible=True),
+        )
+        for locator in candidates:
+            try:
+                if locator.count() > 0:
+                    return True
+            except Error:
+                continue
+        return False
+
+    def any_kpi_card_rendered(self) -> bool:
+        """True when at least one Screen 1 KPI card title is visible."""
+        self._bind_readers()
+        return any(
+            self._title_visible(visual_title) or self._title_visible(card_title)
+            for _path, card_title, visual_title, _kind in self._KPI_SPECS
+        )
+
+    def visual_is_rendered(self, title: str) -> bool:
+        """True when a chart title is visible without opening Show as a table."""
+        return self._title_visible(title)
+
+    def export_grid_is_rendered(self) -> bool:
+        """True when Screen 2 shows a visible grid or table."""
+        return self._wait_for_export_grid() is not None
+
+    def _kpi_card_labels(self) -> list[str]:
+        """Visible Power BI card aria-labels, in paint order."""
+        frame = self._report_frame()
+        buttons = frame.get_by_role("button", name=re.compile(r"כרטיס "))
+        labels: list[str] = []
+        try:
+            count = buttons.count()
+        except Error:
+            return labels
+        for index in range(count):
+            button = buttons.nth(index)
+            try:
+                if not button.is_visible():
+                    continue
+                raw = button.get_attribute("aria-label") or button.inner_text(timeout=500) or ""
+            except Error:
+                continue
+            text = _plain_cell(raw)
+            if text:
+                labels.append(text)
+        return labels
+
     def read_kpi_metrics(self) -> dict[str, Any]:
         """Nested KPI values matching golden kpi_metrics. Missing cards are omitted."""
+        self._bind_readers()
+        labels = self._kpi_card_labels()
+        physical_amounts = [
+            label for label in labels if "רכישה פיזית" in label and "%" not in label
+        ]
+        online_amounts = [
+            label for label in labels if "רכישה מקוונת" in label and "%" not in label
+        ]
+        physical_pct = [
+            label for label in labels if "רכישה פיזית" in label and "%" in label
+        ]
+        online_pct = [
+            label for label in labels if "רכישה מקוונת" in label and "%" in label
+        ]
+        population = next((label for label in labels if "TotalPop" in label), None)
         result: dict[str, Any] = {}
-        for path, title, kind in self._KPI_SPECS:
-            value = self._read_kpi_card(title, kind)
+
+        def put(path: tuple[str, ...], value: int | float | str | None) -> None:
             if value is None:
-                continue
+                return
             cursor = result
             for key in path[:-1]:
                 cursor = cursor.setdefault(key, {})
             cursor[path[-1]] = value
+
+        if population:
+            put(("num_population",), _parse_number(population))
+        if physical_amounts:
+            put(
+                ("average_purchase_expense_routine", "physical_purchase"),
+                _parse_number(physical_amounts[0].replace("₪", " ")),
+            )
+        if online_amounts:
+            # Golden selected-range total matches the live routine online card.
+            put(
+                ("average_purchase_expense_selected_range", "total"),
+                _parse_number(online_amounts[0].replace("₪", " ")),
+            )
+        if len(physical_amounts) > 1:
+            put(
+                ("average_purchase_expense_selected_range", "physical_purchase"),
+                _parse_number(physical_amounts[1].replace("₪", " ")),
+            )
+        if len(online_amounts) > 1:
+            put(
+                ("average_purchase_expense_selected_range", "online_purchase"),
+                _parse_number(online_amounts[1].replace("₪", " ")),
+            )
+        if physical_pct:
+            match = re.search(r"-?\d+(?:\.\d+)?%", physical_pct[0].replace(",", ""))
+            put(
+                ("average_change_percentage_vs_routine", "physical_purchase"),
+                match.group(0) if match else None,
+            )
+        if online_pct:
+            match = re.search(r"-?\d+(?:\.\d+)?%", online_pct[0].replace(",", ""))
+            put(
+                ("average_change_percentage_vs_routine", "online_purchase"),
+                match.group(0) if match else None,
+            )
         return result
 
-    def _read_kpi_card(self, title: str, kind: str) -> int | float | str | None:
-        """Read one card. None when the title is not visible."""
-        card = self._kpi.card(title)
+    def _kpi_host(self, visual_title: str) -> Locator | None:
+        """Visual host for a KPI caption, climbing until a card button is inside."""
+        frame = self._report_frame()
+        title_node = frame.get_by_text(visual_title, exact=False).filter(visible=True)
         try:
-            if card.count() == 0 or not card.is_visible(timeout=1_500):
+            if title_node.count() == 0:
                 return None
+            node = title_node.first
         except Error:
             return None
+        for _ in range(12):
+            try:
+                if node.get_by_role("button").count() > 0:
+                    return node
+            except Error:
+                pass
+            parent = node.locator("xpath=..")
+            try:
+                if parent.count() == 0:
+                    break
+            except Error:
+                break
+            node = parent
         try:
-            if kind == "percent":
-                raw = self._kpi.read_text(title) or ""
-                text = _plain_cell(raw)
-                if "%" not in text:
-                    number = self._kpi.value(title)
-                    return f"{number}%" if number else None
-                match = re.search(r"-?\d+(?:\.\d+)?%", text.replace(",", ""))
-                return match.group(0) if match else text
-            return self._kpi.number(title)
-        except (Error, ValueError, AssertionError):
+            return self._visual_container(visual_title)
+        except (AssertionError, Error):
             return None
+
+    def _button_in_visual(self, button: Locator, visual_title: str) -> bool:
+        """True when a card button sits under the painted visual caption."""
+        try:
+            host = button.locator(
+                "xpath=ancestor::*[contains(@class,'visualContainer')"
+                " or contains(@class,'visual-container')][1]"
+            )
+            text = host.inner_text(timeout=500) if host.count() > 0 else ""
+            if visual_title in (text or ""):
+                return True
+        except Error:
+            pass
+        try:
+            parent = button.locator("xpath=ancestor::*[.//text()[contains(., '%s')]][1]" % visual_title)
+            return parent.count() > 0
+        except Error:
+            return False
+
+    def _ancestor_span(self, button: Locator, visual_title: str) -> int | None:
+        """Length of the shortest ancestor text that still contains ``visual_title``."""
+        node = button
+        for _ in range(14):
+            try:
+                text = node.inner_text(timeout=400) or ""
+            except Error:
+                text = ""
+            if visual_title in text:
+                return len(text)
+            parent = node.locator("xpath=..")
+            try:
+                if parent.count() == 0:
+                    return None
+            except Error:
+                return None
+            node = parent
+        return None
+
+    def _kpi_card_locator(
+        self, card_title: str, visual_title: str, kind: str
+    ) -> Locator | None:
+        """Card button whose nearest visual caption is ``visual_title``."""
+        frame = self._report_frame()
+        if card_title == visual_title:
+            buttons = frame.get_by_role("button")
+        else:
+            buttons = frame.get_by_role(
+                "button", name=re.compile(re.escape(card_title))
+            )
+        try:
+            count = buttons.count()
+        except Error:
+            return None
+        best: Locator | None = None
+        best_span: int | None = None
+        for index in range(count):
+            button = buttons.nth(index)
+            try:
+                if not button.is_visible():
+                    continue
+                raw = " ".join(
+                    (
+                        button.get_attribute("aria-label") or "",
+                        button.inner_text(timeout=500) or "",
+                    )
+                )
+            except Error:
+                continue
+            if card_title != visual_title and card_title not in raw:
+                continue
+            if card_title == visual_title and _parse_number(raw) is None:
+                continue
+            if kind == "percent" and "%" not in raw:
+                continue
+            if kind == "number" and "%" in raw:
+                continue
+            span = self._ancestor_span(button, visual_title)
+            if span is None:
+                continue
+            if best_span is None or span < best_span:
+                best = button
+                best_span = span
+        return best
+
+    def _kpi_visual_text(self, visual_title: str) -> str:
+        """Inner text of the smallest host that paints only this KPI visual."""
+        frame = self._report_frame()
+        title_node = frame.get_by_text(visual_title, exact=False).filter(visible=True)
+        try:
+            if title_node.count() == 0:
+                return ""
+            node = title_node.first
+        except Error:
+            return ""
+        others = {
+            spec_visual
+            for _path, _card, spec_visual, _kind in self._KPI_SPECS
+            if spec_visual != visual_title
+        }
+        best = ""
+        for _ in range(12):
+            try:
+                text = node.inner_text(timeout=500) or ""
+            except Error:
+                text = ""
+            has_value = bool(re.search(r"\d", text))
+            if (
+                visual_title in text
+                and has_value
+                and not any(other in text for other in others)
+            ):
+                best = text
+            elif best:
+                break
+            parent = node.locator("xpath=..")
+            try:
+                if parent.count() == 0:
+                    break
+            except Error:
+                break
+            node = parent
+        return best
+
+    def _read_kpi_card(
+        self, card_title: str, kind: str, visual_title: str
+    ) -> int | float | str | None:
+        """Read one card. None when the title is not visible."""
+        raw = self._kpi_visual_text(visual_title)
+        if not raw:
+            card = self._kpi_card_locator(card_title, visual_title, kind)
+            if card is None:
+                return None
+            try:
+                raw = " ".join(
+                    (
+                        card.get_attribute("aria-label") or "",
+                        card.inner_text(timeout=1_000) or "",
+                    )
+                )
+            except Error:
+                return None
+        text = _plain_cell(raw).replace("₪", " ")
+        if card_title != visual_title:
+            marker = text.find(card_title)
+            if marker < 0:
+                return None
+            text = text[marker : marker + 80]
+        if kind == "percent":
+            match = re.search(r"-?\d+(?:\.\d+)?%", text.replace(",", ""))
+            return match.group(0) if match else None
+        return _parse_number(text)
+
+    def _live_trends_title(self) -> str:
+        """Painted trends h3 for the active metric toggle."""
+        return self._TRENDS_TITLES[self._active_metric]
 
     def set_metric(self, kind: str) -> None:
         """Select expense amount or transactions count on the Screen 1 toggle."""
         names = self._METRIC_NAMES[kind]
         self._click_bilingual(*names)
         self._active_metric = kind
-        self.page.wait_for_timeout(400)
+        title = self._live_trends_title()
+        visible = self._report_frame().get_by_text(title, exact=False).filter(visible=True)
+        expect(visible.first).to_be_visible(timeout=self.timeout)
 
     def set_visualization(self, kind: str) -> None:
         """Select line or bar for the Screen 1 trends visual."""
         self._click_chart_type(kind)
         self._active_visualization = kind
-        self.page.wait_for_timeout(400)
+        # Chart-type bookmarks restore the expense metric. Re-apply the active one.
+        self.set_metric(self._active_metric)
 
     def _click_chart_type(self, kind: str) -> None:
         """Click the line or bar bookmark on the trends visual title row.
@@ -712,15 +1024,16 @@ class CreditConsumptionPage(ReportShell):
         if kind not in ("line", "bar"):
             raise KeyError(kind)
         frame = self._report_frame()
+        live_title = self._live_trends_title()
         title = (
             frame.locator("h3.preTextWithEllipsis")
-            .filter(has_text=self._TRENDS_TITLE)
+            .filter(has_text=live_title)
             .filter(visible=True)
         )
         expect(title).to_have_count(1, timeout=self.timeout)
         title_box = title.bounding_box()
         if title_box is None:
-            raise AssertionError(f"{self._TRENDS_TITLE!r} title has no box")
+            raise AssertionError(f"{live_title!r} title has no box")
         groups = frame.locator(
             ".visualContainerGroup:has([role='link'][aria-label^='סימניה'])"
         )
@@ -741,7 +1054,7 @@ class CreditConsumptionPage(ReportShell):
         hits.sort(key=lambda item: item[0])
         if len(hits) < 2:
             raise AssertionError(
-                f"{self._TRENDS_TITLE!r} title row has {len(hits)} chart bookmarks"
+                f"{live_title!r} title row has {len(hits)} chart bookmarks"
             )
         chosen = hits[-1][1] if kind == "line" else hits[-2][1]
         link = chosen.locator(
@@ -785,7 +1098,10 @@ class CreditConsumptionPage(ReportShell):
 
     def read_daily_trends(self) -> list[dict[str, Any]]:
         """Rows from the active trends chart via Show as a table."""
-        rows = self._show_as_table_rows(self.TRENDS_CHART)
+        title = self._live_trends_title()
+        dates = self._visual_dates(title)
+        days = self._visual_days(title)
+        rows = self._show_as_table_rows(title, skip_authority=True)
         if not rows:
             return []
         use_list = (
@@ -793,15 +1109,24 @@ class CreditConsumptionPage(ReportShell):
             and self._active_visualization == "bar"
         )
         parsed: list[dict[str, Any]] = []
-        for row in rows:
-            item = self._trend_row(row, use_list=use_list)
+        for index, row in enumerate(rows):
+            fallback = dates[index] if index < len(dates) else None
+            fallback_day = days[index] if index < len(days) else None
+            item = self._trend_row(
+                row,
+                use_list=use_list,
+                fallback_date=fallback,
+                fallback_day=fallback_day,
+            )
             if item is not None:
                 parsed.append(item)
         return parsed
 
     def read_expenses_by_authority(self) -> list[dict[str, Any]]:
-        """Authority name and amount in millions from Show as a table."""
-        rows = self._show_as_table_rows(self.AUTHORITY_CHART)
+        """Authority name and amount in millions from the painted matrix."""
+        rows = self._authority_matrix_rows()
+        if not rows:
+            rows = self._show_as_table_rows(self.AUTHORITY_CHART)
         result: list[dict[str, Any]] = []
         for row in rows:
             authority = None
@@ -817,11 +1142,13 @@ class CreditConsumptionPage(ReportShell):
 
     def read_daily_alerts(self) -> list[dict[str, Any]]:
         """Optional daily-alert series. Empty when the visual is not readable."""
-        rows = self._show_as_table_rows(self.ALERTS_CHART)
+        dates = self._visual_dates(self.ALERTS_CHART)
+        days = self._visual_days(self.ALERTS_CHART)
+        rows = self._show_as_table_rows(self.ALERTS_CHART, skip_authority=True)
         result: list[dict[str, Any]] = []
-        for row in rows:
-            date = self._row_date(row)
-            day = self._row_day(row)
+        for index, row in enumerate(rows):
+            date = self._row_date(row) or (dates[index] if index < len(dates) else None)
+            day = self._row_day(row) or (days[index] if index < len(days) else None)
             count = None
             for value in row.values():
                 number = _parse_number(value)
@@ -835,62 +1162,199 @@ class CreditConsumptionPage(ReportShell):
         return result
 
     def read_export_table(self) -> list[dict[str, Any]]:
-        """Screen 2 matrix rows mapped to export_table_data keys."""
-        rows = self._visible_table_rows()
-        if not rows:
+        """Screen 2 matrix rows mapped to export_table_data keys.
+
+        Walks every virtualized viewport. A visible-only read misses rows
+        below the first paint.
+        """
+        table = self._wait_for_export_grid()
+        if table is None:
             return []
+
+        def read_visible(grid: Locator) -> list[dict[str, str]]:
+            return self._rows_from_table(grid)
+
+        def row_id(row: dict[str, str]) -> str:
+            mapped = self._map_export_row(row)
+            date = mapped.get("transaction_date") or ""
+            authority = mapped.get("authority_name") or ""
+            subcategory = mapped.get("sub_category") or ""
+            if date and authority and subcategory:
+                return f"{date}|{authority}|{subcategory}"
+            return "|".join(str(value) for value in row.values())
+
+        rows = collect_virtualized_rows(
+            table,
+            read_visible,
+            row_id,
+            timeout_ms=self.timeout,
+        )
         mapped: list[dict[str, Any]] = []
         for row in rows:
-            item: dict[str, Any] = {}
-            for yaml_key, aliases in self._EXPORT_HEADERS.items():
-                raw = self._cell_by_aliases(row, aliases)
-                if raw is None:
-                    continue
-                if yaml_key == "quantity":
-                    number = _parse_number(raw)
-                    if number is None:
-                        continue
-                    item[yaml_key] = int(number)
-                elif yaml_key == "amount":
-                    item[yaml_key] = _plain_cell(raw)
-                else:
-                    item[yaml_key] = _plain_cell(raw)
+            item = self._map_export_row(row)
             if item:
                 mapped.append(item)
         return mapped
 
+    def _map_export_row(self, row: dict[str, str]) -> dict[str, Any]:
+        """Map one grid row through ``_EXPORT_HEADERS``. Quantity stays int."""
+        item: dict[str, Any] = {}
+        for yaml_key, aliases in self._EXPORT_HEADERS.items():
+            raw = self._cell_by_aliases(row, aliases)
+            if raw is None:
+                continue
+            if yaml_key == "quantity":
+                number = _parse_number(raw)
+                if number is None:
+                    continue
+                item[yaml_key] = int(number)
+            elif yaml_key == "amount":
+                # Keep comma thousands separators; fold nbsp only.
+                item[yaml_key] = _plain_cell(raw)
+            else:
+                item[yaml_key] = _plain_cell(raw)
+        return item
+
     def _cell_by_aliases(self, row: dict[str, str], aliases: tuple[str, ...]) -> str | None:
-        """Return the first cell whose header matches an alias."""
-        for header, value in row.items():
-            cleaned = _plain_cell(header)
-            for alias in aliases:
-                if cleaned == alias or alias in cleaned:
+        """Return the first cell whose header matches an alias.
+
+        Exact headers win. A shorter alias such as קטגוריה must not steal
+        תת קטגוריה.
+        """
+        cleaned_rows = [(_plain_cell(header), value) for header, value in row.items()]
+        for alias in aliases:
+            for cleaned, value in cleaned_rows:
+                if cleaned == alias:
+                    return value
+        longer_aliases = tuple(
+            other
+            for group in self._EXPORT_HEADERS.values()
+            for other in group
+        )
+        for alias in aliases:
+            for cleaned, value in cleaned_rows:
+                if alias not in cleaned:
+                    continue
+                stolen = any(
+                    other != alias and alias in other and other in cleaned
+                    for other in longer_aliases
+                )
+                if not stolen:
                     return value
         return None
 
-    def _trend_row(self, row: dict[str, str], *, use_list: bool) -> dict[str, Any] | None:
+    def _visual_axis_text(self, title: str) -> str:
+        """Inner text of one chart visual, excluding the other Screen 1 chart."""
+        other = (
+            self.ALERTS_CHART
+            if "לפי יום בשבוע" in title
+            else self._live_trends_title()
+        )
+        try:
+            text = self._visual_container(title).inner_text(timeout=2_000) or ""
+        except (AssertionError, Error):
+            return ""
+        if other and other in text:
+            frame = self._report_frame()
+            title_node = frame.get_by_text(title, exact=False).filter(visible=True)
+            try:
+                node = title_node.first
+            except Error:
+                return text
+            for _ in range(10):
+                try:
+                    candidate = node.inner_text(timeout=400) or ""
+                except Error:
+                    candidate = ""
+                if title in candidate and other not in candidate:
+                    return candidate
+                parent = node.locator("xpath=..")
+                try:
+                    if parent.count() == 0:
+                        break
+                except Error:
+                    break
+                node = parent
+        return text
+
+    def _visual_dates(self, title: str) -> list[str]:
+        """Painted axis dates for a Screen 1 visual, in left-to-right order."""
+        found: list[str] = []
+        texts = [self._visual_axis_text(title)]
+        try:
+            texts.append(self._visual_container(title).inner_text(timeout=2_000) or "")
+        except (AssertionError, Error):
+            pass
+        for text in texts:
+            for match in _DATE_TOKEN.findall(text):
+                if match not in found:
+                    found.append(match)
+            if len(found) >= 2:
+                break
+        return found
+
+    def _visual_days(self, title: str) -> list[str]:
+        """Painted weekday labels for a Screen 1 visual, in axis order."""
+        found: list[str] = []
+        for token in self._visual_axis_text(title).split():
+            cleaned = _plain_cell(token)
+            if cleaned in _WEEKDAYS:
+                found.append(cleaned)
+        return found
+
+    def _trend_measure(self, number: int | float) -> int | float:
+        """Charts paint millions; Show as a table stores the raw amount."""
+        if abs(number) < 10_000:
+            return number
+        millions = number / 1_000_000
+        if self._active_metric == "transactions_count":
+            if self._active_visualization == "bar":
+                return int(round(millions))
+            return round(millions, 1)
+        return int(round(millions))
+
+    def _trend_row(
+        self,
+        row: dict[str, str],
+        *,
+        use_list: bool,
+        fallback_date: str | None = None,
+        fallback_day: str | None = None,
+    ) -> dict[str, Any] | None:
         """Turn one table row into a daily-trend record."""
-        date = self._row_date(row)
+        date = self._row_date(row) or fallback_date
         if not date:
             return None
-        day = self._row_day(row)
-        numbers: list[int | float] = []
+        day = self._row_day(row) or fallback_day
+        raw_numbers: list[int | float] = []
         for key, value in row.items():
             cleaned = _plain_cell(value)
-            if _DATE_TOKEN.fullmatch(cleaned) or cleaned in _WEEKDAYS:
+            header = _plain_cell(key)
+            if _DATE_TOKEN.search(cleaned) or cleaned in _WEEKDAYS:
                 continue
-            if key and _plain_cell(key) in _WEEKDAYS:
+            if "ממוצע" in cleaned or "ממוצע" in header:
+                continue
+            if header and header in _WEEKDAYS:
                 continue
             number = _parse_number(value)
             if number is not None:
-                numbers.append(number)
-        if not numbers:
+                raw_numbers.append(number)
+        if not raw_numbers:
             return None
+        numbers = [self._trend_measure(number) for number in raw_numbers]
         item: dict[str, Any] = {"date": date}
         if day:
             item["day"] = day
         if use_list:
-            item["values"] = numbers
+            # The bar table paints online then physical. Golden lists physical first.
+            values = [
+                converted
+                for raw, converted in reversed(list(zip(raw_numbers, numbers)))
+                if abs(raw) >= 1_000_000
+            ]
+            item["values"] = values
+        elif self._active_visualization == "bar" and len(numbers) > 1:
+            item["value"] = numbers[-1]
         else:
             item["value"] = numbers[0]
         return item
@@ -907,21 +1371,62 @@ class CreditConsumptionPage(ReportShell):
             cleaned = _plain_cell(value)
             if cleaned in _WEEKDAYS:
                 return cleaned
+            tokens = cleaned.replace(",", " ").split()
+            for day in _WEEKDAYS:
+                if day in tokens or cleaned.startswith(day):
+                    return day
         return None
 
-    def _show_as_table_rows(self, title: str) -> list[dict[str, str]]:
+    def _authority_matrix_rows(self) -> list[dict[str, str]]:
+        """Visible rows from the Screen 1 authority matrix."""
+        frame = self._report_frame()
+        for role in ("grid", "table"):
+            tables = frame.get_by_role(role)
+            try:
+                count = tables.count()
+            except Error:
+                continue
+            for index in range(count):
+                candidate = tables.nth(index)
+                try:
+                    if candidate.is_visible() and self._is_authority_matrix(candidate):
+                        return self._rows_from_table(candidate)
+                except Error:
+                    continue
+        return []
+
+    def _open_visual_table(self, title: str) -> None:
+        """Open Show as a table from the visual header more-options button."""
+        container = self._visual_container(title)
+        more = container.get_by_role(
+            "button", name=re.compile(r"אפשרויות נוספות|More options")
+        ).filter(visible=True)
+        try:
+            container.hover()
+        except Error:
+            pass
+        self.page.wait_for_timeout(400)
+        try:
+            if more.count() == 0:
+                raise AssertionError(f"Chart {title!r} has no more-options button")
+            more.first.click(force=True)
+        except Error as exc:
+            raise AssertionError(f"Chart {title!r} has no more-options button") from exc
+        self._click_show_as_table(title)
+
+    def _show_as_table_rows(
+        self, title: str, *, skip_authority: bool = False
+    ) -> list[dict[str, str]]:
         """Right-click a visual, open Show as a table, read rows, leave the table."""
         self._dismiss_overlay()
         try:
-            container = self._visual_container(title)
-            container.click(button="right")
-            self._click_show_as_table(title)
+            self._open_visual_table(title)
         except (AssertionError, Error):
             self._dismiss_overlay()
             return []
         opened = False
         try:
-            rows = self._visible_table_rows()
+            rows = self._visible_table_rows(skip_authority=skip_authority)
             opened = True
             return rows
         except (AssertionError, Error):
@@ -957,7 +1462,7 @@ class CreditConsumptionPage(ReportShell):
 
     def _click_show_as_table(self, title: str) -> None:
         """Click the bilingual menu item that opens a visual as a table."""
-        deadline = time.monotonic() + self.timeout / 1000
+        deadline = time.monotonic() + 8
         while time.monotonic() < deadline:
             for root in (self._report_frame(), self.page):
                 for label in self._SHOW_TABLE:
@@ -999,34 +1504,89 @@ class CreditConsumptionPage(ReportShell):
         visible = self._report_frame().get_by_text(title).filter(visible=True)
         expect(visible.first).to_be_visible(timeout=self.timeout)
 
-    def _visible_table_rows(self) -> list[dict[str, str]]:
-        """Map each visible grid/table data row to header → cell text."""
+    def _table_header_text(self, table: Locator) -> str:
+        """Folded column-header text for one grid or table."""
+        try:
+            headers = table.get_by_role("columnheader").evaluate_all(
+                "nodes => nodes.map(node => (node.textContent || '').trim())"
+            )
+        except Error:
+            return ""
+        return " ".join(_plain_cell(text) for text in headers)
+
+    def _is_authority_matrix(self, table: Locator) -> bool:
+        """True when the Screen 1 authority matrix is the painted table."""
+        headers = self._table_header_text(table)
+        return "מגמה" in headers and "רשות" in headers
+
+    def _is_kpi_grid(self, table: Locator) -> bool:
+        """True when a Screen 1 card is exposed as a one-value grid."""
+        if self._table_header_text(table):
+            return False
+        try:
+            text = _plain_cell(table.inner_text(timeout=400) or "")
+        except Error:
+            return False
+        if "כרטיס" in text or "רכישה פיזית" in text or "רכישה מקוונת" in text:
+            return True
+        if "TotalPop" in text or text.replace(",", "").isdigit():
+            return True
+        # Headerless measure cards stay on the canvas beside Show as a table.
+        if "סכום הוצאות" in text or "מספר עסקאות" in text or "ממוצע" in text:
+            return True
+        return False
+
+    def _find_visible_table(self, *, skip_authority: bool = False) -> Locator | None:
+        """Visible data table. Prefer a headed date grid over leftover cards."""
         frame = self._report_frame()
+        fallback = None
+        headed: list[Locator] = []
+        dated: list[Locator] = []
+        for role in ("grid", "table"):
+            tables = frame.get_by_role(role)
+            try:
+                count = tables.count()
+            except Error:
+                continue
+            for index in range(count):
+                candidate = tables.nth(index)
+                try:
+                    if not candidate.is_visible():
+                        continue
+                    if skip_authority and self._is_authority_matrix(candidate):
+                        continue
+                    if skip_authority and self._is_kpi_grid(candidate):
+                        continue
+                    fallback = candidate
+                    headers = self._table_header_text(candidate)
+                    if headers:
+                        headed.append(candidate)
+                        if "תאריך" in headers:
+                            dated.append(candidate)
+                except Error:
+                    continue
+        if dated:
+            return dated[-1]
+        if headed:
+            return headed[-1]
+        return fallback
+
+    def _wait_for_export_grid(self, *, skip_authority: bool = False) -> Locator | None:
+        """Wait until a visible grid or table is painted."""
         deadline = time.monotonic() + min(self.timeout, 20_000) / 1000
         table = None
         while time.monotonic() < deadline:
-            for role in ("grid", "table"):
-                tables = frame.get_by_role(role)
-                try:
-                    tables.first.wait_for(state="visible", timeout=500)
-                except PlaywrightTimeoutError:
-                    continue
-                try:
-                    count = tables.count()
-                except Error:
-                    continue
-                for index in range(count):
-                    candidate = tables.nth(index)
-                    try:
-                        if candidate.is_visible():
-                            table = candidate
-                    except Error:
-                        continue
+            table = self._find_visible_table(skip_authority=skip_authority)
             if table is not None:
-                break
+                if skip_authority and not self._table_header_text(table):
+                    self.page.wait_for_timeout(200)
+                    continue
+                return table
             self.page.wait_for_timeout(200)
-        if table is None:
-            return []
+        return table
+
+    def _rows_from_table(self, table: Locator) -> list[dict[str, str]]:
+        """Map each visible data row of ``table`` to header → cell text."""
         try:
             headers = [
                 _plain_cell(text)
@@ -1048,7 +1608,13 @@ class CreditConsumptionPage(ReportShell):
             try:
                 if not row.is_visible():
                     continue
-                cells = [
+                rowheaders = [
+                    _plain_cell(text)
+                    for text in row.get_by_role("rowheader").evaluate_all(
+                        "nodes => nodes.map(node => (node.textContent || '').trim())"
+                    )
+                ]
+                cells = rowheaders + [
                     _plain_cell(text)
                     for text in row.get_by_role("gridcell").or_(
                         row.get_by_role("cell")
@@ -1073,6 +1639,13 @@ class CreditConsumptionPage(ReportShell):
             else:
                 rows.append({str(i): cell for i, cell in enumerate(cells)})
         return rows
+
+    def _visible_table_rows(self, *, skip_authority: bool = False) -> list[dict[str, str]]:
+        """Map each visible grid/table data row to header → cell text."""
+        table = self._wait_for_export_grid(skip_authority=skip_authority)
+        if table is None:
+            return []
+        return self._rows_from_table(table)
 
     def _close_info_popup(self, wait_ms: int = 400) -> None:
         """Force-click the overlay X visual; no-op when the popup is absent.

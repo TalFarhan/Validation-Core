@@ -47,11 +47,20 @@ def apply_screen_2_filters(page) -> dict:
     return screen
 
 
+def _fold_compare(value):
+    """Fold nbsp and repeated whitespace. Golden YAML values stay unchanged."""
+    if not isinstance(value, str):
+        return value
+    return " ".join(value.replace("\u00a0", " ").split())
+
+
 def _assert_nested(actual, expected, path: str = "") -> None:
     """Every golden key is present and equal. Extra UI keys are ignored."""
     if isinstance(expected, dict):
-        if not actual:
-            pytest.skip(f"Missing Page Object reader for {path or 'kpi_metrics'}")
+        if expected and not actual:
+            raise AssertionError(
+                f"empty reader result for {path or 'kpi_metrics'}"
+            )
         for key, value in expected.items():
             child = f"{path}.{key}" if path else str(key)
             assert key in actual, f"missing {child} in {sorted(actual)}"
@@ -64,23 +73,28 @@ def _index_rows(rows: list[dict], key_fields: tuple[str, ...]) -> dict[tuple, di
     """Index UI rows by the given fields so extra rows can be ignored."""
     indexed: dict[tuple, dict] = {}
     for row in rows:
-        key = tuple(row.get(field) for field in key_fields)
+        key = tuple(_fold_compare(row.get(field)) for field in key_fields)
         indexed[key] = row
     return indexed
 
 
 def _assert_golden_rows(actual: list[dict], expected: list[dict], key_fields: tuple[str, ...], label: str) -> None:
     """Every golden row is present. Extra UI rows are ignored."""
-    if not actual:
-        pytest.skip(f"{label} returned no rows (chart empty or not rendered)")
+    if expected and not actual:
+        raise AssertionError(f"{label} returned no rows")
     indexed = _index_rows(actual, key_fields)
     for gold in expected:
-        key = tuple(gold[field] for field in key_fields)
+        key = tuple(_fold_compare(gold[field]) for field in key_fields)
         assert key in indexed, f"missing {label} row {key!r} in {sorted(indexed)}"
         actual_row = indexed[key]
         for field, value in gold.items():
-            assert actual_row.get(field) == value, (
-                f"{label} {key!r} {field}: ui={actual_row.get(field)!r} golden={value!r}"
+            actual_value = actual_row.get(field)
+            if isinstance(value, str) or isinstance(actual_value, str):
+                matched = _fold_compare(actual_value) == _fold_compare(value)
+            else:
+                matched = actual_value == value
+            assert matched, (
+                f"{label} {key!r} {field}: ui={actual_value!r} golden={value!r}"
             )
 
 
@@ -111,12 +125,14 @@ def test_kpi_metrics_match_golden(credit_consumption_dashboard):
     1. Apply Screen 1 golden active filters.
     2. Read KPI metrics and compare nested values to the golden kpi_metrics block.
 
-    Expected Result: Nested UI KPI values match the golden YAML, or pytest.skip
-    when a Page Object reader is missing.
+    Expected Result: Nested UI KPI values match the golden YAML. Skip only when
+    no KPI card title is present.
     """
     with validation_step("Apply Screen 1 golden active filters"):
         screen = apply_screen_1_filters(credit_consumption_dashboard)
     with validation_step("Read KPI metrics and compare to the golden record"):
+        if not credit_consumption_dashboard.any_kpi_card_rendered():
+            pytest.skip("KPI cards are not rendered")
         actual = credit_consumption_dashboard.read_kpi_metrics()
         _assert_nested(actual, screen["kpi_metrics"])
 
@@ -132,8 +148,8 @@ def test_daily_trends_match_golden(credit_consumption_dashboard):
     1. Apply Screen 1 golden active filters.
     2. For each golden metric and visualization toggle, read daily trends and compare rows.
 
-    Expected Result: Each daily_trends_by_toggle table matches the golden YAML, or
-    pytest.skip when the visual returns no rows.
+    Expected Result: Each daily_trends_by_toggle table matches the golden YAML.
+    Skip only when the live trends title is absent.
     """
     with validation_step("Apply Screen 1 golden active filters"):
         screen = apply_screen_1_filters(credit_consumption_dashboard)
@@ -141,6 +157,9 @@ def test_daily_trends_match_golden(credit_consumption_dashboard):
         "Compare each daily trends toggle combination to the golden record"
     ):
         expected_by_key = screen["daily_trends_by_toggle"]
+        trends_title = credit_consumption_dashboard.TRENDS_CHART
+        if not credit_consumption_dashboard.visual_is_rendered(trends_title):
+            pytest.skip(f"Chart {trends_title!r} is not rendered")
         for key, expected in expected_by_key.items():
             metric, visualization = key.rsplit("_", 1)
             credit_consumption_dashboard.set_metric(metric)
@@ -161,14 +180,17 @@ def test_expenses_by_authority_match_golden(credit_consumption_dashboard):
     1. Apply Screen 1 golden active filters.
     2. Read expenses by authority and compare rows to the golden block.
 
-    Expected Result: Each golden authority row matches the UI, or pytest.skip when
-    the visual returns no rows.
+    Expected Result: Each golden authority row matches the UI. Skip only when the
+    live authority title is absent.
     """
     with validation_step("Apply Screen 1 golden active filters"):
         screen = apply_screen_1_filters(credit_consumption_dashboard)
     with validation_step(
         "Read expenses by authority and compare to the golden record"
     ):
+        title = credit_consumption_dashboard.AUTHORITY_CHART
+        if not credit_consumption_dashboard.visual_is_rendered(title):
+            pytest.skip(f"Chart {title!r} is not rendered")
         actual = credit_consumption_dashboard.read_expenses_by_authority()
         _assert_golden_rows(
             actual,
@@ -189,12 +211,15 @@ def test_daily_alerts_match_golden(credit_consumption_dashboard):
     1. Apply Screen 1 golden active filters.
     2. Read daily alerts and compare rows to the golden daily_alerts block.
 
-    Expected Result: Each golden daily alert row matches the UI, or pytest.skip
-    when the visual returns no rows.
+    Expected Result: Each golden daily alert row matches the UI. Skip only when
+    the live alerts title is absent.
     """
     with validation_step("Apply Screen 1 golden active filters"):
         screen = apply_screen_1_filters(credit_consumption_dashboard)
     with validation_step("Read daily alerts and compare to the golden record"):
+        title = credit_consumption_dashboard.ALERTS_CHART
+        if not credit_consumption_dashboard.visual_is_rendered(title):
+            pytest.skip(f"Chart {title!r} is not rendered")
         actual = credit_consumption_dashboard.read_daily_alerts()
         _assert_golden_rows(actual, screen["daily_alerts"], ("date",), "daily_alerts")
 
@@ -210,13 +235,15 @@ def test_export_table_match_golden(credit_consumption_dashboard):
     1. Open Screen 2 and apply golden top_bar and side_bar filters.
     2. Read the export table and compare rows to export_table_data.
 
-    Expected Result: Each golden export row matches the UI, or pytest.skip when
-    the table returns no rows.
+    Expected Result: Each golden export row matches the UI. Skip only when the
+    export grid is absent.
     """
     with validation_step("Open Screen 2 and apply golden export filters"):
         credit_consumption_dashboard.open_export_page()
         screen = apply_screen_2_filters(credit_consumption_dashboard)
     with validation_step("Read the export table and compare to the golden record"):
+        if not credit_consumption_dashboard.export_grid_is_rendered():
+            pytest.skip("Export grid is not rendered")
         actual = credit_consumption_dashboard.read_export_table()
         _assert_golden_rows(
             actual,
