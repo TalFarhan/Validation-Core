@@ -47,7 +47,7 @@ credit_consumption_dashboard:
 
     daily_alerts:
       - date: "02/03/2026"
-        day: "שלישי"
+        day: "שני"
         alerts_count: 2168
       - date: "03/03/2026"
         day: "שלישי"
