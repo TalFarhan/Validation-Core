@@ -12,6 +12,7 @@ from core.components.slicer import Slicer, SlicerDefinition
 from core.components.virtual_grid import scroll_grid, wait_for_grid_paint, collect_virtualized_rows
 from core.portal.page import ReportShell
 from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from core.errors import LoadTimeoutError, ReadError, redact_read_error, restore_read_state, save_read_state, handle_cleanup_error
 from core.portal.page import ESCAPE_OVERLAY
 from core.portal.page import OverlayOptions
@@ -203,6 +204,10 @@ def summary_mapping(rows: list) -> dict:
     captions = [row for row in pool if _totals_caption(row)]
     chosen = captions[-1] if captions else pool[-1]
     return _promote_total_label(chosen)
+
+
+class VisualNotFoundError(AssertionError):
+    """No visible visual was found for the requested title."""
 
 
 def fold_quotes(text: str) -> str:
@@ -637,6 +642,19 @@ class AuthoritiesStatusCommon(ReportShell):
                 arg=before,
                 timeout=800,
             )
+        except PlaywrightTimeoutError as timeout_error:
+            # Optional UI: The date list does not change when scrolling reaches its end.
+            # Re-read the list; the caller tries the opposite direction and fails if the date is missing.
+            if self.page.is_closed():
+                raise ReadError(
+                    f"AuthoritiesStatusPage._scroll_date_list: page closed for delta={redact_read_error(delta)}"
+                ) from timeout_error
+            after = self._last_visible_date_text()
+            if not after:
+                raise ReadError(
+                    f"AuthoritiesStatusPage._scroll_date_list: no visible dates after scrolling delta={redact_read_error(delta)}"
+                ) from timeout_error
+            return moved and after != before
         except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
             if isinstance(read_error, (ReadError, LoadTimeoutError)):
                 raise
@@ -863,13 +881,23 @@ class AuthoritiesStatusCommon(ReportShell):
                 raise ReadError(f"AuthoritiesStatusPage._open_sandbox_dropdown: read for field={redact_read_error(field)}, frame={redact_read_error(frame)}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
         else:
             field.click(force=True)
-        self.retry_with_backoff(
-            lambda _retry_step: (self._sandbox_dropdown_items(field).first.wait_for(
+        try:
+            self._sandbox_dropdown_items(field).first.wait_for(
                 state="visible", timeout=min(self.timeout, 5000)
-            )),
-            description=f"AuthoritiesStatusPage._open_sandbox_dropdown: read for field={redact_read_error(field)}, frame={redact_read_error(frame)}",
-            retry_on=(PlaywrightError,),
-        )
+            )
+        except PlaywrightTimeoutError as timeout_error:
+            # Optional UI: After a date change the SmartFilter dropdown may render no rows.
+            # Both callers verify the selected chip, retry the selection, and fail if it is missing.
+            if self.page.is_closed():
+                raise ReadError(
+                    f"AuthoritiesStatusPage._open_sandbox_dropdown: page closed for field={redact_read_error(field)}"
+                ) from timeout_error
+            self._sandbox_dropdown_items(field).count()
+        except PlaywrightError as read_error:
+            raise ReadError(
+                f"AuthoritiesStatusPage._open_sandbox_dropdown: read for field={redact_read_error(field)}, "
+                f"frame={redact_read_error(frame)}: {type(read_error).__name__}: {redact_read_error(read_error)}"
+            ) from read_error
 
     def _pick_sandbox_choice(self, field: Locator, value: str) -> bool:
         """Click the open sandbox row named ``value``. False when it is absent."""
@@ -1350,7 +1378,18 @@ class AuthoritiesStatusCommon(ReportShell):
                     nonlocal name
                     name = plain(node.get_attribute("aria-label") or "")
                     if not name:
-                        name = plain(node.inner_text(timeout=1000) or "")
+                        try:
+                            name = plain(node.inner_text(timeout=1000) or "")
+                        except PlaywrightError as exc:
+                            if "Node is not an HTMLElement" not in str(exc):
+                                raise
+                            # SVG controls do not support inner_text; read the same element's text.
+                            text = node.text_content(timeout=1000)
+                            if text is None:
+                                raise ReadError(
+                                    "AuthoritiesStatusPage._click_page_nav: navigation control text is missing"
+                                ) from exc
+                            name = plain(text)
                     if not name:
                         name = plain(node.get_attribute("title") or "")
                 self.retry_with_backoff(_read_attempt_E096, description=f"AuthoritiesStatusPage._click_page_nav: read for labels={redact_read_error(labels)}", retry_on=(PlaywrightError,))
@@ -1770,13 +1809,22 @@ class AuthoritiesStatusCommon(ReportShell):
     def _click_show_table_in_any_frame(self) -> bool:
         """Click Show as a table in the report frame, the page, or a nested frame."""
         pattern = self._show_table_pattern()
-        self.retry_with_backoff(
-            lambda _retry_step: (self._report_frame().get_by_text(pattern).filter(visible=True).first.wait_for(
+        try:
+            self._report_frame().get_by_text(pattern).filter(visible=True).first.wait_for(
                 state="visible", timeout=800
-            )),
-            description='AuthoritiesStatusPage._click_show_table_in_any_frame: read for self._report_frame().get_by_text(pattern).filter(visible=True).first',
-            retry_on=(PlaywrightError,),
-        )
+            )
+        except PlaywrightTimeoutError as timeout_error:
+            # Optional UI: This gesture may not open a menu in the report frame.
+            # Search the other frames; callers try other gestures and fail if no table opens.
+            if self.page.is_closed():
+                raise ReadError(
+                    "AuthoritiesStatusPage._click_show_table_in_any_frame: page closed while waiting for the table menu"
+                ) from timeout_error
+        except PlaywrightError as read_error:
+            raise ReadError(
+                "AuthoritiesStatusPage._click_show_table_in_any_frame: read for table menu: "
+                f"{type(read_error).__name__}: {redact_read_error(read_error)}"
+            ) from read_error
         roots = list(self.page.frames) + [self.page]
         for frame in roots:
             item = frame.get_by_text(pattern).filter(visible=True)
@@ -2990,7 +3038,7 @@ class AuthoritiesStatusCommon(ReportShell):
             at = folded.find(anchor)
             if at >= 0:
                 snippet = folded[at : at + 90]
-            raise AssertionError(f"{title!r} was not visible (near={snippet!r})")
+            raise VisualNotFoundError(f"{title!r} was not visible (near={snippet!r})")
         self.retry_with_backoff(
             lambda _retry_step: (host.scroll_into_view_if_needed(timeout=self.timeout)),
             description=f"AuthoritiesStatusPage._visual_blob: read for title={redact_read_error(title)}",
@@ -3557,11 +3605,22 @@ class AuthoritiesStatusCommon(ReportShell):
         """Text of the visual named by a Hebrew key, else the parent blob."""
         if not self._hebrew_label(key):
             return fallback
-        local = self.retry_with_backoff(
-            lambda _retry_step: (self._visual_blob(self._filter_role_name(key))),
-            description=f"AuthoritiesStatusPage._summary_scope: read for key={redact_read_error(key)}",
-            retry_on=(PlaywrightError,),
-        )
+        label = self._filter_role_name(key)
+        try:
+            local = self.retry_with_backoff(
+                lambda _retry_step: (self._visual_blob(label)),
+                description=f"AuthoritiesStatusPage._summary_scope: read for key={redact_read_error(key)}",
+                retry_on=(PlaywrightError,),
+            )
+        except VisualNotFoundError:
+            # A summary field can share its parent's visual, or differ only in quote marks
+            # (for example פקער and פקע"ר). Use the already-read parent only if it contains the label.
+            def normalized(text: str) -> str:
+                return " ".join(fold_quotes(text).replace('"', "").replace("'", "").split())
+
+            if self.page.is_closed() or not normalized(label) or normalized(label) not in normalized(fallback):
+                raise
+            return fallback
         if not re.search(r"\d", local):
             return fallback
         return local

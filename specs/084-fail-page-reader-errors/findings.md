@@ -57,9 +57,9 @@ The fleet smoke suite and the rescue capabilities suite passed after the fixes b
 - Previous and current result: baseline error during setup; current result failed.
 - Reader and target: `AuthoritiesStatusPage._open_sandbox_dropdown`, district dropdown `בחירת מחוז`, while restoring Screen 1 filters.
 - Original error: `Locator.wait_for: Timeout 5000ms exceeded` waiting for `ul.Dropdown li`; retries exhausted after 30 seconds.
-- Classification: exposed read failure. The original code ignored this timeout and continued. The failure screenshot shows district selections on the report.
+- Classification: regression introduced by the change. The original code returned to the caller, which verifies the selected chip and fails if the district is missing. The failure screenshot shows district selections on the report.
 - Evidence: `result/runs/20261227_082837/report.html`; `result/runs/20261227_082837/authorities_status/screen1/test_authorities_screen1_matches_golden/screenshot.png`.
-- Status: open.
+- Status: resolved. See the Authorities Status comparison below.
 
 ### Hosen status Screen 1 detached frame
 
@@ -82,3 +82,19 @@ The fleet smoke suite and the rescue capabilities suite passed after the fixes b
 - Classification: regression introduced by the change. The filter wait now checks sandbox frames directly. A covered scroll button no longer stops the bounded polling loop, which still fails if no table appears.
 - Evidence: `result/runs/20261227_083202/report.html`; `result/runs/20261227_083823/report.html`; rerun `result/runs/20261227_084652/report.html`.
 - Status: resolved.
+
+## Authorities Status comparison with the original code
+
+The original snapshot `result/083-original/` was run in an isolated copy (`result/stage2/original/original.xml`). Screens 1–6 passed. Screen 7 read all data and failed on a data mismatch: `alerts.table_data`, מטה יהודה, מתחילת_המלחמה, UI `4,700`, golden `4770`.
+
+The current code before the fixes failed all seven tests (`result/stage2/current-before.xml`):
+
+| Screen | Regression | Fix |
+| --- | --- | --- |
+| 1 | A dropdown visibility timeout stopped the caller from verifying and retrying the district selection. | Return to the caller only on that timeout; the caller still fails if the selection is missing. |
+| 2 | Reaching the end of the date list raised an error instead of trying the opposite scroll direction. | Reread the dates on timeout; fail if no dates are readable or the requested date is missing. |
+| 3 | A timeout in the report frame prevented searching other frames and trying other menu gestures. | Continue those searches on timeout; callers still fail if the table cannot be opened. |
+| 4–7 | SVG navigation controls raised `Node is not an HTMLElement`. | Read SVG text with `text_content()`; other read errors still fail. |
+| 7 | A summary field whose label differs by quote marks no longer used the parent text. | Use the parent text only when it contains the normalized label. |
+
+After the fixes, screens 1–6 passed (`result/stage2/current-after.xml`; screen 4 passed on rerun in `result/stage2/current-rerun.xml` after the browser closed during the first run). Screen 7 (`result/stage2/current-screen7.xml`) now fails with exactly the same data mismatch as the original code. That mismatch remains open.
