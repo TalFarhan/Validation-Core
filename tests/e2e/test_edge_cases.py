@@ -1,6 +1,7 @@
 import time
 
 import pytest
+from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import expect
 
 from reports.test_run_report import validation_step
@@ -43,10 +44,11 @@ def test_zero_count_filter_shows_zero_kpi(dashboard, zero_count_filters, db_clie
         option_count = source_option.count()
         option_visible = False
         if option_count > 0:
-            try:
-                option_visible = source_option.first.is_visible()
-            except Exception:
-                option_visible = False
+            option_visible = dashboard.retry_with_backoff(
+                lambda _step: source_option.first.is_visible(),
+                description="test_zero_count_filter_shows_zero_kpi: read for source filter option",
+                retry_on=(PlaywrightError,),
+            )
 
     with validation_step("Assert zero total KPI or that the source option is cascaded away"):
         if option_visible:
@@ -129,11 +131,12 @@ def test_page_refresh_restores_baseline_kpis(dashboard, filter_data, db_client):
         # Cold Power BI reload can exceed a single expect — poll then assert KPIs.
         ready_deadline = time.monotonic() + max(60.0, dashboard.timeout / 1000)
         while time.monotonic() < ready_deadline:
-            try:
-                if dashboard.total_vehicles_kpi.is_visible(timeout=2000):
-                    break
-            except Exception:
-                pass
+            if dashboard.retry_with_backoff(
+                lambda _step: dashboard.total_vehicles_kpi.is_visible(timeout=2000),
+                description="test_page_refresh_restores_baseline_kpis: read for total vehicles KPI",
+                retry_on=(PlaywrightError,),
+            ):
+                break
             time.sleep(0.5)
         dashboard.wait_for_visible(dashboard.total_vehicles_kpi, timeout_ms=dashboard.timeout)
     with validation_step("Query the warehouse and compare all KPIs to the dashboard"):

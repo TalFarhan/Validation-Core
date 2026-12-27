@@ -19,6 +19,13 @@ from core.components.slicer import Slicer, SlicerDefinition
 from core.components.virtual_grid import collect_virtualized_rows
 from core.portal.page import ReportShell
 from reports.test_run_report import get_current_report
+from playwright.sync_api import Error as PlaywrightError
+from core.errors import LoadTimeoutError, ReadError, redact_read_error
+from core.errors import restore_read_state, save_read_state, handle_cleanup_error
+from core.portal.page import OverlayOptions
+from core.components.input import InputOptions, fill_input, find_input
+from core.components.visual import VISUAL_ANCESTOR, VisualContainerOptions, find_visual_container
+from core.components.kpi import KPIReadOptions
 
 _POPUP_CLOSE_NAME = re.compile(r"Close|סגור|סגירה|Dismiss|×|✕|^X$", re.I)
 _VISUAL_CONTAINER = (
@@ -213,7 +220,7 @@ class CreditConsumptionPage(ReportShell):
             frame=frame,
             definitions=self._SLICER_DEFINITIONS,
             settle=self._slicer_settle,
-            timeout_ms=self.timeout,
+            timeout_ms=self.timeout, retry_page=self,
         )
 
     def _slicer_settle(self, kind: str, **_kwargs) -> bool:
@@ -243,10 +250,11 @@ class CreditConsumptionPage(ReportShell):
     def export_page_is_open(self) -> bool:
         """True when the Screen 2 export title is visible in the report iframe."""
         locator = self._iframe_phrase_locator(self.SCREEN_2_TITLE)
-        try:
-            return locator.is_visible(timeout=2_000)
-        except Error:
-            return False
+        return self.retry_with_backoff(
+            lambda _retry_step: (locator.is_visible(timeout=2_000)),
+            description='CreditConsumptionPage.export_page_is_open: read for locator',
+            retry_on=(PlaywrightError,),
+        )
 
     def open_export_page(self) -> None:
         """Open Screen 2 from the export nav item, not the first rail control.
@@ -285,16 +293,17 @@ class CreditConsumptionPage(ReportShell):
 
     def _control_labels(self, node: Locator) -> list[str]:
         """aria-label, title, and inner text for one control, in that order."""
-        try:
-            raw = node.evaluate(
+        raw = self.retry_with_backoff(
+            lambda _retry_step: (node.evaluate(
                 """(el) => [
                     el.getAttribute('aria-label') || '',
                     el.getAttribute('title') || '',
                     el.innerText || ''
                 ]"""
-            )
-        except Error:
-            return []
+            )),
+            description=f"CreditConsumptionPage._control_labels: read for node={redact_read_error(node)}",
+            retry_on=(PlaywrightError,),
+        )
         labels: list[str] = []
         for value in raw or []:
             folded = self._fold_label(value or "")
@@ -325,17 +334,21 @@ class CreditConsumptionPage(ReportShell):
     def _find_export_nav(self, frame) -> Locator | None:
         """Visible button, tab, link, option, or menu item for the export page."""
         for role in _EXPORT_NAV_ROLES:
-            try:
+            if False:  # Keep callback assignments local to the enclosing function.
+                count = None
+                nodes = None
+            def _read_attempt_N003(_retry_step):
+                nonlocal count, nodes
                 nodes = frame.get_by_role(role).filter(visible=True)
                 count = min(nodes.count(), 80)
-            except Error:
-                continue
+            self.retry_with_backoff(_read_attempt_N003, description=f"CreditConsumptionPage._find_export_nav: read for frame={redact_read_error(frame)}", retry_on=(PlaywrightError,))
             for index in range(count):
                 node = nodes.nth(index)
-                try:
-                    labels = self._control_labels(node)
-                except Error:
-                    continue
+                labels = self.retry_with_backoff(
+                    lambda _retry_step: (self._control_labels(node)),
+                    description=f"CreditConsumptionPage._find_export_nav: read for frame={redact_read_error(frame)}",
+                    retry_on=(PlaywrightError,),
+                )
                 if self._labels_are_export_nav(labels):
                     return node
         return None
@@ -405,11 +418,8 @@ class CreditConsumptionPage(ReportShell):
                 candidate = self._period_name_locator(name, kind=kind).filter(
                     visible=True
                 )
-                try:
-                    if candidate.count() > 0:
-                        return candidate.first
-                except Error:
-                    continue
+                if self.retry_with_backoff(lambda _retry_step: (candidate.count() > 0), description='CreditConsumptionPage._visible_period_control: read for candidate', retry_on=(PlaywrightError,)):
+                    return candidate.first
         return None
 
     def _period_dropdown(self) -> Locator:
@@ -423,8 +433,8 @@ class CreditConsumptionPage(ReportShell):
 
     def _silence_visual_header(self, control: Locator) -> None:
         """Keep the visual header from taking the click meant for the dropdown."""
-        try:
-            control.evaluate(
+        self.retry_with_backoff(
+            lambda _retry_step: (control.evaluate(
                 """(el) => {
                     let node = el;
                     for (let depth = 0; depth < 10 && node; depth += 1) {
@@ -434,9 +444,10 @@ class CreditConsumptionPage(ReportShell):
                         node = node.parentElement;
                     }
                 }"""
-            )
-        except Error:
-            pass
+            )),
+            description=f"CreditConsumptionPage._silence_visual_header: read for control={redact_read_error(control)}",
+            retry_on=(PlaywrightError,),
+        )
 
     def _click_period_control(self, control: Locator) -> None:
         """Click the dropdown arrow inside the PeriodName or תקופה combobox."""
@@ -447,31 +458,36 @@ class CreditConsumptionPage(ReportShell):
             if chevron.count() > 0 and chevron.first.is_visible(timeout=500):
                 chevron.first.click(force=True)
                 return
-        except Error:
-            pass
+        except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+            if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                raise
+            raise ReadError(f"CreditConsumptionPage._click_period_control: read for control={redact_read_error(control)}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
         control.click(force=True)
 
     def _period_popup(self, control: Locator) -> Locator | None:
         """Popup named by the combobox aria-controls id, once the list is open."""
-        try:
-            popup_id = control.get_attribute("aria-controls") or ""
-        except Error:
-            popup_id = ""
+        popup_id = self.retry_with_backoff(
+            lambda _retry_step: (control.get_attribute("aria-controls") or ""),
+            description=f"CreditConsumptionPage._period_popup: read for control={redact_read_error(control)}",
+            retry_on=(PlaywrightError,),
+        )
         if not popup_id:
             return None
         return self._report_frame().locator(f"#{popup_id}")
 
     def _period_expanded(self, control: Locator) -> bool:
-        try:
-            return (control.get_attribute("aria-expanded") or "").lower() == "true"
-        except Error:
-            return False
+        return self.retry_with_backoff(
+            lambda _retry_step: ((control.get_attribute("aria-expanded") or "").lower() == "true"),
+            description=f"CreditConsumptionPage._period_expanded: read for control={redact_read_error(control)}",
+            retry_on=(PlaywrightError,),
+        )
 
     def _period_restatement(self, control: Locator) -> str:
-        try:
-            text = control.locator(".slicer-restatement").inner_text(timeout=1_000)
-        except Error:
-            text = ""
+        text = self.retry_with_backoff(
+            lambda _retry_step: (control.locator(".slicer-restatement").inner_text(timeout=1_000)),
+            description=f"CreditConsumptionPage._period_restatement: read for control={redact_read_error(control)}",
+            retry_on=(PlaywrightError,),
+        )
         return self._fold_label(text)
 
     def _open_period_menu(self, control: Locator) -> Locator:
@@ -489,10 +505,15 @@ class CreditConsumptionPage(ReportShell):
         self._restore_visual_header(control)
         if self._period_expanded(control):
             self._click_period_control(control)
-        try:
-            control.press("Escape")
-        except Error:
-            pass
+        self.dismiss_overlay(
+            options=OverlayOptions(
+                escape_count=1,
+                click_backdrop=False,
+                cleanup_errors=True,
+                diagnostic=lambda: f"CreditConsumptionPage._close_period_menu: read for control={redact_read_error(control)}",
+            ),
+            target=control,
+        )
 
     def _restore_visual_header(self, control: Locator) -> None:
         """Undo the pointer-events block used while opening the dropdown."""
@@ -508,26 +529,29 @@ class CreditConsumptionPage(ReportShell):
                     }
                 }"""
             )
-        except Error:
-            pass
+        except (PlaywrightError, ReadError, LoadTimeoutError) as cleanup_error:
+            handle_cleanup_error(cleanup_error, f"CreditConsumptionPage._restore_visual_header: read for control={redact_read_error(control)}")
 
     def _option_title(self, option: Locator) -> str:
-        try:
+        if False:  # Keep callback assignments local to the enclosing function.
+            title = None
+        def _read_attempt_N013(_retry_step):
+            nonlocal title
             title = option.get_attribute("title") or ""
             if not title:
                 title = option.inner_text(timeout=500)
-        except Error:
-            title = ""
+        self.retry_with_backoff(_read_attempt_N013, description=f"CreditConsumptionPage._option_title: read for option={redact_read_error(option)}", retry_on=(PlaywrightError,))
         return self._fold_label(title)
 
     def _option_checked(self, option: Locator) -> bool:
         """Checked state is on the row or on the checkbox inside it."""
-        try:
+        def _read_attempt_N014(_retry_step):
             if (option.get_attribute("aria-checked") or "").lower() == "true":
-                return True
-            return option.locator("[aria-checked='true']").count() > 0
-        except Error:
-            return False
+                return ("return", (True))
+            return ("return", (option.locator("[aria-checked='true']").count() > 0))
+        _read_signal_N014 = self.retry_with_backoff(_read_attempt_N014, description=f"CreditConsumptionPage._option_checked: read for option={redact_read_error(option)}", retry_on=(PlaywrightError,))
+        if _read_signal_N014 is not None:
+            return _read_signal_N014[1]
 
     def _click_option(self, option: Locator) -> None:
         checkbox = option.locator(".slicerCheckbox")
@@ -535,8 +559,10 @@ class CreditConsumptionPage(ReportShell):
             if checkbox.count() > 0 and checkbox.first.is_visible(timeout=500):
                 checkbox.first.click(force=True)
                 return
-        except Error:
-            pass
+        except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+            if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                raise
+            raise ReadError(f"CreditConsumptionPage._click_option: read for option={redact_read_error(option)}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
         option.click(force=True)
 
     def _clear_period_visual(self, control: Locator) -> None:
@@ -545,8 +571,8 @@ class CreditConsumptionPage(ReportShell):
         try:
             control.scroll_into_view_if_needed()
             control.hover()
-        except Error:
-            pass
+        except (PlaywrightError, ReadError, LoadTimeoutError) as cleanup_error:
+            handle_cleanup_error(cleanup_error, f"CreditConsumptionPage._clear_period_visual: read for control={redact_read_error(control)}")
         try:
             found = control.evaluate(
                 """(el) => {
@@ -570,14 +596,16 @@ class CreditConsumptionPage(ReportShell):
                     return false;
                 }"""
             )
-        except Error:
+        except (PlaywrightError, ReadError, LoadTimeoutError) as cleanup_error:
+            handle_cleanup_error(cleanup_error, f"CreditConsumptionPage._clear_period_visual: read for control={redact_read_error(control)}")
             found = False
         if not found:
             return
         button = self._report_frame().locator("[data-period-clear='1']")
         try:
             button.first.click(force=True)
-        except Error:
+        except (PlaywrightError, ReadError, LoadTimeoutError) as cleanup_error:
+            handle_cleanup_error(cleanup_error, f"CreditConsumptionPage._clear_period_visual: read for control={redact_read_error(control)}")
             return
 
     def _uncheck_other_periods(self, popup: Locator, value: str) -> None:
@@ -589,10 +617,11 @@ class CreditConsumptionPage(ReportShell):
         folded = self._fold_label(value)
         for _ in range(8):
             options = popup.locator(".slicerItemContainer[role='option']")
-            try:
-                count = min(options.count(), 20)
-            except Error:
-                return
+            count = self.retry_with_backoff(
+                lambda _retry_step: (min(options.count(), 20)),
+                description=f"CreditConsumptionPage._uncheck_other_periods: read for value={redact_read_error(value)}",
+                retry_on=(PlaywrightError,),
+            )
             pending: Locator | None = None
             for index in range(count):
                 option = options.nth(index)
@@ -630,9 +659,12 @@ class CreditConsumptionPage(ReportShell):
                 popup = self._open_period_menu(control)
             search = popup.locator("input.searchInput")
             expect(search).to_be_visible(timeout=self.timeout)
-            search.click()
-            search.fill("")
-            search.press_sequentially(value, delay=40)
+            fill_input(
+                self.page,
+                search,
+                value,
+                options=InputOptions(entry="sequential", click="normal", typing_delay_ms=40),
+            )
             row = self._period_row(popup, value).or_(
                 popup.locator(".slicerItemContainer").filter(has_text=value)
             )
@@ -666,33 +698,36 @@ class CreditConsumptionPage(ReportShell):
     def _fill_input(self, hebrew: str, english: str, value: str) -> None:
         """Fill a date field through a bilingual aria-label prefix."""
         frame = self._report_frame()
-        field = frame.locator(f"input[aria-label^='{hebrew}']").or_(
-            frame.locator(f"input[aria-label^='{english}']")
-        ).first
-        try:
-            if not field.is_visible(timeout=1_000):
-                return
-        except Error:
-            return
-        self._dismiss_overlay()
-        expect(field).to_be_visible(timeout=self.timeout)
-        field.click(force=True)
-        field.fill(value)
-        field.press("Enter")
-        self._dismiss_overlay()
+        field = find_input(frame, [hebrew, english])
+        fill_input(
+            self.page,
+            field,
+            value,
+            options=InputOptions(
+                click="force",
+                require_visible=True,
+                timeout_ms=self.timeout,
+                skip_if_hidden=True,
+                hidden_timeout_ms=1_000,
+                hidden_context=lambda: f"CreditConsumptionPage._fill_input: read for hebrew={redact_read_error(hebrew)}, english={redact_read_error(english)}",
+                commit=("Enter",),
+                before=self._dismiss_overlay,
+                after=self._dismiss_overlay,
+            ),
+            retry_page=self,
+        )
 
     def _dismiss_overlay(self) -> None:
         """Close a leftover menu or date-picker backdrop."""
-        try:
-            self.page.keyboard.press("Escape")
-        except Error:
-            pass
-        backdrop = self._report_frame().locator(".cdk-overlay-backdrop-showing")
-        try:
-            if backdrop.count() > 0:
-                backdrop.first.click()
-        except Error:
-            pass
+        self.dismiss_overlay(
+            options=OverlayOptions(
+                escape_count=1,
+                click_backdrop=True,
+                cleanup_errors=True,
+                diagnostic="CreditConsumptionPage._dismiss_overlay: read for _dismiss_overlay",
+                backdrop_diagnostic="CreditConsumptionPage._dismiss_overlay: read for backdrop",
+            )
+        )
 
     def _title_visible(self, title: str) -> bool:
         """True when ``title`` is painted as text or as a group or button name."""
@@ -703,11 +738,8 @@ class CreditConsumptionPage(ReportShell):
             frame.get_by_role("button", name=title, exact=False).filter(visible=True),
         )
         for locator in candidates:
-            try:
-                if locator.count() > 0:
-                    return True
-            except Error:
-                continue
+            if self.retry_with_backoff(lambda _retry_step: (locator.count() > 0), description=f"CreditConsumptionPage._title_visible: read for title={redact_read_error(title)}", retry_on=(PlaywrightError,)):
+                return True
         return False
 
     def any_kpi_card_rendered(self) -> bool:
@@ -731,18 +763,24 @@ class CreditConsumptionPage(ReportShell):
         frame = self._report_frame()
         buttons = frame.get_by_role("button", name=re.compile(r"כרטיס "))
         labels: list[str] = []
-        try:
-            count = buttons.count()
-        except Error:
-            return labels
+        count = self.retry_with_backoff(
+            lambda _retry_step: (buttons.count()),
+            description='CreditConsumptionPage._kpi_card_labels: read for buttons',
+            retry_on=(PlaywrightError,),
+        )
         for index in range(count):
             button = buttons.nth(index)
-            try:
+            if False:  # Keep callback assignments local to the enclosing function.
+                raw = None
+            def _read_attempt_N025(_retry_step):
+                nonlocal raw
                 if not button.is_visible():
-                    continue
+                    return ("continue", None)
                 raw = button.get_attribute("aria-label") or button.inner_text(timeout=500) or ""
-            except Error:
-                continue
+            _read_signal_N025 = self.retry_with_backoff(_read_attempt_N025, description='CreditConsumptionPage._kpi_card_labels: read for button', retry_on=(PlaywrightError,))
+            if _read_signal_N025 is not None:
+                if _read_signal_N025[0] == 'continue':
+                    continue
             text = _plain_cell(raw)
             if text:
                 labels.append(text)
@@ -814,182 +852,86 @@ class CreditConsumptionPage(ReportShell):
 
     def _kpi_host(self, visual_title: str) -> Locator | None:
         """Visual host for a KPI caption, climbing until a card button is inside."""
-        frame = self._report_frame()
-        title_node = frame.get_by_text(visual_title, exact=False).filter(visible=True)
-        try:
-            if title_node.count() == 0:
-                return None
-            node = title_node.first
-        except Error:
-            return None
-        for _ in range(12):
-            try:
-                if node.get_by_role("button").count() > 0:
-                    return node
-            except Error:
-                pass
-            parent = node.locator("xpath=..")
-            try:
-                if parent.count() == 0:
-                    break
-            except Error:
-                break
-            node = parent
-        try:
-            return self._visual_container(visual_title)
-        except (AssertionError, Error):
-            return None
+        def context():
+            return f"CreditConsumptionPage._kpi_host: read for visual_title={redact_read_error(visual_title)}"
+
+        return find_visual_container(
+            self._report_frame(),
+            visual_title,
+            options=VisualContainerOptions(
+                lookup=("text",),
+                selection="parents",
+                max_depth=12,
+                accept=lambda node: self.retry_with_backoff(
+                    lambda _retry_step: (node.get_by_role("button").count() > 0),
+                    description=context(),
+                    retry_on=(PlaywrightError,),
+                ),
+                retry=True,
+                context=context,
+                missing="none",
+                missing_title="none",
+                fallback_action=lambda: self.retry_with_backoff(
+                    lambda _retry_step: (self._visual_container(visual_title)),
+                    description=context(),
+                    retry_on=(PlaywrightError,),
+                ),
+            ),
+            retry_page=self,
+        )
 
     def _button_in_visual(self, button: Locator, visual_title: str) -> bool:
         """True when a card button sits under the painted visual caption."""
-        try:
-            host = button.locator(
-                "xpath=ancestor::*[contains(@class,'visualContainer')"
-                " or contains(@class,'visual-container')][1]"
+        def _read_attempt_N030(_retry_step):
+            host = find_visual_container(
+                None,
+                anchor=button,
+                options=VisualContainerOptions(return_first=False, missing="none"),
             )
-            text = host.inner_text(timeout=500) if host.count() > 0 else ""
+            text = host.inner_text(timeout=500) if host is not None else ""
             if visual_title in (text or ""):
-                return True
-        except Error:
-            pass
-        try:
+                return ("return", (True))
+        _read_signal_N030 = self.retry_with_backoff(_read_attempt_N030, description=f"CreditConsumptionPage._button_in_visual: read for visual_title={redact_read_error(visual_title)}", retry_on=(PlaywrightError,))
+        if _read_signal_N030 is not None:
+            return _read_signal_N030[1]
+        def _read_attempt_N031(_retry_step):
             parent = button.locator("xpath=ancestor::*[.//text()[contains(., '%s')]][1]" % visual_title)
-            return parent.count() > 0
-        except Error:
-            return False
-
-    def _ancestor_span(self, button: Locator, visual_title: str) -> int | None:
-        """Length of the shortest ancestor text that still contains ``visual_title``."""
-        node = button
-        for _ in range(14):
-            try:
-                text = node.inner_text(timeout=400) or ""
-            except Error:
-                text = ""
-            if visual_title in text:
-                return len(text)
-            parent = node.locator("xpath=..")
-            try:
-                if parent.count() == 0:
-                    return None
-            except Error:
-                return None
-            node = parent
-        return None
-
-    def _kpi_card_locator(
-        self, card_title: str, visual_title: str, kind: str
-    ) -> Locator | None:
-        """Card button whose nearest visual caption is ``visual_title``."""
-        frame = self._report_frame()
-        if card_title == visual_title:
-            buttons = frame.get_by_role("button")
-        else:
-            buttons = frame.get_by_role(
-                "button", name=re.compile(re.escape(card_title))
-            )
-        try:
-            count = buttons.count()
-        except Error:
-            return None
-        best: Locator | None = None
-        best_span: int | None = None
-        for index in range(count):
-            button = buttons.nth(index)
-            try:
-                if not button.is_visible():
-                    continue
-                raw = " ".join(
-                    (
-                        button.get_attribute("aria-label") or "",
-                        button.inner_text(timeout=500) or "",
-                    )
-                )
-            except Error:
-                continue
-            if card_title != visual_title and card_title not in raw:
-                continue
-            if card_title == visual_title and _parse_number(raw) is None:
-                continue
-            if kind == "percent" and "%" not in raw:
-                continue
-            if kind == "number" and "%" in raw:
-                continue
-            span = self._ancestor_span(button, visual_title)
-            if span is None:
-                continue
-            if best_span is None or span < best_span:
-                best = button
-                best_span = span
-        return best
-
-    def _kpi_visual_text(self, visual_title: str) -> str:
-        """Inner text of the smallest host that paints only this KPI visual."""
-        frame = self._report_frame()
-        title_node = frame.get_by_text(visual_title, exact=False).filter(visible=True)
-        try:
-            if title_node.count() == 0:
-                return ""
-            node = title_node.first
-        except Error:
-            return ""
-        others = {
-            spec_visual
-            for _path, _card, spec_visual, _kind in self._KPI_SPECS
-            if spec_visual != visual_title
-        }
-        best = ""
-        for _ in range(12):
-            try:
-                text = node.inner_text(timeout=500) or ""
-            except Error:
-                text = ""
-            has_value = bool(re.search(r"\d", text))
-            if (
-                visual_title in text
-                and has_value
-                and not any(other in text for other in others)
-            ):
-                best = text
-            elif best:
-                break
-            parent = node.locator("xpath=..")
-            try:
-                if parent.count() == 0:
-                    break
-            except Error:
-                break
-            node = parent
-        return best
+            return ("return", (parent.count() > 0))
+        _read_signal_N031 = self.retry_with_backoff(_read_attempt_N031, description=f"CreditConsumptionPage._button_in_visual: read for visual_title={redact_read_error(visual_title)}", retry_on=(PlaywrightError,))
+        if _read_signal_N031 is not None:
+            return _read_signal_N031[1]
 
     def _read_kpi_card(
         self, card_title: str, kind: str, visual_title: str
     ) -> int | float | str | None:
         """Read one card. None when the title is not visible."""
-        raw = self._kpi_visual_text(visual_title)
-        if not raw:
-            card = self._kpi_card_locator(card_title, visual_title, kind)
-            if card is None:
-                return None
-            try:
-                raw = " ".join(
-                    (
-                        card.get_attribute("aria-label") or "",
-                        card.inner_text(timeout=1_000) or "",
-                    )
-                )
-            except Error:
-                return None
-        text = _plain_cell(raw).replace("₪", " ")
-        if card_title != visual_title:
-            marker = text.find(card_title)
-            if marker < 0:
-                return None
-            text = text[marker : marker + 80]
-        if kind == "percent":
-            match = re.search(r"-?\d+(?:\.\d+)?%", text.replace(",", ""))
-            return match.group(0) if match else None
-        return _parse_number(text)
+        def context(step):
+            if step == "visual":
+                return f"CreditConsumptionPage._kpi_visual_text: read for visual_title={redact_read_error(visual_title)}"
+            if step == "buttons":
+                return f"CreditConsumptionPage._kpi_card_locator: read for card_title={redact_read_error(card_title)}, visual_title={redact_read_error(visual_title)}"
+            if step == "span":
+                return f"CreditConsumptionPage._ancestor_span: read for visual_title={redact_read_error(visual_title)}"
+            return f"CreditConsumptionPage._read_kpi_card: read for card_title={redact_read_error(card_title)}"
+
+        return KPI(self.page, self._report_frame(), timeout_ms=self.timeout).read(
+            card_title,
+            options=KPIReadOptions(
+                source="grouped_visual",
+                output=kind,
+                visual_title=visual_title,
+                excluded_titles=lambda: {
+                    spec_visual
+                    for _path, _card, spec_visual, _kind in self._KPI_SPECS
+                    if spec_visual != visual_title
+                },
+                retry_page=self,
+                context=context,
+                normalize=_plain_cell,
+                parse_number=_parse_number,
+                remove_characters=("₪",),
+            ),
+        )
 
     def _live_trends_title(self) -> str:
         """Painted trends h3 for the active metric toggle."""
@@ -1038,16 +980,18 @@ class CreditConsumptionPage(ReportShell):
             ".visualContainerGroup:has([role='link'][aria-label^='סימניה'])"
         )
         hits: list[tuple[float, Locator]] = []
-        try:
-            count = groups.count()
-        except Error:
-            count = 0
+        count = self.retry_with_backoff(
+            lambda _retry_step: (groups.count()),
+            description=f"CreditConsumptionPage._click_chart_type: read for kind={redact_read_error(kind)}",
+            retry_on=(PlaywrightError,),
+        )
         for index in range(count):
             group = groups.nth(index)
-            try:
-                box = group.bounding_box()
-            except Error:
-                box = None
+            box = self.retry_with_backoff(
+                lambda _retry_step: (group.bounding_box()),
+                description=f"CreditConsumptionPage._click_chart_type: read for kind={redact_read_error(kind)}",
+                retry_on=(PlaywrightError,),
+            )
             if box is None or not self._on_trends_title_row(title_box, box):
                 continue
             hits.append((box["x"], group))
@@ -1250,29 +1194,29 @@ class CreditConsumptionPage(ReportShell):
             if "לפי יום בשבוע" in title
             else self._live_trends_title()
         )
-        try:
-            text = self._visual_container(title).inner_text(timeout=2_000) or ""
-        except (AssertionError, Error):
-            return ""
+        text = self.retry_with_backoff(
+            lambda _retry_step: (self._visual_container(title).inner_text(timeout=2_000) or ""),
+            description=f"CreditConsumptionPage._visual_axis_text: read for title={redact_read_error(title)}",
+            retry_on=(PlaywrightError,),
+        )
         if other and other in text:
             frame = self._report_frame()
             title_node = frame.get_by_text(title, exact=False).filter(visible=True)
-            try:
-                node = title_node.first
-            except Error:
-                return text
+            node = self.retry_with_backoff(
+                lambda _retry_step: (title_node.first),
+                description=f"CreditConsumptionPage._visual_axis_text: read for title={redact_read_error(title)}",
+                retry_on=(PlaywrightError,),
+            )
             for _ in range(10):
-                try:
-                    candidate = node.inner_text(timeout=400) or ""
-                except Error:
-                    candidate = ""
+                candidate = self.retry_with_backoff(
+                    lambda _retry_step: (node.inner_text(timeout=400) or ""),
+                    description=f"CreditConsumptionPage._visual_axis_text: read for title={redact_read_error(title)}",
+                    retry_on=(PlaywrightError,),
+                )
                 if title in candidate and other not in candidate:
                     return candidate
                 parent = node.locator("xpath=..")
-                try:
-                    if parent.count() == 0:
-                        break
-                except Error:
+                if self.retry_with_backoff(lambda _retry_step: (parent.count() == 0), description=f"CreditConsumptionPage._visual_axis_text: read for title={redact_read_error(title)}", retry_on=(PlaywrightError,)):
                     break
                 node = parent
         return text
@@ -1281,10 +1225,11 @@ class CreditConsumptionPage(ReportShell):
         """Painted axis dates for a Screen 1 visual, in left-to-right order."""
         found: list[str] = []
         texts = [self._visual_axis_text(title)]
-        try:
-            texts.append(self._visual_container(title).inner_text(timeout=2_000) or "")
-        except (AssertionError, Error):
-            pass
+        self.retry_with_backoff(
+            lambda _retry_step: (texts.append(self._visual_container(title).inner_text(timeout=2_000) or "")),
+            description=f"CreditConsumptionPage._visual_dates: read for title={redact_read_error(title)}",
+            retry_on=(PlaywrightError,),
+        )
         for text in texts:
             for match in _DATE_TOKEN.findall(text):
                 if match not in found:
@@ -1382,17 +1327,15 @@ class CreditConsumptionPage(ReportShell):
         frame = self._report_frame()
         for role in ("grid", "table"):
             tables = frame.get_by_role(role)
-            try:
-                count = tables.count()
-            except Error:
-                continue
+            count = self.retry_with_backoff(
+                lambda _retry_step: (tables.count()),
+                description='CreditConsumptionPage._authority_matrix_rows: read for tables',
+                retry_on=(PlaywrightError,),
+            )
             for index in range(count):
                 candidate = tables.nth(index)
-                try:
-                    if candidate.is_visible() and self._is_authority_matrix(candidate):
-                        return self._rows_from_table(candidate)
-                except Error:
-                    continue
+                if self.retry_with_backoff(lambda _retry_step: (candidate.is_visible() and self._is_authority_matrix(candidate)), description='CreditConsumptionPage._authority_matrix_rows: read for candidate', retry_on=(PlaywrightError,)):
+                    return self._rows_from_table(candidate)
         return []
 
     def _open_visual_table(self, title: str) -> None:
@@ -1403,8 +1346,10 @@ class CreditConsumptionPage(ReportShell):
         ).filter(visible=True)
         try:
             container.hover()
-        except Error:
-            pass
+        except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+            if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                raise
+            raise ReadError(f"CreditConsumptionPage._open_visual_table: read for title={redact_read_error(title)}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
         self.page.wait_for_timeout(400)
         try:
             if more.count() == 0:
@@ -1421,44 +1366,41 @@ class CreditConsumptionPage(ReportShell):
         self._dismiss_overlay()
         try:
             self._open_visual_table(title)
-        except (AssertionError, Error):
-            self._dismiss_overlay()
-            return []
-        opened = False
+        except (PlaywrightError, AssertionError) as read_error:
+            if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                raise
+            raise ReadError(
+                f"CreditConsumptionPage._show_as_table_rows: open table failed for {title!r}: "
+                f"{type(read_error).__name__}: {redact_read_error(read_error)}"
+            ) from read_error
         try:
-            rows = self._visible_table_rows(skip_authority=skip_authority)
-            opened = True
-            return rows
-        except (AssertionError, Error):
-            return []
+            return self.retry_with_backoff(
+                lambda _retry_step: self._visible_table_rows(skip_authority=skip_authority),
+                description=f"CreditConsumptionPage._show_as_table_rows: read for title={redact_read_error(title)}",
+                retry_on=(PlaywrightError,),
+            )
         finally:
-            if opened:
-                try:
-                    self._leave_visual_table(title)
-                except (AssertionError, Error):
-                    self._dismiss_overlay()
+            try:
+                self._leave_visual_table(title)
+            except (PlaywrightError, ReadError, LoadTimeoutError) as cleanup_error:
+                # Cleanup: return from the table view, preserving any primary read error.
+                handle_cleanup_error(
+                    cleanup_error,
+                    f"CreditConsumptionPage._show_as_table_rows: cleanup failed for {title!r}",
+                )
 
     def _visual_container(self, title: str) -> Locator:
         """Nearest visual host that contains this title."""
-        frame = self._report_frame()
-        visible = frame.get_by_text(title, exact=False).filter(visible=True)
-        if visible.count() == 0:
-            named = frame.get_by_role("group", name=title, exact=False).filter(
-                visible=True
-            )
-            if named.count() == 0:
-                raise AssertionError(f"Chart {title!r} has no visual container")
-            title_node = named.first
-        else:
-            title_node = visible.first
-        ancestor = (
-            "ancestor::*[contains(@class,'visualContainer')"
-            " or contains(@class,'visual-container')][1]"
+        return find_visual_container(
+            self._report_frame(),
+            title,
+            options=VisualContainerOptions(
+                lookup=("text", "group"),
+                ancestor_paths=("xpath=" + VISUAL_ANCESTOR + "[1]",),
+                return_first=False,
+                missing="anchor",
+            ),
         )
-        node = title_node.locator(f"xpath={ancestor}")
-        if node.count() > 0:
-            return node
-        return title_node
 
     def _click_show_as_table(self, title: str) -> None:
         """Click the bilingual menu item that opens a visual as a table."""
@@ -1472,12 +1414,13 @@ class CreditConsumptionPage(ReportShell):
                     item = root.get_by_role("menuitem", name=label, exact=True).filter(
                         visible=True
                     )
-                    try:
-                        item.first.wait_for(
+                    self.retry_with_backoff(
+                        lambda _retry_step: (item.first.wait_for(
                             state="visible", timeout=min(500, remaining_ms)
-                        )
-                    except PlaywrightTimeoutError:
-                        continue
+                        )),
+                        description=f"CreditConsumptionPage._click_show_as_table: read for title={redact_read_error(title)}",
+                        retry_on=(PlaywrightError,),
+                    )
                     item.first.click()
                     return
         raise AssertionError(f"Chart {title!r} has no show-as-table menu item")
@@ -1494,7 +1437,8 @@ class CreditConsumptionPage(ReportShell):
                     if candidate.count() > 0:
                         button = candidate.first
                         break
-                except Error:
+                except (PlaywrightError, ReadError, LoadTimeoutError) as cleanup_error:
+                    handle_cleanup_error(cleanup_error, f"CreditConsumptionPage._leave_visual_table: read for title={redact_read_error(title)}")
                     continue
             if button is not None:
                 break
@@ -1506,12 +1450,13 @@ class CreditConsumptionPage(ReportShell):
 
     def _table_header_text(self, table: Locator) -> str:
         """Folded column-header text for one grid or table."""
-        try:
-            headers = table.get_by_role("columnheader").evaluate_all(
+        headers = self.retry_with_backoff(
+            lambda _retry_step: (table.get_by_role("columnheader").evaluate_all(
                 "nodes => nodes.map(node => (node.textContent || '').trim())"
-            )
-        except Error:
-            return ""
+            )),
+            description=f"CreditConsumptionPage._table_header_text: read for table={redact_read_error(table)}",
+            retry_on=(PlaywrightError,),
+        )
         return " ".join(_plain_cell(text) for text in headers)
 
     def _is_authority_matrix(self, table: Locator) -> bool:
@@ -1523,10 +1468,11 @@ class CreditConsumptionPage(ReportShell):
         """True when a Screen 1 card is exposed as a one-value grid."""
         if self._table_header_text(table):
             return False
-        try:
-            text = _plain_cell(table.inner_text(timeout=400) or "")
-        except Error:
-            return False
+        text = self.retry_with_backoff(
+            lambda _retry_step: (_plain_cell(table.inner_text(timeout=400) or "")),
+            description=f"CreditConsumptionPage._is_kpi_grid: read for table={redact_read_error(table)}",
+            retry_on=(PlaywrightError,),
+        )
         if "כרטיס" in text or "רכישה פיזית" in text or "רכישה מקוונת" in text:
             return True
         if "TotalPop" in text or text.replace(",", "").isdigit():
@@ -1544,27 +1490,47 @@ class CreditConsumptionPage(ReportShell):
         dated: list[Locator] = []
         for role in ("grid", "table"):
             tables = frame.get_by_role(role)
-            try:
-                count = tables.count()
-            except Error:
-                continue
+            count = self.retry_with_backoff(
+                lambda _retry_step: (tables.count()),
+                description=f"CreditConsumptionPage._find_visible_table: read for skip_authority={redact_read_error(skip_authority)}",
+                retry_on=(PlaywrightError,),
+            )
             for index in range(count):
                 candidate = tables.nth(index)
-                try:
+                _read_state_N058 = {}
+                def _read_attempt_N058(_retry_step):
+                    nonlocal dated, fallback, headed
+                    if _read_state_N058:
+                        if 'dated' in _read_state_N058:
+                            dated = restore_read_state(_read_state_N058['dated'])
+                        if 'headed' in _read_state_N058:
+                            headed = restore_read_state(_read_state_N058['headed'])
+                    else:
+                        _read_state_N058['__saved__'] = True
+                        try:
+                            _read_state_N058['dated'] = save_read_state(dated)
+                        except NameError:
+                            pass  # The variable is initialized by this read.
+                        try:
+                            _read_state_N058['headed'] = save_read_state(headed)
+                        except NameError:
+                            pass  # The variable is initialized by this read.
                     if not candidate.is_visible():
-                        continue
+                        return ("continue", None)
                     if skip_authority and self._is_authority_matrix(candidate):
-                        continue
+                        return ("continue", None)
                     if skip_authority and self._is_kpi_grid(candidate):
-                        continue
+                        return ("continue", None)
                     fallback = candidate
                     headers = self._table_header_text(candidate)
                     if headers:
                         headed.append(candidate)
                         if "תאריך" in headers:
                             dated.append(candidate)
-                except Error:
-                    continue
+                _read_signal_N058 = self.retry_with_backoff(_read_attempt_N058, description=f"CreditConsumptionPage._find_visible_table: read for skip_authority={redact_read_error(skip_authority)}", retry_on=(PlaywrightError,))
+                if _read_signal_N058 is not None:
+                    if _read_signal_N058[0] == 'continue':
+                        continue
         if dated:
             return dated[-1]
         if headed:
@@ -1587,27 +1553,32 @@ class CreditConsumptionPage(ReportShell):
 
     def _rows_from_table(self, table: Locator) -> list[dict[str, str]]:
         """Map each visible data row of ``table`` to header → cell text."""
-        try:
-            headers = [
+        headers = self.retry_with_backoff(
+            lambda _retry_step: ([
                 _plain_cell(text)
                 for text in table.get_by_role("columnheader").evaluate_all(
                     "nodes => nodes.map(node => (node.textContent || '').trim())"
                 )
-            ]
-        except Error:
-            headers = []
+            ]),
+            description=f"CreditConsumptionPage._rows_from_table: read for table={redact_read_error(table)}",
+            retry_on=(PlaywrightError,),
+        )
         rows: list[dict[str, str]] = []
         seen: set[tuple[str, ...]] = set()
         body = table.get_by_role("row")
-        try:
-            count = body.count()
-        except Error:
-            return []
+        count = self.retry_with_backoff(
+            lambda _retry_step: (body.count()),
+            description=f"CreditConsumptionPage._rows_from_table: read for table={redact_read_error(table)}",
+            retry_on=(PlaywrightError,),
+        )
         for index in range(count):
             row = body.nth(index)
-            try:
+            if False:  # Keep callback assignments local to the enclosing function.
+                cells = None
+            def _read_attempt_N061(_retry_step):
+                nonlocal cells
                 if not row.is_visible():
-                    continue
+                    return ("continue", None)
                 rowheaders = [
                     _plain_cell(text)
                     for text in row.get_by_role("rowheader").evaluate_all(
@@ -1622,8 +1593,10 @@ class CreditConsumptionPage(ReportShell):
                         "nodes => nodes.map(node => (node.textContent || '').trim())"
                     )
                 ]
-            except Error:
-                continue
+            _read_signal_N061 = self.retry_with_backoff(_read_attempt_N061, description=f"CreditConsumptionPage._rows_from_table: read for table={redact_read_error(table)}", retry_on=(PlaywrightError,))
+            if _read_signal_N061 is not None:
+                if _read_signal_N061[0] == 'continue':
+                    continue
             if not cells:
                 continue
             if headers and cells == headers:
@@ -1655,6 +1628,7 @@ class CreditConsumptionPage(ReportShell):
         unlabeled shape/image (two crossing lines) in the top-left of the
         modal (RTL). ``force=True`` bypasses overlay hit-testing.
         """
+        # Optional UI: the information overlay does not appear on every navigation.
         marker = self._info_popup_marker(wait_ms)
         if marker is None:
             return
@@ -1667,7 +1641,8 @@ class CreditConsumptionPage(ReportShell):
                     close.first.click(force=True, timeout=1500)
                     if not self._info_popup_visible(wait_ms=250):
                         return
-            except Exception:
+            except (PlaywrightError, ReadError, LoadTimeoutError) as cleanup_error:
+                handle_cleanup_error(cleanup_error, f"CreditConsumptionPage._close_info_popup: read for wait_ms={redact_read_error(wait_ms)}")
                 continue
 
         if self._click_overlay_close_visual(marker):
@@ -1675,25 +1650,39 @@ class CreditConsumptionPage(ReportShell):
                 return
 
         self._click_info_overlay_close_shape(marker)
+        if self._info_popup_visible(wait_ms=250):
+            raise ReadError(
+                "CreditConsumptionPage._close_info_popup: cleanup failed for information overlay: "
+                "the overlay is still visible"
+            )
 
     def _info_popup_visible(self, wait_ms: int = 250) -> bool:
         return self._info_popup_marker(wait_ms) is not None
 
     def _info_popup_marker(self, wait_ms: int = 250):
-        """Return a visible locator for the overlay title/body, else None."""
+        """Return a visible locator for the overlay title/body, else None.
+
+        Optional UI: the information overlay may not appear after navigation,
+        because the report can open directly on its content. Returning None
+        requires successful visibility checks; failed reads raise ReadError.
+        """
         for phrase in ("דף מידע", "מושגים חשובים"):
             loc = self._iframe_phrase_locator(phrase)
             try:
                 if loc.is_visible(timeout=wait_ms):
                     return loc
-            except Exception:
-                continue
+            except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+                if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                    raise
+                raise ReadError(f"CreditConsumptionPage._info_popup_marker: read for wait_ms={redact_read_error(wait_ms)}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
         try:
             page_title = self.page.get_by_text("דף מידע", exact=False).first
             if page_title.is_visible(timeout=wait_ms):
                 return page_title
-        except Exception:
-            pass
+        except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+            if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                raise
+            raise ReadError(f"CreditConsumptionPage._info_popup_marker: read for wait_ms={redact_read_error(wait_ms)}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
         return None
 
     def _info_popup_close_locator(self):
@@ -1735,18 +1724,24 @@ class CreditConsumptionPage(ReportShell):
         ]
         seen: set[tuple[int, int, int, int]] = set()
         for candidates in scopes:
-            try:
-                n = min(candidates.count(), 50)
-            except Exception:
-                continue
+            n = self.retry_with_backoff(
+                lambda _retry_step: (min(candidates.count(), 50)),
+                description='CreditConsumptionPage._iter_visual_boxes: read for candidates',
+                retry_on=(PlaywrightError,),
+            )
             for i in range(n):
                 el = candidates.nth(i)
-                try:
+                if False:  # Keep callback assignments local to the enclosing function.
+                    box = None
+                def _read_attempt_N064(_retry_step):
+                    nonlocal box
                     if not el.is_visible(timeout=120):
-                        continue
+                        return ("continue", None)
                     box = el.bounding_box()
-                except Exception:
-                    continue
+                _read_signal_N064 = self.retry_with_backoff(_read_attempt_N064, description='CreditConsumptionPage._iter_visual_boxes: read for el', retry_on=(PlaywrightError,))
+                if _read_signal_N064 is not None:
+                    if _read_signal_N064[0] == 'continue':
+                        continue
                 if box is None or box["x"] < 0 or box["y"] < 0:
                     continue
                 key = (
@@ -1764,7 +1759,8 @@ class CreditConsumptionPage(ReportShell):
         """Force-click the small X visual in the overlay header (RTL, top-left)."""
         try:
             title_box = marker.bounding_box(timeout=400)
-        except Exception:
+        except (PlaywrightError, ReadError, LoadTimeoutError) as cleanup_error:
+            handle_cleanup_error(cleanup_error, f"CreditConsumptionPage._click_overlay_close_visual: read for marker={redact_read_error(marker)}")
             title_box = None
         if title_box is None:
             return False
@@ -1809,17 +1805,19 @@ class CreditConsumptionPage(ReportShell):
                 )
                 if not self._info_popup_visible(wait_ms=250):
                     return True
-            except Exception:
+            except (PlaywrightError, ReadError, LoadTimeoutError) as cleanup_error:
+                handle_cleanup_error(cleanup_error, f"CreditConsumptionPage._click_overlay_close_visual: read for marker={redact_read_error(marker)}")
                 continue
         return False
 
     def _overlay_box_from_marker(self, marker):
         """Smallest modal-sized container that still contains the overlay title."""
         viewport = self.page.viewport_size or {"width": 1920, "height": 1080}
-        try:
-            title_box = marker.bounding_box(timeout=400)
-        except Exception:
-            title_box = None
+        title_box = self.retry_with_backoff(
+            lambda _retry_step: (marker.bounding_box(timeout=400)),
+            description=f"CreditConsumptionPage._overlay_box_from_marker: read for marker={redact_read_error(marker)}",
+            retry_on=(PlaywrightError,),
+        )
         if title_box is None:
             return None
 
@@ -1851,7 +1849,8 @@ class CreditConsumptionPage(ReportShell):
         if box is None:
             try:
                 title = marker.bounding_box(timeout=400)
-            except Exception:
+            except (PlaywrightError, ReadError, LoadTimeoutError) as cleanup_error:
+                handle_cleanup_error(cleanup_error, f"CreditConsumptionPage._click_info_overlay_close_shape: read for marker={redact_read_error(marker)}")
                 return
             if title is None:
                 return
@@ -1879,16 +1878,12 @@ class CreditConsumptionPage(ReportShell):
 
     def _click_topmost_at(self, viewport_x: float, viewport_y: float) -> None:
         """Click whichever iframe node is painted at the modal X (not a covered host)."""
-        try:
-            iframe_box = self._dashboard_iframe().bounding_box()
-            frame = self._dashboard_iframe().content_frame
-        except Exception:
-            return
+        iframe_box, frame = self.retry_with_backoff(lambda _retry_step: ((self._dashboard_iframe().bounding_box()), (self._dashboard_iframe().content_frame)), description=f"CreditConsumptionPage._click_topmost_at: read for viewport_x={redact_read_error(viewport_x)}, viewport_y={redact_read_error(viewport_y)}", retry_on=(PlaywrightError,))
         if iframe_box is None or frame is None:
             return
         rel_x = viewport_x - iframe_box["x"]
         rel_y = viewport_y - iframe_box["y"]
-        try:
+        def _read_attempt_N070(_retry_step):
             hit = frame.evaluate(
                 """([x, y]) => {
                     const el = document.elementFromPoint(x, y);
@@ -1910,5 +1905,4 @@ class CreditConsumptionPage(ReportShell):
                 [rel_x, rel_y],
             )
             print(f"\n[popup] elementFromPoint click → {hit!r}\n")
-        except Exception as exc:
-            print(f"\n[popup] elementFromPoint click skipped: {exc}\n")
+        self.retry_with_backoff(_read_attempt_N070, description=f"CreditConsumptionPage._click_topmost_at: read for viewport_x={redact_read_error(viewport_x)}, viewport_y={redact_read_error(viewport_y)}", retry_on=(PlaywrightError,))

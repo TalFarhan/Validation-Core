@@ -17,7 +17,11 @@ from playwright.sync_api import Error, FrameLocator, Locator, Page, expect
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from config.settings import settings
+from core.base_page import BasePage, resolve_retry_page
 from core.components.virtual_grid import collect_virtualized_rows
+from playwright.sync_api import Error as PlaywrightError
+from core.errors import LoadTimeoutError, ReadError, handle_cleanup_error, redact_read_error
+from core.errors import restore_read_state, save_read_state
 
 logger = logging.getLogger(__name__)
 
@@ -297,6 +301,8 @@ class VisualTable:
         page: Page,
         frame: FrameLocator,
         timeout_ms: int | None = None,
+        *,
+        retry_page: BasePage | None = None,
     ) -> None:
         self._page = page
         self._frame = frame
@@ -304,6 +310,18 @@ class VisualTable:
             timeout_ms if timeout_ms is not None else settings.DEFAULT_TIMEOUT
         )
         self._last_hit = ""
+        self._retry_page = retry_page
+
+    def retry_owner(self) -> BasePage:
+        """Return the page object that performs this component's read retries."""
+        owner = getattr(self, "_retry_page", None)
+        if owner is None:
+            owner = resolve_retry_page(
+                self._page, timeout_ms=getattr(self, "_timeout", settings.DEFAULT_TIMEOUT)
+            )
+            self._retry_page = owner
+        return owner
+
 
     def read_rows(
         self,
@@ -332,21 +350,35 @@ class VisualTable:
             try:
                 self._wait_for_back_button(name)
                 rows = self._collect_live_grid(name)
-            except Exception as exc:
+            except (PlaywrightError, AssertionError, ValueError, TypeError, KeyError) as exc:
+                if isinstance(exc, (ReadError, LoadTimeoutError)):
+                    raise
                 self._raise_read_failure(
                     name, "read_grid", "role=grid|table|treegrid", exc
                 )
-        except Exception as exc:
+        except (PlaywrightError, AssertionError, ValueError, TypeError, KeyError) as exc:
             error = exc
             if not opened:
-                self._dismiss_menu()
+                try:
+                    self._dismiss_menu()
+                except (PlaywrightError, ReadError, LoadTimeoutError) as cleanup_error:
+                    # Cleanup: preserve the original error if dismissing the menu fails.
+                    handle_cleanup_error(cleanup_error, f"VisualTable.read_rows: cleanup for {name!r}")
         finally:
             if opened:
                 try:
                     self._leave_table(name)
-                except Exception as leave_exc:
+                except (PlaywrightError, AssertionError) as leave_exc:
+                    # Cleanup: return from table view to canvas and preserve any earlier read error.
+                    detail = (
+                        f"VisualTable.read_rows: cleanup failed for {name!r}: "
+                        f"{type(leave_exc).__name__}: {redact_read_error(leave_exc)}"
+                    )
                     if error is None:
-                        error = leave_exc
+                        error = ReadError(detail)
+                        error.__cause__ = leave_exc
+                    else:
+                        error.add_note(detail)
         if error is not None:
             raise error
         return rows or []
@@ -381,7 +413,9 @@ class VisualTable:
             bounds_box = limit.bounding_box()
             if not target_within_bounds(box, bounds_box):
                 raise AssertionError(f"box={box} bounds={bounds_box}")
-        except Exception as exc:
+        except (PlaywrightError, AssertionError, ValueError, TypeError, KeyError) as exc:
+            if isinstance(exc, (ReadError, LoadTimeoutError)):
+                raise
             self._raise_read_failure(
                 name, "right_click_target", f"{container} box={box}", exc
             )
@@ -397,10 +431,11 @@ class VisualTable:
         """
         last_hit = ""
         for target in self._click_candidates(container, bounds):
-            try:
-                probe = target.evaluate(_HIT_PROBE_JS)
-            except Error as exc:
-                self._raise_read_failure(name, "right_click_target", str(target), exc)
+            probe = self.retry_owner().retry_with_backoff(
+                lambda _retry_step: (target.evaluate(_HIT_PROBE_JS)),
+                description=f"VisualTable._right_click: read for container={redact_read_error(container)}, bounds={redact_read_error(bounds)}",
+                retry_on=(PlaywrightError,),
+            )
             if self._click_probed_point(target, probe, name):
                 return
             last_hit = self._last_hit
@@ -430,13 +465,18 @@ class VisualTable:
                 hit,
             )
             try:
-                self._page.keyboard.press("Escape")
-            except Error:
-                pass
-            try:
-                probe = target.evaluate(_HIT_PROBE_JS)
-            except Error as exc:
-                self._raise_read_failure(name, "right_click_target", str(target), exc)
+                from core.portal.page import ESCAPE_OVERLAY, ReportShell
+
+                ReportShell.dismiss_overlay_for(self._page, options=ESCAPE_OVERLAY)
+            except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+                if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                    raise
+                raise ReadError(f"VisualTable._click_probed_point: read for target={redact_read_error(target)}, probe={redact_read_error(probe)}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
+            probe = self.retry_owner().retry_with_backoff(
+                lambda _retry_step: (target.evaluate(_HIT_PROBE_JS)),
+                description=f"VisualTable._click_probed_point: read for target={redact_read_error(target)}, probe={redact_read_error(probe)}",
+                retry_on=(PlaywrightError,),
+            )
             if not isinstance(probe, dict):
                 self._last_hit = hit
                 return False
@@ -471,7 +511,9 @@ class VisualTable:
                 position=self._position(target, probe, name, hit),
                 timeout=self._timeout,
             )
-        except Exception as exc:
+        except (PlaywrightError, AssertionError, ValueError, TypeError, KeyError) as exc:
+            if isinstance(exc, (ReadError, LoadTimeoutError)):
+                raise
             self._raise_read_failure(
                 name,
                 "right_click_target",
@@ -488,7 +530,9 @@ class VisualTable:
                 position=self._position(target, probe, name, hit),
                 timeout=self._timeout,
             )
-        except Exception as exc:
+        except (PlaywrightError, AssertionError, ValueError, TypeError, KeyError) as exc:
+            if isinstance(exc, (ReadError, LoadTimeoutError)):
+                raise
             self._raise_read_failure(
                 name,
                 "right_click_target",
@@ -502,13 +546,14 @@ class VisualTable:
         """Plot first, then the visual body when it is a different node."""
         if bounds is None:
             return (container,)
-        try:
-            same = container.evaluate(
+        same = self.retry_owner().retry_with_backoff(
+            lambda _retry_step: (container.evaluate(
                 "(el, other) => el === other",
                 bounds.element_handle(timeout=1_000),
-            )
-        except Error:
-            same = False
+            )),
+            description=f"VisualTable._click_candidates: read for container={redact_read_error(container)}, bounds={redact_read_error(bounds)}",
+            retry_on=(PlaywrightError,),
+        )
         if same:
             return (container,)
         return (container, bounds)
@@ -517,21 +562,19 @@ class VisualTable:
         """The show-as-table click counts only after the table starts to open."""
         deadline = time.monotonic() + self._timeout / 1000
         while time.monotonic() < deadline:
-            try:
-                if not item.is_visible():
-                    return
-            except Error:
+            if self.retry_owner().retry_with_backoff(lambda _retry_step: (not item.is_visible()), description=f"VisualTable._confirm_menu_click: read for name={redact_read_error(name)}", retry_on=(PlaywrightError,)):
                 return
             if self._back_button_ready() or self._data_grids():
                 return
             remaining_ms = int((deadline - time.monotonic()) * 1000)
             if remaining_ms <= 0:
                 break
-            try:
+            def _read_attempt_N006(_retry_step):
                 item.wait_for(state="hidden", timeout=min(300, remaining_ms))
-                return
-            except PlaywrightTimeoutError:
-                continue
+                return ("return", None)
+            _read_signal_N006 = self.retry_owner().retry_with_backoff(_read_attempt_N006, description=f"VisualTable._confirm_menu_click: read for name={redact_read_error(name)}", retry_on=(PlaywrightError,))
+            if _read_signal_N006 is not None:
+                return _read_signal_N006[1]
         self._raise_read_failure(
             name,
             "show_as_table_click",
@@ -546,11 +589,8 @@ class VisualTable:
                 candidate = root.get_by_role("button", name=label, exact=True).filter(
                     visible=True
                 )
-                try:
-                    if candidate.count() > 0:
-                        return True
-                except Error:
-                    continue
+                if self.retry_owner().retry_with_backoff(lambda _retry_step: (candidate.count() > 0), description='VisualTable._back_button_ready: read for candidate', retry_on=(PlaywrightError,)):
+                    return True
         return False
 
     def _roots(self) -> tuple[FrameLocator | Page, Page]:
@@ -567,11 +607,12 @@ class VisualTable:
         while time.monotonic() < deadline:
             for root in self._roots():
                 menu = root.get_by_role("menu").filter(visible=True)
-                try:
-                    # A visible menu without the show-as-table item keeps the loop going.
-                    menu.count()
-                except Error:
-                    pass
+                # A visible menu without the show-as-table item keeps the loop going.
+                self.retry_owner().retry_with_backoff(
+                    lambda _retry_step: menu.count(),
+                    description=f"VisualTable._click_show_as_table: read menu for {name!r}",
+                    retry_on=(PlaywrightError,),
+                )
                 for label in _SHOW_TABLE:
                     remaining_ms = int((deadline - time.monotonic()) * 1000)
                     if remaining_ms <= 0:
@@ -599,7 +640,9 @@ class VisualTable:
                             continue
                         try:
                             candidate.click()
-                        except Exception as exc:
+                        except (PlaywrightError, AssertionError, ValueError, TypeError, KeyError) as exc:
+                            if isinstance(exc, (ReadError, LoadTimeoutError)):
+                                raise
                             self._raise_read_failure(
                                 name,
                                 "show_as_table_click",
@@ -621,8 +664,11 @@ class VisualTable:
         try:
             self._expect_data_cell(table)
             return self._collect_rows(table)
-        except Error as exc:
-            if not _node_detached(exc):
+        except (Error, ReadError, LoadTimeoutError) as exc:
+            cause: BaseException = exc
+            while cause.__cause__ is not None and isinstance(cause, (ReadError, LoadTimeoutError)):
+                cause = cause.__cause__
+            if not isinstance(cause, Error) or not _node_detached(cause):
                 raise
             table = self._visible_table(name)
             expect(table).to_be_visible(timeout=self._timeout)
@@ -639,6 +685,7 @@ class VisualTable:
         candidate. Power BI mounts those cells after Scroll down is clicked.
         """
         deadline = time.monotonic() + self._timeout / 1000
+        self._last_scroll_error = None
         while time.monotonic() < deadline:
             candidates = self._data_grids()
             if len(candidates) == 1:
@@ -646,7 +693,14 @@ class VisualTable:
             if len(candidates) > 1:
                 return self._expanded_grid(candidates, name)
             self._click_scroll_down()
-        raise AssertionError(f"{name!r} has no accessible table")
+        failure = AssertionError(f"{name!r} has no accessible table")
+        if self._last_scroll_error is not None:
+            failure.add_note(
+                f"VisualTable._click_scroll_down: last scroll click failed: "
+                f"{redact_read_error(self._last_scroll_error)}"
+            )
+            raise failure from self._last_scroll_error
+        raise failure
 
     def _data_grids(self) -> list[Locator]:
         """Visible grids and tables that already show a data cell.
@@ -659,19 +713,33 @@ class VisualTable:
         for root in self._roots():
             for role in ("grid", "table", "treegrid"):
                 tables = root.get_by_role(role)
-                try:
-                    count = tables.count()
-                except Error:
-                    continue
+                count = self.retry_owner().retry_with_backoff(
+                    lambda _retry_step: (tables.count()),
+                    description='VisualTable._data_grids: read for tables',
+                    retry_on=(PlaywrightError,),
+                )
                 for index in range(count):
                     candidate = tables.nth(index)
-                    try:
+                    _read_state_N009 = {}
+                    def _read_attempt_N009(_retry_step):
+                        nonlocal found
+                        if _read_state_N009:
+                            if 'found' in _read_state_N009:
+                                found = restore_read_state(_read_state_N009['found'])
+                        else:
+                            _read_state_N009['__saved__'] = True
+                            try:
+                                _read_state_N009['found'] = save_read_state(found)
+                            except NameError:
+                                pass  # The variable is initialized by this read.
                         if not candidate.is_visible():
-                            continue
+                            return ("continue", None)
                         if candidate.locator(data_cell).filter(visible=True).count() > 0:
                             found.append(candidate)
-                    except Error:
-                        continue
+                    _read_signal_N009 = self.retry_owner().retry_with_backoff(_read_attempt_N009, description='VisualTable._data_grids: read for candidate', retry_on=(PlaywrightError,))
+                    if _read_signal_N009 is not None:
+                        if _read_signal_N009[0] == 'continue':
+                            continue
         return found
 
     def _expanded_grid(self, candidates: list[Locator], name: str) -> Locator:
@@ -694,40 +762,45 @@ class VisualTable:
 
     def _shares_host(self, button: Locator, grid: Locator) -> bool:
         """True when the button and the grid sit in the same host, not the body."""
-        try:
-            handle = grid.element_handle(timeout=500)
-        except Error:
-            return False
+        handle = self.retry_owner().retry_with_backoff(
+            lambda _retry_step: (grid.element_handle(timeout=500)),
+            description=f"VisualTable._shares_host: read for grid={redact_read_error(grid)}",
+            retry_on=(PlaywrightError,),
+        )
         if handle is None:
             return False
-        try:
-            return bool(button.evaluate(_SHARES_HOST_JS, handle))
-        except Error:
-            return False
+        return self.retry_owner().retry_with_backoff(
+            lambda _retry_step: (bool(button.evaluate(_SHARES_HOST_JS, handle))),
+            description=f"VisualTable._shares_host: read for grid={redact_read_error(grid)}",
+            retry_on=(PlaywrightError,),
+        )
 
     def _header_count(self, table: Locator) -> int:
         """How many column headers this grid exposes."""
-        try:
-            return table.get_by_role("columnheader").count()
-        except Error:
-            return 0
+        return self.retry_owner().retry_with_backoff(
+            lambda _retry_step: (table.get_by_role("columnheader").count()),
+            description=f"VisualTable._header_count: read for table={redact_read_error(table)}",
+            retry_on=(PlaywrightError,),
+        )
 
     def _headers(self, table: Locator) -> list[str]:
         """Column header texts in visual order."""
-        try:
-            raw = table.get_by_role("columnheader").evaluate_all(
+        raw = self.retry_owner().retry_with_backoff(
+            lambda _retry_step: (table.get_by_role("columnheader").evaluate_all(
                 "nodes => nodes.map(node => (node.textContent || '').trim())"
-            )
-        except Error:
-            return []
+            )),
+            description=f"VisualTable._headers: read for table={redact_read_error(table)}",
+            retry_on=(PlaywrightError,),
+        )
         return [_clean(text) for text in raw]
 
     def _row_cells(self, row: Locator) -> list[str]:
         """Cell texts in DOM order. A row header is the category column."""
-        try:
-            raw = row.evaluate(_ROW_CELLS_JS)
-        except Error:
-            return []
+        raw = self.retry_owner().retry_with_backoff(
+            lambda _retry_step: (row.evaluate(_ROW_CELLS_JS)),
+            description=f"VisualTable._row_cells: read for row={redact_read_error(row)}",
+            retry_on=(PlaywrightError,),
+        )
         if not isinstance(raw, list):
             return []
         return [_clean(str(text)) for text in raw]
@@ -736,17 +809,15 @@ class VisualTable:
         """Header-to-cell rows currently painted. Skips hidden rows and the header row."""
         headers = self._headers(table)
         rows = table.get_by_role("row")
-        try:
-            count = rows.count()
-        except Error:
-            return []
+        count = self.retry_owner().retry_with_backoff(
+            lambda _retry_step: (rows.count()),
+            description=f"VisualTable._visible_rows: read for table={redact_read_error(table)}",
+            retry_on=(PlaywrightError,),
+        )
         visible: list[dict[str, str]] = []
         for index in range(count):
             row = rows.nth(index)
-            try:
-                if not row.is_visible():
-                    continue
-            except Error:
+            if self.retry_owner().retry_with_backoff(lambda _retry_step: (not row.is_visible()), description=f"VisualTable._visible_rows: read for table={redact_read_error(table)}", retry_on=(PlaywrightError,)):
                 continue
             cells = self._row_cells(row)
             if not cells or (headers and cells == headers):
@@ -783,23 +854,37 @@ class VisualTable:
                 buttons = root.get_by_role("button", name=label, exact=True).filter(
                     visible=True
                 )
-                try:
-                    count = buttons.count()
-                except Error:
-                    continue
+                count = self.retry_owner().retry_with_backoff(
+                    lambda _retry_step: (buttons.count()),
+                    description='VisualTable._click_scroll_down: read for buttons',
+                    retry_on=(PlaywrightError,),
+                )
                 for index in range(count):
                     try:
                         buttons.nth(index).click(timeout=1_000)
                         clicked = True
-                    except Error:
+                    except PlaywrightTimeoutError as scroll_error:
+                        # The scroll control can be covered while the grid renders.
+                        # _visible_table polls again and fails if no data grid appears.
+                        browser = getattr(self.retry_owner(), "page", None)
+                        if browser is not None and browser.is_closed() is True:
+                            raise ReadError(
+                                "VisualTable._click_scroll_down: click failed for Scroll down: browser closed"
+                            ) from scroll_error
+                        self._last_scroll_error = scroll_error
                         continue
+                    except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+                        if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                            raise
+                        raise ReadError(f"VisualTable._click_scroll_down: read for buttons.nth(index): {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
         if clicked:
-            try:
-                self._frame.locator("body").evaluate(
+            self.retry_owner().retry_with_backoff(
+                lambda _retry_step: (self._frame.locator("body").evaluate(
                     "() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
-                )
-            except Error:
-                return clicked
+                )),
+                description="VisualTable._click_scroll_down: read for self._frame.locator('body')",
+                retry_on=(PlaywrightError,),
+            )
         return clicked
 
     def _collect_rows(self, table: Locator) -> list[dict[str, str]]:
@@ -840,7 +925,14 @@ class VisualTable:
 
     def _dismiss_menu(self) -> None:
         """Close a context menu that never offered Show as a table."""
-        try:
-            self._page.keyboard.press("Escape")
-        except Error:
-            return
+        from core.portal.page import OverlayOptions, ReportShell
+
+        ReportShell.dismiss_overlay_for(
+            self._page,
+            options=OverlayOptions(
+                escape_count=1,
+                click_backdrop=False,
+                cleanup_errors=True,
+                diagnostic="VisualTable._dismiss_menu: read for _dismiss_menu",
+            ),
+        )

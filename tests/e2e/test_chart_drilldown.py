@@ -10,6 +10,9 @@ Simple rules:
 from __future__ import annotations
 
 import pytest
+from playwright.sync_api import Error as PlaywrightError
+
+from core.errors import LoadTimeoutError, ReadError, redact_read_error
 
 from pages.fleet_dashboard.main_dashboard_page import ExpandHierarchyUnavailable
 from reports.test_run_report import validation_step
@@ -40,6 +43,13 @@ def _skip_unless_expand_enabled(
             f"(state={state})"
         )
 
+def _skip_if_expand_absent(exc: ExpandHierarchyUnavailable) -> None:
+    """Skip only when a successful probe confirmed that expansion is unavailable."""
+    if exc.reason in {"control absent", "control disabled"}:
+        pytest.skip(str(exc))
+    raise exc
+
+
 def _expand_or_skip(
     dashboard,
     *,
@@ -55,7 +65,7 @@ def _expand_or_skip(
             expected_child_labels=list(expected_children),
         )
     except ExpandHierarchyUnavailable as exc:
-        pytest.skip(str(exc))
+        _skip_if_expand_absent(exc)
 
 @pytest.fixture
 def unit_chart_ready(dashboard, filter_data, db_client):
@@ -63,8 +73,13 @@ def unit_chart_ready(dashboard, filter_data, db_client):
     with validation_step("clear filters"):
         try:
             dashboard.clear_all_applied_filters()
-        except Exception:
-            pass
+        except (PlaywrightError, AssertionError) as read_error:
+            if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                raise
+            raise ReadError(
+                f"unit_chart_ready: clear filters failed for chart {DRILLDOWN_DB_CHART_KEY!r}: "
+                f"{type(read_error).__name__}: {redact_read_error(read_error)}"
+            ) from read_error
     with validation_step("apply the district filter"):
         resolved = apply_filters(dashboard, filter_data, district="dan")
         dashboard.assert_chart_visible(DRILLDOWN_DB_CHART_KEY)
@@ -174,7 +189,7 @@ def test_tooltip_expand_shows_sub_unit_children(dashboard, unit_chart_ready):
                 expected_value=unit_chart_ready["expected_value"],
             )
         except ExpandHierarchyUnavailable as exc:
-            pytest.skip(str(exc))
+            _skip_if_expand_absent(exc)
 
     with validation_step("Compare chart labels to the warehouse SubUnits"):
         matched, missing = labels_cover_segments(after, children)
@@ -281,8 +296,13 @@ def test_unit_drilldown_respects_active_filters(dashboard, filter_data, db_clien
     with validation_step("Clear filters and apply district and source filters"):
         try:
             dashboard.clear_all_applied_filters()
-        except Exception:
-            pass
+        except (PlaywrightError, AssertionError) as read_error:
+            if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                raise
+            raise ReadError(
+                f"unit_chart_ready: clear filters failed for chart {DRILLDOWN_DB_CHART_KEY!r}: "
+                f"{type(read_error).__name__}: {redact_read_error(read_error)}"
+            ) from read_error
         resolved = apply_filters(
             dashboard,
             filter_data,
@@ -354,8 +374,13 @@ def test_drill_up_returns_to_unit_level(dashboard, unit_chart_ready, db_client):
         )
         try:
             restored = dashboard.drill_up_chart(DRILLDOWN_DB_CHART_KEY)
+        except (ReadError, LoadTimeoutError):
+            raise
         except AssertionError as exc:
-            pytest.skip(f"Drill-up not available: {exc}")
+            # Only a successful search that found no drill-up control permits a skip.
+            if "Drill-up not available on chart" in str(exc):
+                pytest.skip(f"Drill-up not available: {exc}")
+            raise
 
     with validation_step("Compare restored labels to warehouse Units or top-level labels"):
         matched, missing = labels_cover_segments(restored, parent_units)

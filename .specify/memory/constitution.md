@@ -1,20 +1,23 @@
 <!--
 Sync Impact Report
-- Version change: 1.2.0 → 1.3.0 (MINOR)
-- Modified principles:
-  - I. Layered Portal Architecture — report pages live in pages/<report>/
-  - II. Zero Domain Leakage — root conftest must not import a report
-  - V. Warehouse as Source of Truth — report SQL lives in db/clients/
-  - VII. Extract Shared Behavior Only — generic visual readers vs fleet-only UI
-- Added sections: none
+- Version change: 1.3.0 → 1.4.0 (MINOR)
+- Modified principles: none; principles I–VII retained unchanged
+- Added sections:
+  - VIII. Refactoring Preserves Test Validation
+  - IX. Failed Reads Fail Tests
+  - X. Core Contains No Dashboard-Specific Knowledge
+  - XI. Single Source of Shared Logic and Public Interfaces
+  - XII. Incremental, Independently Verifiable Delivery
+  - Quality Gates and Governance extended to cover VIII–XII
+- Removed sections: none
 - Templates requiring updates:
-    - ✅ .specify/templates/plan-template.md (visual-reader gate and path tree)
-    - ✅ .specify/templates/spec-template.md (AC-005 data/<report>/, AC-006 paths)
-    - ✅ .specify/templates/tasks-template.md (db/clients and data/<report>/)
-    - ✅ README.md (layer table)
-    - ✅ docs/COVERAGE_CATALOG.md (living paths)
-- Follow-up TODOs: none. Folder moves live in
-  specs/018-architecture-normalization/tasks.md.
+    - ✅ .specify/templates/plan-template.md (Constitution Check and delivery steps)
+    - ✅ .specify/templates/spec-template.md (validation and architecture constraints)
+    - ✅ .specify/templates/tasks-template.md (incremental verification and review tasks)
+    - ✅ README.md (principles summary)
+    - ✅ docs/HANDOVER.md (constitution principles)
+    - ✅ docs/PROJECT_GUIDE.md (failed-read behavior)
+- Follow-up TODOs: none.
 -->
 
 # Validation Core Constitution
@@ -146,6 +149,55 @@ Rationale: Premature generalization of fleet UX recreates the monolith
 under a new name. Slicer chrome is shared Power BI behavior; fleet labels
 are not.
 
+### VIII. Refactoring Preserves Test Validation
+Refactoring MUST NOT change what a test validates. Existing assertions,
+expected values, data sources, and validation coverage MUST remain intact.
+Every refactoring MUST compare the results of affected tests before and after
+the change. Any change in pass/fail/skip results MUST be listed per test and
+explained in the pull request or feature documentation. Documenting a result
+change does not permit a refactoring to alter what a test validates.
+
+Rationale: Tests remain trustworthy only when structural changes preserve the
+behavior they verify and every difference in results is visible to reviewers.
+
+### IX. Failed Reads Fail Tests (NON-NEGOTIABLE)
+A failed read MUST cause a test failure. Readers and callers MUST NOT replace
+a failed read with an empty value or a skip. This applies
+to UI values, database queries, and data files, including failures to locate,
+retrieve, or parse the requested data. An empty value MAY be returned only
+when the read succeeded and the source itself contained that empty value.
+
+Rationale: Hiding a failed read conceals defects and makes validation results
+unreliable.
+
+### X. Core Contains No Dashboard-Specific Knowledge (NON-NEGOTIABLE)
+`core/` MUST NOT contain dashboard-specific knowledge, including dashboard
+names, labels, locators, data, business rules, or conditional flows. Domain
+pages MUST supply dashboard-specific information to generic code in `core/`,
+consistent with Principle II.
+
+Rationale: Every dashboard must be able to reuse `core/` without inheriting
+the assumptions of another dashboard.
+
+### XI. Single Source of Shared Logic and Public Interfaces
+Shared logic MUST exist in exactly one place. Callers MUST reuse that
+implementation and MUST NOT duplicate it. Modules MUST NOT import `_private`
+functions from another module, either directly or through module attributes
+or re-exports. A function needed by another module MUST be exposed through a
+public name. Existing inherited and overridden extension hooks defined by
+Principles I and VII remain permitted.
+
+Rationale: A single implementation prevents divergent behavior, and public
+interfaces make dependencies between modules explicit and stable.
+
+### XII. Incremental, Independently Verifiable Delivery
+Each feature MUST be delivered in small steps. Each step MUST define and pass
+its own verification before the next step builds on it. Each completed step
+MUST leave the project in a working state and preserve existing behavior.
+
+Rationale: Small, verified steps make defects easier to locate and changes
+easier to review and revert.
+
 ## Architecture Constraints
 
 - Layer 0 path is `core/portal/page.py` (`ReportShell`).
@@ -186,6 +238,13 @@ are not.
   and a fleet import in the root `conftest.py`.
 - Coverage catalog and Allure labels MUST stay consistent with page-object
   and query changes.
+- Refactoring reviews MUST confirm that tests validate the same behavior and
+  that every pass/fail/skip result change is listed and explained.
+- Reviews MUST reject changes in which failed reads return empty values or
+  cause a skip, as well as duplicated shared logic and cross-module imports
+  of `_private` functions.
+- Every implementation plan and task list MUST divide the feature into small
+  steps, each with a defined verification.
 
 ## Governance
 
@@ -199,10 +258,11 @@ Versioning:
 - PATCH: clarification, wording, or non-semantic fix.
 
 Compliance review: pull requests and `/speckit-plan` Constitution Checks
-MUST verify layering, zero leakage, and the smoke-test contract. Complexity
+MUST verify layering, zero leakage, and the smoke-test contract, as well as
+Principles VIII–XII. Complexity
 beyond Layer 0 portal steps (including last-refresh verification) or
 Layer 2 slicer chrome MUST be justified in
 the plan's Complexity Tracking table. Runtime guidance lives in `README.md`
 and `docs/COVERAGE_CATALOG.md`.
 
-**Version**: 1.3.0 | **Ratified**: 2026-08-23 | **Last Amended**: 2026-10-14
+**Version**: 1.4.0 | **Ratified**: 2026-08-23 | **Last Amended**: 2026-12-26

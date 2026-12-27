@@ -8,6 +8,13 @@ from config.settings import settings
 from core.components.slicer import Slicer, SlicerDefinition
 from core.components.visual_table import VisualTable
 from core.portal.page import ReportShell
+from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+from core.errors import LoadTimeoutError, ReadError, redact_read_error
+from core.errors import handle_cleanup_error
+from core.portal.page import ESCAPE_OVERLAY
+from core.components.input import InputOptions, fill_input
+from core.components.kpi import KPIReadOptions, read_kpi_snapshot
 
 
 def _plain(raw) -> str:
@@ -249,31 +256,17 @@ def _line_integer(visual: dict, label: str = ""):
 
 def _card_value(snap: dict, title: str):
     """SVG metric inside the tightest visible visual around the card heading."""
-    wanted = _fold_quotes(title)
-    headings = [
-        run
-        for run in snap.get("runs") or []
-        if run.get("tag") == "H3" and _fold_quotes(run.get("text") or "") == wanted
-    ]
-    hosts = []
-    for heading in headings:
-        for visual in snap.get("visuals") or []:
-            if _encloses(visual, heading) and _svg_integer(visual, title) is not None:
-                hosts.append(visual)
-    if not hosts:
-        for visual in snap.get("visuals") or []:
-            lines = visual.get("lines") or []
-            if any(_fold_quotes(line) == wanted for line in lines) and _svg_integer(visual, title) is not None:
-                hosts.append(visual)
-    if not hosts:
-        return None
-    host = min(hosts, key=lambda item: item["w"] * item["h"])
-    # The painted callout is the card's own text line. An earlier SVG text in
-    # the same visual can be a different figure.
-    line = _line_integer(host, title)
-    if line is not None:
-        return line
-    return _svg_integer(host, title)
+    return read_kpi_snapshot(
+        title,
+        KPIReadOptions(
+            source="snapshot",
+            snapshot=snap,
+            fold=_fold_quotes,
+            encloses=_encloses,
+            snapshot_svg=_svg_integer,
+            snapshot_line=_line_integer,
+        ),
+    )
 
 
 def _activity_headers(snap: dict) -> list:
@@ -813,11 +806,15 @@ class RescueCapabilitiesPage(ReportShell):
         spinner = frame.locator("[class*='spinner'], [aria-busy='true']").filter(
             visible=True
         )
+        # Optional UI: Spinner may be absent; tolerate only absence and fail if it remains visible.
+        # The report may finish loading before this check; a zero count confirms absence.
         try:
             if spinner.count() > 0:
                 expect(spinner.first).to_be_hidden(timeout=self.timeout)
-        except Exception:
-            pass
+        except (PlaywrightError, AssertionError, ValueError, TypeError, KeyError) as read_error:
+            if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                raise
+            raise ReadError(f"RescueCapabilitiesPage.wait_for_dashboard_idle: read for spinner: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
         expect(self._report_ready_locator()).to_be_visible(timeout=self.timeout)
 
     def apply_screen_filters(self, screen: dict) -> None:
@@ -865,39 +862,62 @@ class RescueCapabilitiesPage(ReportShell):
         box = self._field_box(shell)
         try:
             shell.click(timeout=5000)
-        except Exception:
-            self.page.keyboard.press("Escape")
-            raise _filter_error(slicer_id, value, "input", label) from None
+        except (PlaywrightError, AssertionError, ValueError, TypeError, KeyError) as read_error:
+            if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                raise
+            self.dismiss_overlay(options=ESCAPE_OVERLAY)
+            raise _filter_error(slicer_id, value, "input", label) from read_error
         inp = shell.locator("input").first
         try:
-            present = inp.count() > 0
-        except Exception:
-            present = False
+            present = self.retry_with_backoff(
+                lambda _retry_step: inp.count() > 0,
+                description=f"RescueCapabilitiesPage._select_filter: read input for {redact_read_error(label)}",
+                retry_on=(PlaywrightError,),
+            )
+        except (ReadError, LoadTimeoutError) as read_error:
+            try:
+                self.dismiss_overlay(options=ESCAPE_OVERLAY)
+            except PlaywrightError as cleanup_error:
+                # Cleanup: closing the filter must preserve the original read error.
+                handle_cleanup_error(cleanup_error, "RescueCapabilitiesPage._select_filter: cleanup for filter input")
+            raise read_error
         if not present:
-            self.page.keyboard.press("Escape")
+            self.dismiss_overlay(options=ESCAPE_OVERLAY)
             raise _filter_error(slicer_id, value, "input", label)
         try:
-            inp.click(force=True, timeout=5000)
-            inp.fill(value, force=True)
-            inp.press("Enter")
-        except Exception:
-            self.page.keyboard.press("Escape")
-            raise _filter_error(slicer_id, value, "input", label) from None
+            fill_input(
+                self.page,
+                inp,
+                value,
+                options=InputOptions(
+                    click="force",
+                    click_timeout_ms=5000,
+                    force_fill=True,
+                    commit=("Enter",),
+                ),
+            )
+        except (PlaywrightError, AssertionError, ValueError, TypeError, KeyError) as read_error:
+            if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                raise
+            self.dismiss_overlay(options=ESCAPE_OVERLAY)
+            raise _filter_error(slicer_id, value, "input", label) from read_error
         if not self._shell_has_value(shell, value, 5000):
             choice = self._visible_option(frame, value)
             if choice is None:
-                self.page.keyboard.press("Escape")
+                self.dismiss_overlay(options=ESCAPE_OVERLAY)
                 raise _filter_error(
                     slicer_id, value, "option", label, _box_note(box)
                 )
             try:
                 choice.click(timeout=5000)
-            except Exception:
-                self.page.keyboard.press("Escape")
+            except (PlaywrightError, AssertionError, ValueError, TypeError, KeyError) as read_error:
+                if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                    raise
+                self.dismiss_overlay(options=ESCAPE_OVERLAY)
                 raise _filter_error(
                     slicer_id, value, "option", label, _box_note(box)
-                ) from None
-        self.page.keyboard.press("Escape")
+                ) from read_error
+        self.dismiss_overlay(options=ESCAPE_OVERLAY)
         self.wait_for_dashboard_idle()
         if not self._shell_has_value(shell, value, self.timeout):
             raise _filter_error(slicer_id, value, "chip", label)
@@ -930,25 +950,38 @@ class RescueCapabilitiesPage(ReportShell):
                     timeout=self.timeout,
                 )
                 return
-            except Exception:
+            except PlaywrightTimeoutError as exc:
+                # A frame may not contain filters; check the next frame.
+                # _select_filter fails if no frame provides the required filter.
+                if self.page.is_closed() is True:
+                    raise ReadError(
+                        "RescueCapabilitiesPage._wait_for_token_shells: wait failed for filter frames: browser closed"
+                    ) from exc
                 continue
+            except PlaywrightError as exc:
+                raise ReadError(
+                    f"RescueCapabilitiesPage._wait_for_token_shells: wait failed for filter frames: "
+                    f"{type(exc).__name__}: {redact_read_error(exc)}"
+                ) from exc
 
     def _scan_token_shells(self, label: str, value: str):
         """Single-field shell for ``label``, or 'applied' when the chip is set."""
         for frame in self._filter_frames():
             containers = frame.locator("ul.TokensContainer")
-            try:
-                count = containers.count()
-            except Exception:
-                continue
+            count = self.retry_with_backoff(
+                lambda _retry_step: (containers.count()),
+                description=f"RescueCapabilitiesPage._scan_token_shells: read for label={redact_read_error(label)}, value={redact_read_error(value)}",
+                retry_on=(PlaywrightError,),
+            )
             for index in range(count):
                 item = containers.nth(index)
                 if not self._is_single_field(item):
                     continue
-                try:
-                    shown = item.inner_text(timeout=500)
-                except Exception:
-                    shown = ""
+                shown = self.retry_with_backoff(
+                    lambda _retry_step: (item.inner_text(timeout=500)),
+                    description=f"RescueCapabilitiesPage._scan_token_shells: read for label={redact_read_error(label)}, value={redact_read_error(value)}",
+                    retry_on=(PlaywrightError,),
+                )
                 if value and _contains_value(shown, value):
                     return "applied"
                 if self._matches_label(item, label, shown):
@@ -961,15 +994,17 @@ class RescueCapabilitiesPage(ReportShell):
             return True
         wanted = {_plain(variant) for variant in _quote_variants(label)}
         inputs = item.locator("input")
-        try:
-            count = inputs.count()
-        except Exception:
-            return False
+        count = self.retry_with_backoff(
+            lambda _retry_step: (inputs.count()),
+            description=f"RescueCapabilitiesPage._matches_label: read for label={redact_read_error(label)}",
+            retry_on=(PlaywrightError,),
+        )
         for index in range(count):
-            try:
-                placeholder = inputs.nth(index).get_attribute("placeholder") or ""
-            except Exception:
-                continue
+            placeholder = self.retry_with_backoff(
+                lambda _retry_step: (inputs.nth(index).get_attribute("placeholder") or ""),
+                description=f"RescueCapabilitiesPage._matches_label: read for label={redact_read_error(label)}",
+                retry_on=(PlaywrightError,),
+            )
             if _plain(placeholder) in wanted:
                 return True
         return False
@@ -984,10 +1019,11 @@ class RescueCapabilitiesPage(ReportShell):
         return 0 < width <= 450 and 0 < height <= 80
 
     def _field_box(self, shell):
-        try:
-            return shell.bounding_box()
-        except Exception:
-            return None
+        return self.retry_with_backoff(
+            lambda _retry_step: (shell.bounding_box()),
+            description=f"RescueCapabilitiesPage._field_box: read for shell={redact_read_error(shell)}",
+            retry_on=(PlaywrightError,),
+        )
 
     def _shell_has_value(self, shell, value: str, timeout_ms: int) -> bool:
         """True when the shell text contains value before the timeout."""
@@ -997,12 +1033,22 @@ class RescueCapabilitiesPage(ReportShell):
         try:
             expect(shell).to_contain_text(pattern, timeout=timeout_ms)
             return True
-        except Exception:
-            try:
-                shown = shell.inner_text(timeout=1000)
-            except Exception:
-                shown = ""
+        except (ReadError, LoadTimeoutError):
+            raise
+        except AssertionError:
+            # The value may not be applied until an option is selected.
+            # Read the actual text to distinguish that state from a failed read.
+            shown = self.retry_with_backoff(
+                lambda _retry_step: shell.inner_text(timeout=1000),
+                description=f"RescueCapabilitiesPage._shell_has_value: read for value={redact_read_error(value)}",
+                retry_on=(PlaywrightError,),
+            )
             return _contains_value(shown, value)
+        except PlaywrightError as exc:
+            raise ReadError(
+                f"RescueCapabilitiesPage._shell_has_value: read failed for value={redact_read_error(value)}: "
+                f"{type(exc).__name__}: {redact_read_error(exc)}"
+            ) from exc
 
     def _visible_option(self, frame, value: str):
         """Visible li whose exact text equals value, after the shell input is active."""
@@ -1013,8 +1059,21 @@ class RescueCapabilitiesPage(ReportShell):
             try:
                 expect(choice.first).to_be_visible(timeout=5000)
                 return choice.first
-            except Exception:
+            except (ReadError, LoadTimeoutError):
+                raise
+            except AssertionError as exc:
+                # This quote variant may be absent; try the next equivalent spelling.
+                # _select_filter raises a contextual error if no variant is visible.
+                if self.page.is_closed() is True:
+                    raise ReadError(
+                        f"RescueCapabilitiesPage._visible_option: read failed for value={redact_read_error(value)}: browser closed"
+                    ) from exc
                 continue
+            except PlaywrightError as exc:
+                raise ReadError(
+                    f"RescueCapabilitiesPage._visible_option: read failed for value={redact_read_error(value)}: "
+                    f"{type(exc).__name__}: {redact_read_error(exc)}"
+                ) from exc
         return None
 
     def _sandbox_frames(self) -> list:
@@ -1043,12 +1102,15 @@ class RescueCapabilitiesPage(ReportShell):
         )
         scopes = [self._report_frame(), *self._sandbox_frames()]
         for frame in scopes:
-            try:
-                spinning = frame.locator(selector).filter(visible=True)
-                if spinning.count() > 0:
-                    return True
-            except Exception:
-                continue
+            # Optional UI: loading spinners need not appear in every report or sandbox frame.
+            # A successful zero count means this frame has finished loading.
+            spinning = frame.locator(selector).filter(visible=True)
+            if self.retry_with_backoff(
+                lambda _retry_step: spinning.count(),
+                description="RescueCapabilitiesPage._visual_still_loading: read for loading spinners",
+                retry_on=(PlaywrightError,),
+            ) > 0:
+                return True
         return False
 
     def _slicer_for(self, slicer_id: str, role_name: str) -> Slicer:
@@ -1064,7 +1126,7 @@ class RescueCapabilitiesPage(ReportShell):
                 SlicerDefinition(id=slicer_id, role_name=role_name, kind="dropdown"),
             ),
             settle=settle,
-            timeout_ms=self.timeout,
+            timeout_ms=self.timeout, retry_page=self,
         )
 
     def _combobox_name(self, caption: str) -> str:
@@ -1072,32 +1134,40 @@ class RescueCapabilitiesPage(ReportShell):
         frame = self._report_frame()
         for variant in _quote_variants(caption):
             titles = frame.get_by_text(variant, exact=True)
-            try:
-                count = min(titles.count(), 4)
-            except Exception:
-                continue
+            count = self.retry_with_backoff(
+                lambda _retry_step: (min(titles.count(), 4)),
+                description=f"RescueCapabilitiesPage._combobox_name: read for caption={redact_read_error(caption)}",
+                retry_on=(PlaywrightError,),
+            )
             for index in range(count):
                 title = titles.nth(index)
-                try:
+                if False:  # Keep callback assignments local to the enclosing function.
+                    box = None
+                def _read_attempt_E733(_retry_step):
+                    nonlocal box
                     if not title.is_visible():
-                        continue
+                        return ("continue", None)
                     box = title.bounding_box()
-                except Exception:
-                    continue
+                _read_signal_E733 = self.retry_with_backoff(_read_attempt_E733, description=f"RescueCapabilitiesPage._combobox_name: read for caption={redact_read_error(caption)}", retry_on=(PlaywrightError,))
+                if _read_signal_E733 is not None:
+                    if _read_signal_E733[0] == 'continue':
+                        continue
                 if not box:
                     continue
                 combos = frame.get_by_role("combobox")
-                try:
-                    combo_count = min(combos.count(), 12)
-                except Exception:
-                    continue
+                combo_count = self.retry_with_backoff(
+                    lambda _retry_step: (min(combos.count(), 12)),
+                    description=f"RescueCapabilitiesPage._combobox_name: read for caption={redact_read_error(caption)}",
+                    retry_on=(PlaywrightError,),
+                )
                 mid = float(box["y"]) + float(box["height"]) / 2
                 for combo_index in range(combo_count):
                     combo = combos.nth(combo_index)
-                    try:
-                        combo_box = combo.bounding_box()
-                    except Exception:
-                        continue
+                    combo_box = self.retry_with_backoff(
+                        lambda _retry_step: (combo.bounding_box()),
+                        description=f"RescueCapabilitiesPage._combobox_name: read for caption={redact_read_error(caption)}",
+                        retry_on=(PlaywrightError,),
+                    )
                     if not combo_box:
                         continue
                     combo_mid = float(combo_box["y"]) + float(combo_box["height"]) / 2
@@ -1112,27 +1182,45 @@ class RescueCapabilitiesPage(ReportShell):
         """Click a tab whose text or aria-label matches, quotes folded."""
         frame = self._report_frame()
         wanted = _fold_quotes(label)
+        click_errors: list[PlaywrightTimeoutError] = []
+
+        def click_candidate(candidate) -> bool:
+            try:
+                candidate.click(timeout=5000)
+                return True
+            except PlaywrightTimeoutError as exc:
+                # A matching label can be covered by another element. Try the
+                # next candidate for the same label; fail if none can be clicked.
+                if self.page.is_closed() is True:
+                    raise
+                click_errors.append(exc)
+                return False
+
         for form in _label_forms(label):
             loc = frame.get_by_text(form, exact=True)
-            try:
-                count = min(loc.count(), 6)
-            except Exception:
-                continue
+            count = self.retry_with_backoff(
+                lambda _retry_step: (min(loc.count(), 6)),
+                description=f"RescueCapabilitiesPage._click_text: read for label={redact_read_error(label)}",
+                retry_on=(PlaywrightError,),
+            )
             for index in range(count):
                 item = loc.nth(index)
                 try:
                     if item.is_visible():
-                        item.click(timeout=5000)
-                        return
-                except Exception:
-                    continue
+                        if click_candidate(item):
+                            return
+                except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+                    if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                        raise
+                    raise ReadError(f"RescueCapabilitiesPage._click_text: read for label={redact_read_error(label)}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
         nodes = frame.locator(
             "button, [role='tab'], [role='button'], [aria-label], [class*='shape']"
         )
-        try:
-            count = min(nodes.count(), 80)
-        except Exception:
-            count = 0
+        count = self.retry_with_backoff(
+            lambda _retry_step: (min(nodes.count(), 80)),
+            description=f"RescueCapabilitiesPage._click_text: read for label={redact_read_error(label)}",
+            retry_on=(PlaywrightError,),
+        )
         for index in range(count):
             node = nodes.nth(index)
             try:
@@ -1142,24 +1230,36 @@ class RescueCapabilitiesPage(ReportShell):
                 if box and (float(box["width"]) > 450 or float(box["height"]) > 120):
                     continue
                 aria = node.get_attribute("aria-label") or ""
-                try:
-                    text = node.inner_text(timeout=300)
-                except Exception:
-                    text = ""
+                text = self.retry_with_backoff(
+                    lambda _retry_step: (node.inner_text(timeout=300)),
+                    description=f"RescueCapabilitiesPage._click_text: read for label={redact_read_error(label)}",
+                    retry_on=(PlaywrightError,),
+                )
                 chunks = [aria, *text.splitlines()]
                 if any(chunk and _fold_quotes(chunk) == wanted for chunk in chunks):
-                    node.click(timeout=5000)
-                    return
-            except Exception:
-                continue
+                    if click_candidate(node):
+                        return
+            except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+                if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                    raise
+                raise ReadError(f"RescueCapabilitiesPage._click_text: read for label={redact_read_error(label)}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
+        if click_errors:
+            failure = ReadError(
+                f"RescueCapabilitiesPage._click_text: click failed for label={redact_read_error(label)}: "
+                f"TimeoutError: {redact_read_error(click_errors[-1])}"
+            )
+            for exc in click_errors[:-1]:
+                failure.add_note(f"Earlier click attempt failed: {redact_read_error(exc)}")
+            raise failure from click_errors[-1]
         raise AssertionError(f"dashboard.tabs: expected={label!r} actual=missing")
 
     def _snap(self) -> dict:
         frame = self._report_frame()
-        try:
-            found = frame.locator("body").evaluate(_SNAP_JS) or {}
-        except Exception:
-            found = {}
+        found = self.retry_with_backoff(
+            lambda _retry_step: (frame.locator("body").evaluate(_SNAP_JS) or {}),
+            description="RescueCapabilitiesPage._snap: read for frame.locator('body')",
+            retry_on=(PlaywrightError,),
+        )
         if not isinstance(found, dict):
             return {"visuals": [], "runs": [], "marks": [], "percents": []}
         found.setdefault("visuals", [])
@@ -1256,7 +1356,7 @@ class RescueCapabilitiesPage(ReportShell):
         frame = self._report_frame()
         grid = frame.locator("[role='grid']").last
         raw_rows = VisualTable(
-            self.page, frame, timeout_ms=self.timeout
+            self.page, frame, timeout_ms=self.timeout, retry_page=self
         ).read_rows(grid, name="rescue table")
         rows = []
         for raw in raw_rows:
@@ -1304,16 +1404,14 @@ class RescueCapabilitiesPage(ReportShell):
         """True when a visible סך הכל is on the report. The first match can be hidden."""
         frame = self._report_frame()
         loc = frame.get_by_text("סך הכל", exact=False)
-        try:
-            count = min(loc.count(), 8)
-        except Exception:
-            return False
+        count = self.retry_with_backoff(
+            lambda _retry_step: (min(loc.count(), 8)),
+            description='RescueCapabilitiesPage._total_row_present: read for loc',
+            retry_on=(PlaywrightError,),
+        )
         for index in range(count):
-            try:
-                if loc.nth(index).is_visible():
-                    return True
-            except Exception:
-                continue
+            if self.retry_with_backoff(lambda _retry_step: (loc.nth(index).is_visible()), description='RescueCapabilitiesPage._total_row_present: read for loc.nth(index)', retry_on=(PlaywrightError,)):
+                return True
         return False
 
     def _total_cell(self, field: str, rows: list):
@@ -1338,7 +1436,41 @@ class RescueCapabilitiesPage(ReportShell):
                 value = _band_event(
                     snap, event, year_text, y0, y1, exclusive_end=exclusive
                 )
-            row = {"event": self._phrase(event) or event}
+            actual_event = self._phrase(event)
+            if not actual_event and band is not None and event:
+                # A graph label may be split across several rendered lines.
+                # Use only text actually captured from this year's graph.
+                y0, y1, exclusive = band
+                wanted = _fold_quotes(_plain(event))
+                candidates: list[tuple[float, str]] = []
+                for visual in snap.get("visuals") or []:
+                    if visual["x"] < 1050 or not _in_band(visual["y"], y0, y1, exclusive_end=exclusive):
+                        continue
+                    blobs = [
+                        visual.get("body") or "",
+                        *(visual.get("lines") or []),
+                        *(visual.get("svg") or []),
+                        *(visual.get("aria") or []),
+                    ]
+                    for blob in blobs:
+                        normalized = _plain(blob)
+                        if _fold_quotes(normalized) == wanted:
+                            candidates.append((visual["w"] * visual["h"], normalized))
+                        else:
+                            index = normalized.find(_plain(event))
+                            if index >= 0:
+                                candidates.append((
+                                    visual["w"] * visual["h"],
+                                    normalized[index:index + len(_plain(event))],
+                                ))
+                if candidates:
+                    actual_event = min(candidates, key=lambda item: item[0])[1]
+            if not actual_event:
+                raise ReadError(
+                    f"RescueCapabilitiesPage._read_graph: read failed for event={redact_read_error(event)}: "
+                    "actual graph label is missing"
+                )
+            row = {"event": actual_event}
             number_key = "percentage" if "percentage" in item else "value"
             row[number_key] = value
             rows.append(row)
@@ -1370,12 +1502,16 @@ class RescueCapabilitiesPage(ReportShell):
         frame = self._report_frame()
         for variant in _quote_variants(text):
             loc = frame.get_by_text(variant, exact=False)
-            try:
+            def _read_attempt_E744(_retry_step):
                 if loc.count() == 0 or not loc.first.is_visible():
+                    return ("continue", None)
+                return ("return", (_plain(loc.first.inner_text(timeout=2000))))
+            _read_signal_E744 = self.retry_with_backoff(_read_attempt_E744, description=f"RescueCapabilitiesPage._phrase: read for text={redact_read_error(text)}", retry_on=(PlaywrightError,))
+            if _read_signal_E744 is not None:
+                if _read_signal_E744[0] == 'return':
+                    return _read_signal_E744[1]
+                elif _read_signal_E744[0] == 'continue':
                     continue
-                return _plain(loc.first.inner_text(timeout=2000))
-            except Exception:
-                continue
         return ""
 
     def _scroll_exact(self, text: str) -> None:
@@ -1383,10 +1519,11 @@ class RescueCapabilitiesPage(ReportShell):
             return
         frame = self._report_frame()
         loc = frame.get_by_text(text, exact=True)
-        try:
+        def _read_attempt_E745(_retry_step):
             if loc.count() == 0:
-                return
+                return ("return", None)
             loc.first.scroll_into_view_if_needed(timeout=2000)
             self.page.wait_for_timeout(300)
-        except Exception:
-            return
+        _read_signal_E745 = self.retry_with_backoff(_read_attempt_E745, description=f"RescueCapabilitiesPage._scroll_exact: read for text={redact_read_error(text)}", retry_on=(PlaywrightError,))
+        if _read_signal_E745 is not None:
+            return _read_signal_E745[1]

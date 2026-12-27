@@ -16,6 +16,10 @@ from config.settings import settings
 from core.portal.page import ReportShell
 from pages.secondary_auth import arcgis_gate_visible
 from reports.test_run_report import get_current_report
+from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+from core.errors import LoadTimeoutError, ReadError, redact_read_error, handle_cleanup_error
+from core.portal.page import ESCAPE_OVERLAY
 
 _TAB_CATALOG = "קטלוג"
 _TAB_TOOLS = "כלים נוספים"
@@ -88,11 +92,8 @@ class PortalPage(ReportShell):
             locator = candidate.first
             last = locator
             probe = self.timeout if index == len(candidates) - 1 else 800
-            try:
-                if locator.is_visible(timeout=probe):
-                    return locator
-            except Exception:
-                continue
+            if self.retry_with_backoff(lambda _retry_step: (locator.is_visible(timeout=probe)), description=f"PortalPage._first_visible: read for candidates={redact_read_error(candidates)}", retry_on=(PlaywrightError,)):
+                return locator
         return last
 
     def _tab_locator(self, label: str) -> Locator:
@@ -120,11 +121,8 @@ class PortalPage(ReportShell):
             self.page.get_by_label(pattern),
             self.page.get_by_text(_FILTER_CAPTION, exact=True),
         ):
-            try:
-                if candidate.first.is_visible(timeout=400):
-                    return candidate.first
-            except Exception:
-                continue
+            if self.retry_with_backoff(lambda _retry_step: (candidate.first.is_visible(timeout=400)), description='PortalPage._filter_locator: read for candidate.first', retry_on=(PlaywrightError,)):
+                return candidate.first
         return self.page.get_by_text("סנן מוצרים לפי", exact=False).first
 
     def _report_ready_locator(self) -> Locator:
@@ -148,14 +146,24 @@ class PortalPage(ReportShell):
             expect(self._all_products_control().or_(sign_in).first).to_be_visible(
                 timeout=self.timeout
             )
-        except AssertionError:
+        except (ReadError, LoadTimeoutError):
+            raise
+        except AssertionError as read_error:
+            # A saved session can open a report directly, without the landing or
+            # login button. login() checks the resulting state and navigates home.
+            if self.page.is_closed() is True:
+                raise ReadError(
+                    "PortalPage._wait_for_shell_or_login: wait failed for portal shell or login: "
+                    f"browser closed: {redact_read_error(read_error)}"
+                ) from read_error
             return
 
     def _landing_control_visible(self) -> bool:
-        try:
-            return self._all_products_control().is_visible(timeout=1500)
-        except Exception:
-            return False
+        return self.retry_with_backoff(
+            lambda _retry_step: (self._all_products_control().is_visible(timeout=1500)),
+            description='PortalPage._landing_control_visible: read for self._all_products_control()',
+            retry_on=(PlaywrightError,),
+        )
 
     def login(self) -> None:
         """Land on the portal shell and leave the login page. Does not open a product."""
@@ -163,13 +171,10 @@ class PortalPage(ReportShell):
             # commit returns when the document starts. domcontentloaded can
             # hang while an embedded report keeps the application URL busy.
             self.page.goto(self.url, wait_until="commit", timeout=15000)
-        except Exception:
-            try:
-                self.page.goto(
-                    self._portal_home(), wait_until="commit", timeout=20000
-                )
-            except Exception:
-                pass
+        except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+            if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                raise
+            raise ReadError(f"PortalPage.login: read for login: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
         # commit can return before the התחברות button is painted.
         # Layer 0 skips SSO when that button is not visible yet.
         self._wait_for_shell_or_login()
@@ -186,8 +191,10 @@ class PortalPage(ReportShell):
                 self.page.goto(
                     self._portal_home(), wait_until="commit", timeout=20000
                 )
-            except Exception:
-                pass
+            except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+                if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                    raise
+                raise ReadError(f"PortalPage.login: read for login: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
             self._wait_for_shell_or_login()
             if self._is_login_page():
                 self._ensure_authenticated()
@@ -225,8 +232,10 @@ class PortalPage(ReportShell):
         self._click_even_if_hidden(self._all_products_control())
         try:
             self._portal_search_box().wait_for(state="visible", timeout=self.timeout)
-        except Exception as exc:
-            raise AssertionError(
+        except (PlaywrightError, AssertionError, ValueError, TypeError, KeyError) as exc:
+            if isinstance(exc, (ReadError, LoadTimeoutError)):
+                raise
+            raise ReadError(
                 f"'{label}' did not open the catalog search. "
                 f"{self._page_debug_summary()}"
             ) from exc
@@ -275,17 +284,11 @@ class PortalPage(ReportShell):
             self.page.get_by_role("dialog"),
         )
         for signal in signals:
-            try:
-                if signal.first.is_visible(timeout=400):
-                    return
-            except Exception:
-                continue
+            if self.retry_with_backoff(lambda _retry_step: (signal.first.is_visible(timeout=400)), description=f"PortalPage._wait_section_rendered: read for label={redact_read_error(label)}", retry_on=(PlaywrightError,)):
+                return
         if label == _TAB_CATALOG:
-            try:
-                if self._portal_search_box().is_visible(timeout=1500):
-                    return
-            except Exception:
-                pass
+            if self.retry_with_backoff(lambda _retry_step: (self._portal_search_box().is_visible(timeout=1500)), description=f"PortalPage._wait_section_rendered: read for label={redact_read_error(label)}", retry_on=(PlaywrightError,)):
+                return
         # "כלים נוספים" opens a menu card inside the header, so the
         # signal is new visible text rather than a route change.
         if label == _TAB_TOOLS and self._menu_text_appeared(snippets_before):
@@ -304,8 +307,8 @@ class PortalPage(ReportShell):
 
     def _visible_snippets(self) -> set[str]:
         """Short visible labels, including open shadow roots."""
-        try:
-            found = self.page.evaluate(
+        found = self.retry_with_backoff(
+            lambda _retry_step: (self.page.evaluate(
                 """() => {
                   const out = [];
                   const visit = (root) => {
@@ -322,14 +325,15 @@ class PortalPage(ReportShell):
                   visit(document.body);
                   return out;
                 }"""
-            )
-        except Exception:
-            return set()
+            )),
+            description='PortalPage._visible_snippets: read for self.page',
+            retry_on=(PlaywrightError,),
+        )
         return {text for text in found if isinstance(text, str)}
 
     def _menu_text_appeared(self, snippets_before: set[str]) -> bool:
         """True when a tools click reveals a short label that was hidden."""
-        try:
+        def _read_attempt_E686(_retry_step):
             self.page.wait_for_function(
                 """(before) => {
                   const seen = new Set(before);
@@ -354,9 +358,10 @@ class PortalPage(ReportShell):
                 arg=sorted(snippets_before),
                 timeout=3000,
             )
-            return True
-        except Exception:
-            return False
+            return ("return", (True))
+        _read_signal_E686 = self.retry_with_backoff(_read_attempt_E686, description=f"PortalPage._menu_text_appeared: read for snippets_before={redact_read_error(snippets_before)}", retry_on=(PlaywrightError,))
+        if _read_signal_E686 is not None:
+            return _read_signal_E686[1]
 
     def operational_environment_options(self) -> list[str]:
         """Read option labels from the environment filter. Does not select one."""
@@ -368,22 +373,24 @@ class PortalPage(ReportShell):
                 f"{_FILTER_CAPTION!r} was not visible. {self._page_debug_summary()}"
             ) from exc
         if self._exposes_option_list(control):
-            try:
-                role = (control.get_attribute("role") or "").lower()
-            except Exception:
-                role = ""
+            role = self.retry_with_backoff(
+                lambda _retry_step: ((control.get_attribute("role") or "").lower()),
+                description='PortalPage.operational_environment_options: read for control',
+                retry_on=(PlaywrightError,),
+            )
             try:
                 if role != "listbox":
                     control.click()
                 return self._visible_option_labels()
             finally:
-                self.page.keyboard.press("Escape")
+                self.dismiss_overlay(options=ESCAPE_OVERLAY)
         # Split header: the caption is text, and the choices live on a combobox.
         combos = self.page.get_by_role("banner").get_by_role("combobox")
-        try:
-            count = min(combos.count(), 2)
-        except Exception:
-            return []
+        count = self.retry_with_backoff(
+            lambda _retry_step: (min(combos.count(), 2)),
+            description='PortalPage.operational_environment_options: read for combos',
+            retry_on=(PlaywrightError,),
+        )
         labels: list[str] = []
         for index in range(count):
             combo = combos.nth(index)
@@ -392,21 +399,18 @@ class PortalPage(ReportShell):
                     continue
                 combo.click()
                 labels = self._visible_option_labels()
-            except Exception:
-                labels = []
+            except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+                if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                    raise
+                raise ReadError(f"PortalPage.operational_environment_options: read for combo: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
             finally:
-                self.page.keyboard.press("Escape")
+                self.dismiss_overlay(options=ESCAPE_OVERLAY)
             if labels:
                 return labels
         return []
 
     def _exposes_option_list(self, control: Locator) -> bool:
-        try:
-            role = (control.get_attribute("role") or "").lower()
-            popup = (control.get_attribute("aria-haspopup") or "").lower()
-            tag = (control.evaluate("el => el.tagName") or "").lower()
-        except Exception:
-            return False
+        role, popup, tag = self.retry_with_backoff(lambda _retry_step: (((control.get_attribute("role") or "").lower()), ((control.get_attribute("aria-haspopup") or "").lower()), ((control.evaluate("el => el.tagName") or "").lower())), description=f"PortalPage._exposes_option_list: read for control={redact_read_error(control)}", retry_on=(PlaywrightError,))
         if role in _LIST_ROLES or tag == "select":
             return True
         return popup in {"listbox", "menu", "true"}
@@ -415,20 +419,26 @@ class PortalPage(ReportShell):
         labels: list[str] = []
         for role in ("option", "menuitem"):
             nodes = self.page.get_by_role(role)
-            try:
-                count = nodes.count()
-            except Exception:
-                continue
+            count = self.retry_with_backoff(
+                lambda _retry_step: (nodes.count()),
+                description='PortalPage._visible_option_labels: read for nodes',
+                retry_on=(PlaywrightError,),
+            )
             if count == 0:
                 continue
             for index in range(count):
                 node = nodes.nth(index)
-                try:
+                if False:  # Keep callback assignments local to the enclosing function.
+                    text = None
+                def _read_attempt_E692(_retry_step):
+                    nonlocal text
                     if not node.is_visible():
-                        continue
+                        return ("continue", None)
                     text = (node.inner_text(timeout=1000) or "").strip()
-                except Exception:
-                    continue
+                _read_signal_E692 = self.retry_with_backoff(_read_attempt_E692, description='PortalPage._visible_option_labels: read for node', retry_on=(PlaywrightError,))
+                if _read_signal_E692 is not None:
+                    if _read_signal_E692[0] == 'continue':
+                        continue
                 if text:
                     labels.append(text)
             if labels:
@@ -479,7 +489,9 @@ class PortalPage(ReportShell):
                 return
             if not self._is_arcgis_oauth_url(popup.url or ""):
                 return
-        except Exception:
+        except (PlaywrightError, ReadError, LoadTimeoutError) as cleanup_error:
+            # Cleanup failure: preserve an active error; otherwise fail because restoration did not complete.
+            handle_cleanup_error(cleanup_error, f"PortalPage._dismiss_oauth_popup: cleanup for popup={redact_read_error(popup)}")
             return
         self._oauth_popup_dismissed = True
         if self._oauth_dismissed_at is None:
@@ -490,16 +502,19 @@ class PortalPage(ReportShell):
                 cancel.click()
             elif not popup.is_closed():
                 popup.close()
-        except Exception:
+        except PlaywrightError:
+            # Cleanup: if cancelling the ArcGIS popup fails, close that popup directly.
             try:
                 if not popup.is_closed():
                     popup.close()
-            except Exception:
-                pass
+            except (PlaywrightError, ReadError, LoadTimeoutError) as cleanup_error:
+                # Cleanup failure: preserve an active error; otherwise fail because restoration did not complete.
+                handle_cleanup_error(cleanup_error, f"PortalPage._dismiss_oauth_popup: cleanup for popup={redact_read_error(popup)}")
         try:
             self.page.bring_to_front()
-        except Exception:
-            pass
+        except (PlaywrightError, ReadError, LoadTimeoutError) as cleanup_error:
+            # Cleanup failure: preserve an active error; otherwise fail because restoration did not complete.
+            handle_cleanup_error(cleanup_error, f"PortalPage._dismiss_oauth_popup: cleanup for popup={redact_read_error(popup)}")
 
     def _sweep_oauth_popups(self) -> None:
         """Close an ArcGIS authorize page once its URL is available."""
@@ -513,7 +528,9 @@ class PortalPage(ReportShell):
                 if candidate.is_closed():
                     continue
                 url = candidate.url or ""
-            except Exception:
+            except (PlaywrightError, ReadError, LoadTimeoutError) as cleanup_error:
+                # Cleanup failure: preserve an active error; otherwise fail because restoration did not complete.
+                handle_cleanup_error(cleanup_error, 'PortalPage._sweep_oauth_popups: cleanup for _sweep_oauth_popups')
                 continue
             if url in {"", "about:blank"}:
                 if candidate not in self._oauth_pages or id(candidate) in self._oauth_waited:
@@ -524,8 +541,16 @@ class PortalPage(ReportShell):
                         re.compile(r"arcgis\.com/.*oauth2/authorize", re.I),
                         timeout=3000,
                     )
-                except Exception:
-                    pass
+                except PlaywrightTimeoutError as cleanup_error:
+                    # A popup that does not reach ArcGIS OAuth may be Microsoft SSO.
+                    # Leave other popups open; the following check only dismisses ArcGIS.
+                    if self.page.is_closed() is True:
+                        handle_cleanup_error(
+                            cleanup_error, "PortalPage._sweep_oauth_popups: cleanup for closed browser"
+                        )
+                except (PlaywrightError, ReadError, LoadTimeoutError) as cleanup_error:
+                    # Cleanup failure: preserve an active error; otherwise fail because restoration did not complete.
+                    handle_cleanup_error(cleanup_error, 'PortalPage._sweep_oauth_popups: cleanup for _sweep_oauth_popups')
             self._dismiss_oauth_popup(candidate)
 
     def _oauth_settled_reason(self) -> str | None:
@@ -534,15 +559,12 @@ class PortalPage(ReportShell):
             if self._internal_title:
                 return "internal title visible"
             return "report rendered"
-        if arcgis_gate_visible(self.page):
+        if arcgis_gate_visible(self.page, retry_page=self):
             return "secondary auth screen visible"
         if self._is_arcgis_oauth_url(self.page.url or ""):
             return _EXTERNAL_AUTH_REASON
-        try:
-            if self.page.get_by_text(_EXPERIENCE_LOGIN).first.is_visible(timeout=500):
-                return _EXTERNAL_AUTH_REASON
-        except Exception:
-            pass
+        if self.retry_with_backoff(lambda _retry_step: (self.page.get_by_text(_EXPERIENCE_LOGIN).first.is_visible(timeout=500)), description='PortalPage._oauth_settled_reason: read for self.page.get_by_text(_EXPERIENCE_LOGIN).first', retry_on=(PlaywrightError,)):
+            return _EXTERNAL_AUTH_REASON
         return None
 
     def open_dashboard(
@@ -577,14 +599,22 @@ class PortalPage(ReportShell):
         open_error: Exception | None = None
         try:
             self._open_catalog_card()
-        except Exception as exc:
+        except (PlaywrightError, AssertionError, ValueError, TypeError, KeyError) as exc:
+            if isinstance(exc, LoadTimeoutError) and exc.description == "report ready":
+                # Configured external-auth products may stop at the ArcGIS login.
+                if external_auth and self._oauth_popup_dismissed:
+                    self._external_auth_pending = True
+                    return
+            if isinstance(exc, (ReadError, LoadTimeoutError)):
+                raise
             open_error = exc
         finally:
             if handler is not None:
                 try:
                     self.page.context.remove_listener("page", handler)
-                except Exception:
-                    pass
+                except (PlaywrightError, ReadError, LoadTimeoutError) as cleanup_error:
+                    # Cleanup failure: preserve an active error; otherwise fail because restoration did not complete.
+                    handle_cleanup_error(cleanup_error, f"PortalPage.open_dashboard: cleanup for title={redact_read_error(title)}")
                 self._sweep_oauth_popups()
         if open_error is None:
             return
@@ -607,20 +637,27 @@ class PortalPage(ReportShell):
         try:
             self._open_dashboard_via_portal_search()
             return
-        except Exception as exc:
-            if "iframe" in str(exc).lower() or not self._select_archive_segment():
-                raise
-        self._open_dashboard_via_portal_search()
+        except (ReadError, LoadTimeoutError) as read_error:
+            # The archive contains the same product when the default catalog
+            # cannot find it. Browser read errors and iframe failures propagate.
+            if (
+                isinstance(read_error, LoadTimeoutError)
+                and read_error.description == "catalog"
+                and self.page.is_closed() is not True
+                and self._select_archive_segment()
+            ):
+                self._open_dashboard_via_portal_search()
+                return
+            raise
+        except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+            raise ReadError(f"PortalPage._open_catalog_card: read for _open_catalog_card: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
 
     def _select_archive_segment(self) -> bool:
         """Select ארכיון. The radio is often hidden; the visible control is the option."""
         name = re.compile(r"^\s*ארכיון\s*$")
         radio = self.page.get_by_role("radio", name=name).first
-        try:
-            if radio.count() > 0 and radio.is_checked():
-                return True
-        except Exception:
-            pass
+        if self.retry_with_backoff(lambda _retry_step: (radio.count() > 0 and radio.is_checked()), description='PortalPage._select_archive_segment: read for radio', retry_on=(PlaywrightError,)):
+            return True
         candidates = (
             self.page.get_by_role("option", name=name),
             self.page.get_by_role("tab", name=name),
@@ -636,32 +673,41 @@ class PortalPage(ReportShell):
                     target.click()
                 else:
                     target.click(force=True)
-            except Exception:
-                continue
-            try:
+            except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+                if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                    raise
+                raise ReadError(f"PortalPage._select_archive_segment: read for target: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
+            def _read_attempt_E705(_retry_step):
                 expect(radio).to_be_checked(timeout=3000)
                 print("\n[nav] אין תוצאות ב'קטלוג' — עוברים ל'ארכיון'...\n")
-                return True
-            except Exception:
-                continue
+                return ("return", (True))
+            _read_signal_E705 = self.retry_with_backoff(_read_attempt_E705, description='PortalPage._select_archive_segment: read for _select_archive_segment', retry_on=(PlaywrightError, AssertionError,))
+            if _read_signal_E705 is not None:
+                return _read_signal_E705[1]
         return False
 
     def _banner_text(self, root) -> str | None:
         """Short alert or status text. A long visual is not a banner."""
         for role in ("alert", "status"):
             nodes = root.get_by_role(role)
-            try:
-                count = min(nodes.count(), 8)
-            except Exception:
-                continue
+            count = self.retry_with_backoff(
+                lambda _retry_step: (min(nodes.count(), 8)),
+                description=f"PortalPage._banner_text: read for root={redact_read_error(root)}",
+                retry_on=(PlaywrightError,),
+            )
             for index in range(count):
                 node = nodes.nth(index)
-                try:
+                if False:  # Keep callback assignments local to the enclosing function.
+                    text = None
+                def _read_attempt_E707(_retry_step):
+                    nonlocal text
                     if not node.is_visible():
-                        continue
+                        return ("continue", None)
                     text = (node.inner_text(timeout=1000) or "").strip()
-                except Exception:
-                    continue
+                _read_signal_E707 = self.retry_with_backoff(_read_attempt_E707, description=f"PortalPage._banner_text: read for root={redact_read_error(root)}", retry_on=(PlaywrightError,))
+                if _read_signal_E707 is not None:
+                    if _read_signal_E707[0] == 'continue':
+                        continue
                 if not text or len(text) > 240:
                     continue
                 if _STATUS_TOKEN.search(text) or any(
@@ -721,7 +767,9 @@ class PortalPage(ReportShell):
         busy = self._report_frame().locator(_BUSY).filter(visible=True)
         try:
             expect(busy).to_have_count(0, timeout=render_timeout)
-        except Exception as exc:
+        except (PlaywrightError, AssertionError, ValueError, TypeError, KeyError) as exc:
+            if isinstance(exc, (ReadError, LoadTimeoutError)):
+                raise
             if self._external_auth and self._oauth_popup_dismissed:
                 return _EXTERNAL_AUTH_REASON
             self._fail_dashboard(title, "spinner still visible", cause=exc)
@@ -729,13 +777,17 @@ class PortalPage(ReportShell):
             phrase = self._iframe_phrase_locator(self._internal_title)
             try:
                 expect(phrase).to_be_visible(timeout=render_timeout)
-            except Exception as exc:
+            except (PlaywrightError, AssertionError, ValueError, TypeError, KeyError) as exc:
+                if isinstance(exc, (ReadError, LoadTimeoutError)):
+                    raise
                 self._fail_dashboard(title, "internal title not visible", cause=exc)
             return "internal title visible"
         visuals = self._report_frame().locator(_VISUAL).filter(visible=True)
         try:
             expect(visuals.first).to_be_visible(timeout=render_timeout)
-        except Exception as exc:
+        except (PlaywrightError, AssertionError, ValueError, TypeError, KeyError) as exc:
+            if isinstance(exc, (ReadError, LoadTimeoutError)):
+                raise
             if self._external_auth and self._oauth_popup_dismissed:
                 return _EXTERNAL_AUTH_REASON
             self._fail_dashboard(title, "report visuals did not render", cause=exc)
@@ -747,7 +799,7 @@ class PortalPage(ReportShell):
         while time.monotonic() < deadline:
             if self._external_auth:
                 self._sweep_oauth_popups()
-            if arcgis_gate_visible(self.page):
+            if arcgis_gate_visible(self.page, retry_page=self):
                 return "secondary auth screen visible"
             if self._report_content_visible():
                 if self._internal_title:
@@ -776,10 +828,11 @@ class PortalPage(ReportShell):
             target = self._iframe_phrase_locator(self._internal_title)
         else:
             target = self._report_frame().locator(_VISUAL).filter(visible=True).first
-        try:
-            return target.is_visible()
-        except Exception:
-            return False
+        return self.retry_with_backoff(
+            lambda _retry_step: (target.is_visible()),
+            description='PortalPage._report_content_visible: read for target',
+            retry_on=(PlaywrightError,),
+        )
 
     def _fail_dashboard(
         self,
@@ -822,8 +875,10 @@ class PortalPage(ReportShell):
         tab.click()
         try:
             self._portal_search_box().wait_for(state="visible", timeout=self.timeout)
-        except Exception as exc:
-            raise AssertionError(
+        except (PlaywrightError, AssertionError, ValueError, TypeError, KeyError) as exc:
+            if isinstance(exc, (ReadError, LoadTimeoutError)):
+                raise
+            raise ReadError(
                 f"'קטלוג' was not visible. {self._page_debug_summary()}"
             ) from exc
         self.assert_no_error_banner(_TAB_CATALOG)

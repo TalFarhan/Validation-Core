@@ -13,6 +13,12 @@ from config.settings import settings
 from core.base_page import BasePage
 from core.errors import LoadTimeoutError
 from reports.test_run_report import get_current_report
+from playwright.sync_api import Error as PlaywrightError
+from core.errors import ReadError, redact_read_error, handle_cleanup_error
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Optional
+from playwright.sync_api import FrameLocator
 
 _LAST_REFRESH_PHRASE = "הדשבורד עודכן לאחרונה ב:"
 _LAST_REFRESH_DATETIME_TOKEN = re.compile(
@@ -64,8 +70,25 @@ def _parse_last_refresh_datetime(raw: str) -> datetime | None:
                 continue
     return None
 
+@dataclass(frozen=True)
+class OverlayOptions:
+    """Generic options for dismissing a menu, date picker, or backdrop."""
+
+    escape_count: int = 0
+    escape_wait_ms: int = 0
+    click_backdrop: bool = True
+    cleanup_errors: bool = False
+    diagnostic: str | Callable[[], str] = ""
+    backdrop_diagnostic: str = ""
+
+
+ESCAPE_OVERLAY = OverlayOptions(escape_count=1, click_backdrop=False)
+
+
 class ReportShell(BasePage):
     """Layer 0 host. Domain pages override ready-state and post-navigate hooks."""
+
+    secondary_auth_handler = None
 
     def __init__(self, page: Page):
         super().__init__(page)
@@ -105,7 +128,60 @@ class ReportShell(BasePage):
         to dismiss their specific screen. Called from ``navigate()`` after the
         report is opened and before the ready-locator wait begins.
         """
-        return
+        handler = self.secondary_auth_handler
+        if handler is not None:
+            handler(self.page, retry_page=self)
+
+    def dismiss_overlay(
+        self,
+        *,
+        options: Optional[OverlayOptions] = None,
+        target: Optional[Locator] = None,
+    ) -> None:
+        """Dismiss a generic overlay in the current report."""
+        ReportShell.dismiss_overlay_for(
+            self.page,
+            lambda: self._report_frame(),
+            options=options,
+            target=target,
+        )
+
+    @staticmethod
+    def dismiss_overlay_for(
+        page: Page,
+        frame_provider: Optional[Callable[[], FrameLocator]] = None,
+        *,
+        options: Optional[OverlayOptions] = None,
+        target: Optional[Locator] = None,
+    ) -> None:
+        """Single implementation of generic Power BI overlay dismissal."""
+        options = options or OverlayOptions()
+        for _ in range(options.escape_count):
+            try:
+                if target is not None:
+                    target.press("Escape")
+                else:
+                    page.keyboard.press("Escape")
+            except (PlaywrightError, ReadError, LoadTimeoutError) as cleanup_error:
+                if not options.cleanup_errors:
+                    raise
+                diagnostic = options.diagnostic() if callable(options.diagnostic) else options.diagnostic
+                handle_cleanup_error(cleanup_error, diagnostic)
+                break
+            if options.escape_wait_ms:
+                page.wait_for_timeout(options.escape_wait_ms)
+
+        if options.click_backdrop:
+            backdrop = frame_provider().locator(".cdk-overlay-backdrop-showing")
+            try:
+                if backdrop.count() > 0:
+                    backdrop.first.click()
+            except (PlaywrightError, ReadError, LoadTimeoutError) as cleanup_error:
+                if not options.cleanup_errors:
+                    raise
+                handle_cleanup_error(
+                    cleanup_error, options.backdrop_diagnostic or options.diagnostic
+                )
 
     def before_report_ready_check(self) -> None:
         """Domain hook: dismiss overlays that block the ready visual.
@@ -172,11 +248,8 @@ class ReportShell(BasePage):
         frame = self._dashboard_iframe().content_frame
         if frame is not None:
             return frame
-        try:
-            if self.page.locator("main iframe").count() > 0:
-                return self.page.frame_locator("main iframe")
-        except Exception:
-            pass
+        if self.retry_with_backoff(lambda _retry_step: (self.page.locator("main iframe").count() > 0), description="ReportShell._report_frame: read for self.page.locator('main iframe')", retry_on=(PlaywrightError,)):
+            return self.page.frame_locator("main iframe")
         return self.page.frame_locator("iframe")
 
     def _dismiss_powerbi_refresh_popup(self) -> None:
@@ -193,15 +266,25 @@ class ReportShell(BasePage):
             "path[data-sub-selection-display-name='Card_Background_Color']"
         ).last
         try:
+            close_button.wait_for(state="visible", timeout=5000)
+        except PlaywrightTimeoutError as exc:
+            # Optional UI: the refresh popup may be absent; there is nothing to dismiss.
+            if self.page.is_closed() is True:
+                raise ReadError(
+                    "ReportShell._dismiss_powerbi_refresh_popup: wait failed for refresh popup: browser closed"
+                ) from exc
+            return
+        try:
             # Force the click because Playwright cannot resolve a stable hit
             # target on Power BI SVG paths.
-            close_button.wait_for(state="visible", timeout=5000)
             close_button.click(force=True)
             # Give the close animation time to finish before reading text.
             self.page.wait_for_timeout(1000)
-        except PlaywrightTimeoutError:
-            # Popup did not appear; nothing to dismiss.
-            pass
+        except PlaywrightError as exc:
+            raise ReadError(
+                "ReportShell._dismiss_powerbi_refresh_popup: dismiss failed for refresh popup: "
+                f"{type(exc).__name__}: {redact_read_error(exc)}"
+            ) from exc
 
     def _last_refresh_caption_text(self) -> str:
         """Visible last-refresh caption text inside the report iframe."""
@@ -219,18 +302,37 @@ class ReportShell(BasePage):
             ) from exc
 
         chunks: list[str] = []
-        try:
-            chunks.append(caption.inner_text(timeout=self.timeout) or "")
-        except Exception:
-            pass
-        try:
-            chunks.append(caption.locator("xpath=..").inner_text(timeout=3000) or "")
-        except Exception:
-            pass
-        try:
-            chunks.append(frame.locator("body").inner_text(timeout=3000) or "")
-        except Exception:
-            pass
+
+        def read_caption(locator, timeout_ms: int) -> str:
+            try:
+                return locator.inner_text(timeout=timeout_ms) or ""
+            except PlaywrightError as exc:
+                # SVG captions do not support inner_text; read the same element's text.
+                if "Node is not an HTMLElement" not in str(exc):
+                    raise
+                text = locator.text_content(timeout=timeout_ms)
+                if text is None:
+                    raise ReadError(
+                        "ReportShell._last_refresh_caption_text: read failed for SVG caption: "
+                        "text content is missing"
+                    ) from exc
+                return text
+
+        self.retry_with_backoff(
+            lambda _retry_step: (chunks.append(read_caption(caption, self.timeout))),
+            description='ReportShell._last_refresh_caption_text: read for caption',
+            retry_on=(PlaywrightError,),
+        )
+        self.retry_with_backoff(
+            lambda _retry_step: (chunks.append(read_caption(caption.locator("xpath=.."), 3000))),
+            description="ReportShell._last_refresh_caption_text: read for caption.locator('xpath=..')",
+            retry_on=(PlaywrightError,),
+        )
+        self.retry_with_backoff(
+            lambda _retry_step: (chunks.append(frame.locator("body").inner_text(timeout=3000) or "")),
+            description="ReportShell._last_refresh_caption_text: read for frame.locator('body')",
+            retry_on=(PlaywrightError,),
+        )
         return "\n".join(chunk for chunk in chunks if chunk)
 
     def _click_even_if_hidden(self, locator) -> None:
@@ -239,24 +341,20 @@ class ReportShell(BasePage):
         try:
             locator.first.click(force=True, timeout=5000)
             return
-        except Exception:
-            pass
+        except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+            if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                raise
+            raise ReadError(f"ReportShell._click_even_if_hidden: read for locator={redact_read_error(locator)}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
         handle = locator.first.element_handle(timeout=self.timeout)
         if handle is None:
             raise AssertionError("Target element not found for force/JS click")
         self.page.evaluate("(el) => el.click()", handle)
 
     def _is_portal_home(self) -> bool:
-        try:
-            if self._portal_search_box().count() > 0:
-                return True
-        except Exception:
-            pass
-        try:
-            if self._all_products_control().count() > 0:
-                return True
-        except Exception:
-            pass
+        if self.retry_with_backoff(lambda _retry_step: (self._portal_search_box().count() > 0), description='ReportShell._is_portal_home: read for self._portal_search_box()', retry_on=(PlaywrightError,)):
+            return True
+        if self.retry_with_backoff(lambda _retry_step: (self._all_products_control().count() > 0), description='ReportShell._is_portal_home: read for self._all_products_control()', retry_on=(PlaywrightError,)):
+            return True
         url = (self.page.url or "").lower()
         return any(
             part in url
@@ -282,25 +380,28 @@ class ReportShell(BasePage):
             )
         ):
             return True
-        try:
-            return self._hitachbrut_button().is_visible(timeout=1000)
-        except Exception:
-            return False
+        return self.retry_with_backoff(
+            lambda _retry_step: (self._hitachbrut_button().is_visible(timeout=1000)),
+            description='ReportShell._is_login_page: read for self._hitachbrut_button()',
+            retry_on=(PlaywrightError,),
+        )
 
     def _page_debug_summary(self) -> str:
         title = ""
         try:
             title = self.page.title()
-        except Exception:
+        except PlaywrightError:
+            # Cleanup: Collects page title for diagnostic summaries used mainly in navigation and read failure messages.
             pass
         return f"URL={self.page.url!r}, title={title!r}"
 
     def _is_portal_profile_error(self) -> bool:
         """True when the portal shows a transient profile/user fetch failure."""
-        try:
-            body = self.page.locator("body").inner_text(timeout=2000) or ""
-        except Exception:
-            return False
+        body = self.retry_with_backoff(
+            lambda _retry_step: (self.page.locator("body").inner_text(timeout=2000) or ""),
+            description="ReportShell._is_portal_profile_error: read for self.page.locator('body')",
+            retry_on=(PlaywrightError,),
+        )
         markers = (
             "אירעה שגיאה בטעינת הפרופיל",
             "Failed to get user",
@@ -314,8 +415,10 @@ class ReportShell(BasePage):
         target = settings.LOGIN_URL or self.url
         try:
             self.page.goto(target, wait_until="domcontentloaded")
-        except Exception:
-            self.page.reload(wait_until="domcontentloaded")
+        except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+            if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                raise
+            raise ReadError(f"ReportShell._recover_from_portal_glitch: read for _recover_from_portal_glitch: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
         self.page.wait_for_timeout(1500)
         ensure_single_tab(self.page.context, self.page)
         if self._is_login_page():
@@ -326,7 +429,12 @@ class ReportShell(BasePage):
         try:
             expect(self._dashboard_iframe()).to_be_visible(timeout=timeout_ms)
             return True
-        except AssertionError:
+        except (ReadError, LoadTimeoutError):
+            raise
+        except AssertionError as exc:
+            if self.page.is_closed() is True:
+                raise ReadError("ReportShell._wait_for_dashboard_iframe: wait failed for report iframe: browser closed") from exc
+            # The iframe is not visible yet; callers navigate or raise a load failure.
             return False
 
     def _open_all_products_catalog(self) -> None:
@@ -337,11 +445,8 @@ class ReportShell(BasePage):
                 self._recover_from_portal_glitch()
 
             search = self._portal_search_box()
-            try:
-                if search.count() > 0 and search.is_visible(timeout=1500):
-                    return
-            except Exception:
-                pass
+            if self.retry_with_backoff(lambda _retry_step: (search.count() > 0 and search.is_visible(timeout=1500)), description='ReportShell._open_all_products_catalog: read for search', retry_on=(PlaywrightError,)):
+                return
 
             all_products = self._all_products_control()
             if all_products.count() > 0:
@@ -353,7 +458,9 @@ class ReportShell(BasePage):
                 try:
                     search.wait_for(state="visible", timeout=settings.LOAD_TIMEOUT_MS)
                     return
-                except Exception as exc:
+                except (PlaywrightError, AssertionError, ValueError, TypeError, KeyError) as exc:
+                    if isinstance(exc, (ReadError, LoadTimeoutError)):
+                        raise
                     last_error = exc
 
             if settings.PORTAL_CATALOG_URL:
@@ -369,7 +476,9 @@ class ReportShell(BasePage):
                 try:
                     search.wait_for(state="visible", timeout=settings.LOAD_TIMEOUT_MS)
                     return
-                except Exception as exc:
+                except (PlaywrightError, AssertionError, ValueError, TypeError, KeyError) as exc:
+                    if isinstance(exc, (ReadError, LoadTimeoutError)):
+                        raise
                     last_error = exc
 
             if self._is_portal_profile_error() and attempt < 2:
@@ -402,13 +511,15 @@ class ReportShell(BasePage):
 
     def _catalog_shows_no_products(self) -> bool:
         """True when the catalog result area reports an empty result set."""
-        try:
-            return (
-                self.page.get_by_text(re.compile(r"אין מוצרים להצגה|אין מידע"))
-                .first.is_visible(timeout=1000)
-            )
-        except Exception:
-            return False
+        # Optional UI: the empty-catalog message appears only when no products match.
+        # A successful visibility check returning False confirms that it is absent.
+        return self.retry_with_backoff(
+            lambda _retry_step: self.page.get_by_text(
+                re.compile(r"אין מוצרים להצגה|אין מידע")
+            ).first.is_visible(timeout=1000),
+            description="ReportShell._catalog_shows_no_products: read for empty-catalog message",
+            retry_on=(PlaywrightError,),
+        )
 
     def _switch_catalog_to_archive(self) -> bool:
         """Switch the catalog segmented control to its 'ארכיון' (archive) tab.
@@ -428,8 +539,10 @@ class ReportShell(BasePage):
                 print("\n[nav] אין תוצאות ב'קטלוג' — עוברים ללשונית 'ארכיון'...\n")
                 archive.click()
                 return True
-        except Exception:
-            pass
+        except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+            if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                raise
+            raise ReadError(f"ReportShell._switch_catalog_to_archive: read for archive: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
         return False
 
     def _open_dashboard_via_portal_search(self) -> None:
@@ -449,6 +562,8 @@ class ReportShell(BasePage):
         result = self._catalog_result_locator(term)
         try:
             expect(result).to_be_visible(timeout=settings.LOAD_TIMEOUT_MS)
+        except (ReadError, LoadTimeoutError):
+            raise
         except AssertionError as exc:
             # Product may live under the catalog 'ארכיון' (archive) tab rather
             # than the default 'קטלוג' tab. Retry the search there once.
@@ -460,8 +575,10 @@ class ReportShell(BasePage):
                     search.click()
                     search.fill(term)
                     search.press("Enter")
-            except Exception:
-                pass
+            except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+                if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                    raise
+                raise ReadError(f"ReportShell._open_dashboard_via_portal_search: read for search: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
             result = self._catalog_result_locator(term)
             try:
                 expect(result).to_be_visible(timeout=settings.LOAD_TIMEOUT_MS)
@@ -486,12 +603,16 @@ class ReportShell(BasePage):
         Do NOT close/re-click in a loop — that is what trapped the user on the
         same landing page.
         """
-        try:
+        if False:  # Keep callback assignments local to the enclosing function.
+            btn = None
+        def _read_attempt_E826(_retry_step):
+            nonlocal btn
             btn = self._hitachbrut_button()
             if not btn.is_visible(timeout=2000):
-                return False
-        except Exception:
-            return False
+                return ("return", (False))
+        _read_signal_E826 = self.retry_with_backoff(_read_attempt_E826, description='ReportShell._auto_click_hitachbrut: read for btn', retry_on=(PlaywrightError,))
+        if _read_signal_E826 is not None:
+            return _read_signal_E826[1]
 
         print(
             "\n[auth] לוחצים פעם אחת על 'התחברות' "
@@ -516,17 +637,10 @@ class ReportShell(BasePage):
             raise
         except PlaywrightTimeoutError as exc:
             _load_timeout("session", exc)
-        except Exception:
-            if not clicked:
-                try:
-                    btn.click(timeout=5000)
-                    clicked = True
-                except Exception:
-                    print(
-                        "\n[auth] לא הצלחנו ללחוץ על 'התחברות' — "
-                        "ממתינים להתחברות ידנית אם צריך.\n"
-                    )
-                    return False
+        except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+            if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                raise
+            raise ReadError(f"ReportShell._auto_click_hitachbrut: read for btn: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
 
         wait_for_auth_popups_to_finish(
             self.page.context,
@@ -541,8 +655,9 @@ class ReportShell(BasePage):
                 print("\n[auth] התחברות לפורטל הצליחה.\n")
                 try:
                     self.page.context.storage_state(path=settings.AUTH_FILE)
-                except Exception:
-                    pass
+                except (PlaywrightError, OSError) as exc:
+                    # Do not include browser or file details that could expose saved session data.
+                    raise ReadError(f"ReportShell._auto_click_hitachbrut: save failed for authentication state: {type(exc).__name__}") from None
                 ensure_single_tab(self.page.context, self.page)
                 return True
             time.sleep(0.5)
@@ -582,8 +697,9 @@ class ReportShell(BasePage):
 
         try:
             self.page.context.storage_state(path=settings.AUTH_FILE)
-        except Exception:
-            pass
+        except (PlaywrightError, OSError) as exc:
+            # Do not include browser or file details that could expose saved session data.
+            raise ReadError(f"ReportShell._ensure_authenticated: save failed for authentication state: {type(exc).__name__}") from None
 
     def _dashboard_ready(self) -> bool:
         """True when the report iframe and domain ready visual are present."""
@@ -593,7 +709,12 @@ class ReportShell(BasePage):
         try:
             expect(self._report_ready_locator()).to_be_visible(timeout=5000)
             return True
-        except AssertionError:
+        except (ReadError, LoadTimeoutError):
+            raise
+        except AssertionError as exc:
+            if self.page.is_closed() is True:
+                raise ReadError("ReportShell._dashboard_ready: wait failed for report: browser closed") from exc
+            # The report is not ready yet; navigate() continues with navigation.
             return False
 
     def _report_ready(self) -> bool:
@@ -647,11 +768,8 @@ class ReportShell(BasePage):
         ready_deadline = time.monotonic() + settings.LOAD_TIMEOUT_MS / 1000
         while time.monotonic() < ready_deadline:
             self.before_report_ready_check()
-            try:
-                if ready.is_visible(timeout=1500):
-                    break
-            except Exception:
-                pass
+            if self.retry_with_backoff(lambda _retry_step: (ready.is_visible(timeout=1500)), description=f"ReportShell.navigate: read for force_reload={redact_read_error(force_reload)}", retry_on=(PlaywrightError,)):
+                break
             self.page.wait_for_timeout(400)
         try:
             expect(ready).to_be_visible(timeout=settings.LOAD_TIMEOUT_MS)
@@ -660,8 +778,9 @@ class ReportShell(BasePage):
         self.after_navigate()
         try:
             self.page.context.storage_state(path=settings.AUTH_FILE)
-        except Exception:
-            pass
+        except (PlaywrightError, OSError) as exc:
+            # Do not include browser or file details that could expose saved session data.
+            raise ReadError(f"ReportShell.navigate: save failed for authentication state: {type(exc).__name__}") from None
         report = get_current_report()
         if report is not None:
             report.log_ui(
@@ -695,8 +814,10 @@ class ReportShell(BasePage):
                             f"(SLA={settings.DASHBOARD_LOAD_SLA_MS}ms)"
                         )
                     return elapsed_ms
-            except Exception:
-                pass
+            except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+                if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                    raise
+                raise ReadError(f"ReportShell.reload_and_measure_ready_ms: read for ready: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
             self.page.wait_for_timeout(150)
 
         elapsed_ms = int((time.perf_counter() - start) * 1000)

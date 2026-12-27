@@ -59,6 +59,23 @@
   `db` client. Layer 0 MUST NOT embed business SQL.
 - **Observability**: Allure steps, CSV UI logs, screenshots, and traces MUST
   be preserved across refactors.
+- **Refactoring preserves validation (VIII)**: Refactoring MUST NOT change
+  what a test validates. Compare affected test results before and after;
+  list and explain every change in pass/fail/skip results.
+- **Failed reads (IX, NON-NEGOTIABLE)**: A failed read MUST fail the test.
+  It MUST NOT become an empty value or a skip.
+- **Dashboard-agnostic core (X, NON-NEGOTIABLE)**: `core/` MUST contain no
+  dashboard-specific knowledge.
+- **Shared logic and public interfaces (XI)**: Shared logic MUST exist in one
+  place. Modules MUST NOT import `_private` functions across modules.
+- **Incremental delivery (XII)**: Each feature MUST be delivered in small,
+  independently verifiable steps.
+
+## Delivery Steps
+
+| Step | Scope | Depends on | Verification |
+|------|-------|------------|--------------|
+| 1 | [Small increment] | None | [Test or check that verifies this step independently] |
 
 ## Project Structure
 

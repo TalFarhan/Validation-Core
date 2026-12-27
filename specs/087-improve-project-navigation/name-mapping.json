@@ -1,0 +1,1230 @@
+{
+  "files": [
+    {
+      "old": "data/alerts/alerts_contract.yaml",
+      "new": "data/alerts_analysis/alerts_contract.yaml",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "data/alerts/db_sanity_am_kalavi.yaml",
+      "new": "data/alerts_analysis/db_sanity_am_kalavi.yaml",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "data/credit/db_sanity_purim2026.yaml",
+      "new": "data/credit_consumption/db_sanity_purim2026.yaml",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "data/fleet/db_sanity_all.yaml",
+      "new": "data/fleet/db_sanity_all.yaml",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "data/fleet/filter_matrix.json",
+      "new": "data/fleet/filter_matrix.json",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "data/fleet/filters.json",
+      "new": "data/fleet/filters.json",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "data/hasbara/db_sanity.yaml",
+      "new": "data/public_inquiries/db_sanity.yaml",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "data/hosen/db_sanity.yaml",
+      "new": "data/hosen_status/db_sanity.yaml",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "data/marsel/db_sanity.yaml",
+      "new": "data/marsal/db_sanity.yaml",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "data/portal/catalog.yaml",
+      "new": "data/portal/catalog.yaml",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "data/raw/[DIM].[Vehicle].xlsx",
+      "new": "data/raw/[DIM].[Vehicle].xlsx",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "data/raw/[FACT].[SigningReturnVehicle].xlsx",
+      "new": "data/raw/[FACT].[SigningReturnVehicle].xlsx",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "data/raw/[FACT].[VehicleFlow].xlsx",
+      "new": "data/raw/[FACT].[VehicleFlow].xlsx",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "data/rescue/db_sanity.yaml",
+      "new": "data/rescue_capabilities/db_sanity.yaml",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "data/reshuyot/db_sanity.yaml",
+      "new": "data/authorities_status/db_sanity.yaml",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "db/__init__.py",
+      "new": "db/__init__.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "db/clients/__init__.py",
+      "new": "db/clients/__init__.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "db/clients/alerts.py",
+      "new": "db/clients/alerts.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "db/clients/fleet.py",
+      "new": "db/clients/fleet.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "db/connection.py",
+      "new": "db/connection.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "db/queries/__init__.py",
+      "new": "db/queries/__init__.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "pages/alerts_analysis/page.py",
+      "new": "pages/alerts_analysis/page.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "pages/alerts_analysis/population_page.py",
+      "new": "pages/alerts_analysis/population_page.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "pages/authorities_status/page.py",
+      "new": "pages/authorities_status/page.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "pages/credit_consumption/credit_consumption_page.py",
+      "new": "pages/credit_consumption/page.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "pages/credit_consumption/page.py",
+      "new": null,
+      "action": "git rm",
+      "note": "Remove redundant re-export only; implementation moves into this path.",
+      "tracked": true
+    },
+    {
+      "old": "pages/fleet_dashboard/main_dashboard_page.py",
+      "new": "pages/fleet/page.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "pages/hosen_status/page.py",
+      "new": "pages/hosen_status/page.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "pages/life_saving_guidelines/page.py",
+      "new": "pages/life_saving_guidelines/page.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "pages/marsal/page.py",
+      "new": "pages/marsal/page.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "pages/mass_events/page.py",
+      "new": "pages/mass_events/page.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "pages/maya_system/page.py",
+      "new": "pages/maya_system/page.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "pages/portal/__init__.py",
+      "new": "pages/portal/__init__.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "pages/portal/portal_page.py",
+      "new": "pages/portal/page.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "pages/power_outages/page.py",
+      "new": "pages/power_outages/page.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "pages/public_inquiries/page.py",
+      "new": "pages/public_inquiries/page.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "pages/public_shelters/page.py",
+      "new": "pages/public_shelters/page.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "pages/rescue_capabilities/page.py",
+      "new": "pages/rescue_capabilities/page.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "pages/secondary_auth.py",
+      "new": "pages/secondary_auth.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "pages/status_picture/__init__.py",
+      "new": null,
+      "action": "git rm",
+      "note": "Empty package initializer; destination package already exists.",
+      "tracked": true
+    },
+    {
+      "old": "pages/status_picture/status_picture_page.py",
+      "new": "pages/alerts_analysis/status_picture_page.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/e2e/conftest.py",
+      "new": "tests/e2e/fleet/conftest.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/e2e/test_chart_drilldown.py",
+      "new": "tests/e2e/fleet/test_chart_drilldown.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/e2e/test_chart_tooltips.py",
+      "new": "tests/e2e/fleet/test_chart_tooltips.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/e2e/test_chart_validation.py",
+      "new": "tests/e2e/fleet/test_chart_validation.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/e2e/test_data_invariants.py",
+      "new": "tests/e2e/fleet/test_data_invariants.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/e2e/test_edge_cases.py",
+      "new": "tests/e2e/fleet/test_edge_cases.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/e2e/test_filter_matrix.py",
+      "new": "tests/e2e/fleet/test_filter_matrix.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/e2e/test_kpi_validation.py",
+      "new": "tests/e2e/fleet/test_kpi_validation.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/e2e/test_table_validation.py",
+      "new": "tests/e2e/fleet/test_table_validation.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/helpers/__init__.py",
+      "new": "tests/helpers/__init__.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/helpers/dashboard_fixture.py",
+      "new": "tests/helpers/dashboard_fixture.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/helpers/db_parity_engine.py",
+      "new": "tests/helpers/db_parity_engine.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/helpers/sanity_yaml/__init__.py",
+      "new": "tests/helpers/sanity_yaml/__init__.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/helpers/sanity_yaml/compare.py",
+      "new": "tests/helpers/sanity_yaml/compare.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/helpers/sanity_yaml/loader.py",
+      "new": "tests/helpers/sanity_yaml/loader.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/helpers/sanity_yaml/normalize.py",
+      "new": "tests/helpers/sanity_yaml/normalize.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/helpers/sanity_yaml/plugin.py",
+      "new": "tests/helpers/sanity_yaml/plugin.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/helpers/sanity_yaml/schema.py",
+      "new": "tests/helpers/sanity_yaml/schema.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/helpers/sanity_yaml/test_engine.py",
+      "new": "tests/unit/test_sanity_yaml_engine.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/__init__.py",
+      "new": "tests/sanity/__init__.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/alerts_analysis_dashboard/__init__.py",
+      "new": "tests/sanity/alerts_analysis/__init__.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/alerts_analysis_dashboard/test_data_validation.py",
+      "new": "tests/sanity/alerts_analysis/test_data_validation.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/authorities_status_dashboard/__init__.py",
+      "new": "tests/sanity/authorities_status/__init__.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/authorities_status_dashboard/conftest.py",
+      "new": "tests/sanity/authorities_status/conftest.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/authorities_status_dashboard/test_screen1_sanity.py",
+      "new": "tests/sanity/authorities_status/test_screen1_sanity.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/authorities_status_dashboard/test_screen2_sanity.py",
+      "new": "tests/sanity/authorities_status/test_screen2_sanity.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/authorities_status_dashboard/test_screen3_sanity.py",
+      "new": "tests/sanity/authorities_status/test_screen3_sanity.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/authorities_status_dashboard/test_screen4_sanity.py",
+      "new": "tests/sanity/authorities_status/test_screen4_sanity.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/authorities_status_dashboard/test_screen5_sanity.py",
+      "new": "tests/sanity/authorities_status/test_screen5_sanity.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/authorities_status_dashboard/test_screen6_sanity.py",
+      "new": "tests/sanity/authorities_status/test_screen6_sanity.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/authorities_status_dashboard/test_screen7_sanity.py",
+      "new": "tests/sanity/authorities_status/test_screen7_sanity.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/authorities_status_dashboard/yaml_screen.py",
+      "new": "tests/sanity/authorities_status/yaml_screen.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/credit_consumption_dashboard/__init__.py",
+      "new": "tests/sanity/credit_consumption/__init__.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/credit_consumption_dashboard/conftest.py",
+      "new": "tests/sanity/credit_consumption/conftest.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/credit_consumption_dashboard/test_data_validation.py",
+      "new": "tests/sanity/credit_consumption/test_data_validation.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/fleet_dashboard/__init__.py",
+      "new": "tests/sanity/fleet/__init__.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/fleet_dashboard/contract.py",
+      "new": "tests/sanity/fleet/contract.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/fleet_dashboard/test_db_sanity.py",
+      "new": "tests/sanity/fleet/test_golden_validation.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/hosen_status_dashboard/__init__.py",
+      "new": "tests/sanity/hosen_status/__init__.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/hosen_status_dashboard/conftest.py",
+      "new": "tests/sanity/hosen_status/conftest.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/hosen_status_dashboard/test_screen1_sanity.py",
+      "new": "tests/sanity/hosen_status/test_screen1_sanity.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/hosen_status_dashboard/test_screen2_sanity.py",
+      "new": "tests/sanity/hosen_status/test_screen2_sanity.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/hosen_status_dashboard/test_screen3_sanity.py",
+      "new": "tests/sanity/hosen_status/test_screen3_sanity.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/hosen_status_dashboard/test_screen4_sanity.py",
+      "new": "tests/sanity/hosen_status/test_screen4_sanity.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/marsal_dashboard/__init__.py",
+      "new": "tests/sanity/marsal/__init__.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/marsal_dashboard/conftest.py",
+      "new": "tests/sanity/marsal/conftest.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/marsal_dashboard/test_dashboard_sanity.py",
+      "new": "tests/sanity/marsal/test_dashboard_sanity.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/marsal_dashboard/yaml_screen.py",
+      "new": "tests/sanity/marsal/yaml_screen.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/public_inquiries_dashboard/__init__.py",
+      "new": "tests/sanity/public_inquiries/__init__.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/public_inquiries_dashboard/conftest.py",
+      "new": "tests/sanity/public_inquiries/conftest.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/public_inquiries_dashboard/test_data_validation.py",
+      "new": "tests/sanity/public_inquiries/test_data_validation.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/rescue_capabilities_dashboard/conftest.py",
+      "new": "tests/sanity/rescue_capabilities/conftest.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/rescue_capabilities_dashboard/test_screen_sanity.py",
+      "new": "tests/sanity/rescue_capabilities/test_screen_sanity.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/rescue_capabilities_dashboard/test_yaml_schema.py",
+      "new": "tests/unit/test_rescue_capabilities_yaml_schema.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/status_picture_dashboard/__init__.py",
+      "new": null,
+      "action": "git rm",
+      "note": "Empty duplicate initializer; alerts_analysis initializer remains.",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/status_picture_dashboard/conftest.py",
+      "new": "tests/sanity/alerts_analysis/conftest.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/status_picture_dashboard/test_status_picture_validation.py",
+      "new": "tests/sanity/alerts_analysis/test_status_picture_validation.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/sanity/test_portal_navigation.py",
+      "new": "tests/ui/portal/test_portal_navigation.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/alerts_analysis_dashboard/__init__.py",
+      "new": "tests/ui/alerts_analysis/__init__.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/alerts_analysis_dashboard/conftest.py",
+      "new": "tests/ui/alerts_analysis/conftest.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/alerts_analysis_dashboard/population_snapshot.py",
+      "new": "tests/ui/alerts_analysis/population_snapshot.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/alerts_analysis_dashboard/test_dashboard_smoke.py",
+      "new": "tests/ui/alerts_analysis/test_dashboard_smoke.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/alerts_analysis_dashboard/test_db_parity.py",
+      "new": "tests/e2e/alerts_analysis/test_db_parity.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/alerts_analysis_dashboard/test_population_invariants.py",
+      "new": "tests/ui/alerts_analysis/test_population_invariants.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/authorities_status_dashboard/__init__.py",
+      "new": "tests/ui/authorities_status/__init__.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/authorities_status_dashboard/conftest.py",
+      "new": "tests/ui/authorities_status/conftest.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/authorities_status_dashboard/test_dashboard_smoke.py",
+      "new": "tests/ui/authorities_status/test_dashboard_smoke.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/credit_consumption_dashboard/__init__.py",
+      "new": "tests/ui/credit_consumption/__init__.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/credit_consumption_dashboard/conftest.py",
+      "new": "tests/ui/credit_consumption/conftest.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/credit_consumption_dashboard/test_dashboard_smoke.py",
+      "new": "tests/ui/credit_consumption/test_dashboard_smoke.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/fleet_dashboard/conftest.py",
+      "new": "tests/ui/fleet/conftest.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/fleet_dashboard/dashboard_validation.py",
+      "new": "tests/ui/fleet/dashboard_validation.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/fleet_dashboard/test_dashboard_filters.py",
+      "new": "tests/ui/fleet/test_dashboard_filters.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/fleet_dashboard/test_dashboard_smoke.py",
+      "new": "tests/ui/fleet/test_dashboard_smoke.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/hosen_status_dashboard/__init__.py",
+      "new": "tests/ui/hosen_status/__init__.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/hosen_status_dashboard/conftest.py",
+      "new": "tests/ui/hosen_status/conftest.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/hosen_status_dashboard/test_dashboard_smoke.py",
+      "new": "tests/ui/hosen_status/test_dashboard_smoke.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/life_saving_guidelines_dashboard/__init__.py",
+      "new": "tests/ui/life_saving_guidelines/__init__.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/life_saving_guidelines_dashboard/conftest.py",
+      "new": "tests/ui/life_saving_guidelines/conftest.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/life_saving_guidelines_dashboard/test_dashboard_smoke.py",
+      "new": "tests/ui/life_saving_guidelines/test_dashboard_smoke.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/marsal_dashboard/__init__.py",
+      "new": "tests/ui/marsal/__init__.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/marsal_dashboard/conftest.py",
+      "new": "tests/ui/marsal/conftest.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/marsal_dashboard/test_dashboard_smoke.py",
+      "new": "tests/ui/marsal/test_dashboard_smoke.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/mass_events_dashboard/__init__.py",
+      "new": "tests/ui/mass_events/__init__.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/mass_events_dashboard/conftest.py",
+      "new": "tests/ui/mass_events/conftest.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/mass_events_dashboard/test_dashboard_smoke.py",
+      "new": "tests/ui/mass_events/test_dashboard_smoke.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/maya_system_dashboard/__init__.py",
+      "new": "tests/ui/maya_system/__init__.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/maya_system_dashboard/conftest.py",
+      "new": "tests/ui/maya_system/conftest.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/maya_system_dashboard/test_dashboard_smoke.py",
+      "new": "tests/ui/maya_system/test_dashboard_smoke.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/power_outages_dashboard/__init__.py",
+      "new": "tests/ui/power_outages/__init__.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/power_outages_dashboard/conftest.py",
+      "new": "tests/ui/power_outages/conftest.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/power_outages_dashboard/test_dashboard_smoke.py",
+      "new": "tests/ui/power_outages/test_dashboard_smoke.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/public_inquiries_dashboard/__init__.py",
+      "new": "tests/ui/public_inquiries/__init__.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/public_inquiries_dashboard/conftest.py",
+      "new": "tests/ui/public_inquiries/conftest.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/public_inquiries_dashboard/test_dashboard_smoke.py",
+      "new": "tests/ui/public_inquiries/test_dashboard_smoke.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/public_shelters_dashboard/__init__.py",
+      "new": "tests/ui/public_shelters/__init__.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/public_shelters_dashboard/conftest.py",
+      "new": "tests/ui/public_shelters/conftest.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/public_shelters_dashboard/test_dashboard_smoke.py",
+      "new": "tests/ui/public_shelters/test_dashboard_smoke.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/rescue_capabilities_dashboard/__init__.py",
+      "new": "tests/ui/rescue_capabilities/__init__.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/rescue_capabilities_dashboard/conftest.py",
+      "new": "tests/ui/rescue_capabilities/conftest.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/ui/rescue_capabilities_dashboard/test_dashboard_smoke.py",
+      "new": "tests/ui/rescue_capabilities/test_dashboard_smoke.py",
+      "action": "git mv",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/unit/test_chart_shape.py",
+      "new": "tests/unit/test_chart_shape.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/unit/test_core_public_imports.py",
+      "new": "tests/unit/test_core_public_imports.py",
+      "action": "keep",
+      "note": "",
+      "tracked": false
+    },
+    {
+      "old": "tests/unit/test_db_parity_engine.py",
+      "new": "tests/unit/test_db_parity_engine.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/unit/test_failure_screenshot.py",
+      "new": "tests/unit/test_failure_screenshot.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/unit/test_gauge_scale.py",
+      "new": "tests/unit/test_gauge_scale.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/unit/test_kpi_normalize.py",
+      "new": "tests/unit/test_kpi_normalize.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/unit/test_load_budget.py",
+      "new": "tests/unit/test_load_budget.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/unit/test_page_reader_errors.py",
+      "new": "tests/unit/test_page_reader_errors.py",
+      "action": "keep",
+      "note": "",
+      "tracked": false
+    },
+    {
+      "old": "tests/unit/test_population_page.py",
+      "new": "tests/unit/test_population_page.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/unit/test_public_inquiries_chart_host.py",
+      "new": "tests/unit/test_public_inquiries_chart_host.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/unit/test_public_inquiries_grid_binding.py",
+      "new": "tests/unit/test_public_inquiries_grid_binding.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/unit/test_public_inquiries_grid_wait.py",
+      "new": "tests/unit/test_public_inquiries_grid_wait.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/unit/test_report_descriptions.py",
+      "new": "tests/unit/test_report_descriptions.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/unit/test_run_report_timing.py",
+      "new": "tests/unit/test_run_report_timing.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/unit/test_scope_host.py",
+      "new": "tests/unit/test_scope_host.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/unit/test_shared_powerbi_actions.py",
+      "new": "tests/unit/test_shared_powerbi_actions.py",
+      "action": "keep",
+      "note": "",
+      "tracked": false
+    },
+    {
+      "old": "tests/unit/test_validation_step.py",
+      "new": "tests/unit/test_validation_step.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/unit/test_verify_freshness_stdout.py",
+      "new": "tests/unit/test_verify_freshness_stdout.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/unit/test_virtual_grid_public_api.py",
+      "new": "tests/unit/test_virtual_grid_public_api.py",
+      "action": "keep",
+      "note": "",
+      "tracked": false
+    },
+    {
+      "old": "tests/unit/test_visual_state.py",
+      "new": "tests/unit/test_visual_state.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/unit/test_visual_table_bounds.py",
+      "new": "tests/unit/test_visual_table_bounds.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/unit/test_visual_table_hit.py",
+      "new": "tests/unit/test_visual_table_hit.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "tests/unit/test_visual_table_rows.py",
+      "new": "tests/unit/test_visual_table_rows.py",
+      "action": "keep",
+      "note": "",
+      "tracked": true
+    },
+    {
+      "old": "db.py",
+      "new": "scripts/import_excel_to_sql.py",
+      "action": "git mv",
+      "note": "Adjust repository-root calculation.",
+      "tracked": true
+    },
+    {
+      "old": "result/_probe_credit_titles.py",
+      "new": "scripts/probes/_probe_credit_titles.py",
+      "action": "local move",
+      "note": "Ignored local file; remains ignored. Do not git add.",
+      "tracked": false
+    },
+    {
+      "old": "conftest.py",
+      "new": "conftest.py",
+      "action": "split",
+      "note": "Retain as plugin registration and coordination entry point.",
+      "tracked": true
+    }
+  ],
+  "splits": [
+    {
+      "old": "tests/e2e/test_chart_tooltips.py",
+      "new": "tests/ui/fleet/test_chart_tooltips_ui.py",
+      "tests": [
+        "test_chart_tooltip_appears_on_hover",
+        "test_chart_tooltip_dismisses_on_leave"
+      ]
+    },
+    {
+      "old": "tests/e2e/test_chart_validation.py",
+      "new": "tests/ui/fleet/test_chart_ui.py",
+      "tests": [
+        "test_chart_is_visible",
+        "test_charts_remain_visible_after_filter"
+      ]
+    },
+    {
+      "old": "tests/e2e/test_data_invariants.py",
+      "new": "tests/ui/fleet/test_data_invariants_ui.py",
+      "tests": [
+        "test_ui_in_use_not_exceeds_total"
+      ]
+    },
+    {
+      "old": "tests/e2e/test_table_validation.py",
+      "new": "tests/ui/fleet/test_table_ui.py",
+      "tests": [
+        "test_tab_table_row_count_matches_kpi",
+        "test_table_row_click_cross_filters_dashboard"
+      ]
+    },
+    {
+      "old": "tests/sanity/fleet_dashboard/test_db_sanity.py",
+      "new": "tests/unit/test_fleet_golden_integrity.py",
+      "tests": [
+        "test_summary_balances",
+        "test_breakdowns_integrity",
+        "test_vehicle_category_rates",
+        "test_credited_vehicles_ledger"
+      ]
+    },
+    {
+      "old": "tests/sanity/credit_consumption_dashboard/test_data_validation.py",
+      "new": "tests/ui/credit_consumption/test_export_navigation.py",
+      "tests": [
+        "test_export_page_opens"
+      ]
+    }
+  ]
+}

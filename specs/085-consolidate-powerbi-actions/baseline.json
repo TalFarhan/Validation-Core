@@ -1,0 +1,1743 @@
+{
+  "complete": false,
+  "branch": "085-consolidate-powerbi-actions",
+  "commit": "4f3c4d6",
+  "notes": [
+    "Offline tests were run before implementation.",
+    "One live fleet smoke test was run before implementation and passed in about 78 seconds.",
+    "The full live suite was not rerun: the previous full run in result/083-baseline/baseline-0.txt took 8 hours 50 minutes. Remaining live tests are recorded as not run.",
+    "The rescue capabilities suite is collected separately because its conftest.py defines pytest_plugins."
+  ],
+  "counts": {
+    "not run": 183,
+    "passed": 291,
+    "failed": 3
+  },
+  "tests": {
+    "tests/e2e/test_chart_drilldown.py::test_unit_expand_control_enabled_or_skip": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_drilldown.py::test_expand_hierarchy_changes_unit_chart_labels": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_drilldown.py::test_tooltip_expand_shows_sub_unit_children": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_drilldown.py::test_unit_drilldown_sub_units_match_db": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_drilldown.py::test_unit_drilldown_children_sum_to_parent": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_drilldown.py::test_unit_drilldown_respects_active_filters": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_drilldown.py::test_drill_up_returns_to_unit_level": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_tooltips.py::test_chart_tooltip_appears_on_hover[source]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_tooltips.py::test_chart_tooltip_appears_on_hover[unit]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_tooltips.py::test_chart_tooltip_appears_on_hover[category]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_tooltips.py::test_chart_tooltip_appears_on_hover[withdrawal]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_tooltips.py::test_chart_tooltip_dismisses_on_leave[source]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_tooltips.py::test_chart_tooltip_dismisses_on_leave[unit]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_tooltips.py::test_chart_tooltip_dismisses_on_leave[category]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_tooltips.py::test_chart_tooltip_dismisses_on_leave[withdrawal]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_tooltips.py::test_chart_tooltip_segment_matches_db[source]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_tooltips.py::test_chart_tooltip_segment_matches_db[unit]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_tooltips.py::test_chart_tooltip_segment_matches_db[withdrawal]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_tooltips.py::test_chart_tooltip_matches_db_after_filter[source]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_tooltips.py::test_chart_tooltip_matches_db_after_filter[unit]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_tooltips.py::test_chart_tooltip_matches_db_after_filter[withdrawal]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_validation.py::test_chart_is_visible[source]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_validation.py::test_chart_is_visible[unit]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_validation.py::test_chart_is_visible[category]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_validation.py::test_chart_is_visible[withdrawal]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_validation.py::test_chart_labels_match_db[source]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_validation.py::test_chart_labels_match_db[unit]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_validation.py::test_source_chart_db_distinct_count": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_validation.py::test_unit_chart_db_distinct_count": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_validation.py::test_category_chart_db_distinct_count": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_validation.py::test_withdrawal_chart_db_distinct_count": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_validation.py::test_charts_remain_visible_after_filter": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_validation.py::test_chart_labels_match_db_after_filter[source]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_chart_validation.py::test_chart_labels_match_db_after_filter[unit]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_data_invariants.py::test_db_in_use_not_exceeds_total": {
+      "status": "not run"
+    },
+    "tests/e2e/test_data_invariants.py::test_ui_in_use_not_exceeds_total": {
+      "status": "not run"
+    },
+    "tests/e2e/test_data_invariants.py::test_db_withdrawn_comes_from_fact_table": {
+      "status": "not run"
+    },
+    "tests/e2e/test_data_invariants.py::test_db_allocated_comes_from_fact_table": {
+      "status": "not run"
+    },
+    "tests/e2e/test_data_invariants.py::test_db_source_breakdown_sums_to_in_use": {
+      "status": "not run"
+    },
+    "tests/e2e/test_data_invariants.py::test_db_unit_breakdown_sums_to_in_use": {
+      "status": "not run"
+    },
+    "tests/e2e/test_data_invariants.py::test_db_category_breakdown_sums_to_total": {
+      "status": "not run"
+    },
+    "tests/e2e/test_data_invariants.py::test_db_withdrawal_reason_breakdown_sums_to_withdrawn": {
+      "status": "not run"
+    },
+    "tests/e2e/test_edge_cases.py::test_zero_count_filter_shows_zero_kpi": {
+      "status": "not run"
+    },
+    "tests/e2e/test_edge_cases.py::test_clear_filters_restores_db_baseline": {
+      "status": "not run"
+    },
+    "tests/e2e/test_edge_cases.py::test_allocated_kpi_matches_fact_vehicle_flow": {
+      "status": "not run"
+    },
+    "tests/e2e/test_edge_cases.py::test_withdrawn_kpi_matches_fact_signing_return": {
+      "status": "not run"
+    },
+    "tests/e2e/test_edge_cases.py::test_page_refresh_restores_baseline_kpis": {
+      "status": "not run"
+    },
+    "tests/e2e/test_edge_cases.py::test_extreme_filter_narrows_all_kpis": {
+      "status": "not run"
+    },
+    "tests/e2e/test_filter_matrix.py::test_single_filter_all_kpis_match_db[{'district': 'dan'}]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_filter_matrix.py::test_single_filter_all_kpis_match_db[{'district': 'south'}]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_filter_matrix.py::test_single_filter_all_kpis_match_db[{'district': 'north'}]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_filter_matrix.py::test_single_filter_all_kpis_match_db[{'category': 'truck'}]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_filter_matrix.py::test_single_filter_all_kpis_match_db[{'source': 'organic'}]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_filter_matrix.py::test_single_filter_all_kpis_match_db[{'source': 'transport_center'}]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_filter_matrix.py::test_combined_filter_all_kpis_match_db[{'district': 'dan', 'category': 'truck'}]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_filter_matrix.py::test_combined_filter_all_kpis_match_db[{'district': 'dan', 'source': 'organic'}]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_filter_matrix.py::test_combined_filter_all_kpis_match_db[{'district': 'south', 'sub_unit': 'south'}]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_filter_matrix.py::test_combined_filter_all_kpis_match_db[{'district': 'north', 'category': 'truck', 'source': 'transport_center'}]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_filter_matrix.py::test_north_truck_transport_center_matches_db[total]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_filter_matrix.py::test_north_truck_transport_center_matches_db[in_use]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_filter_matrix.py::test_north_truck_transport_center_matches_db[withdrawn]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_filter_matrix.py::test_north_truck_transport_center_matches_db[allocated]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_filter_matrix.py::test_south_sub_unit_matches_db": {
+      "status": "not run"
+    },
+    "tests/e2e/test_kpi_validation.py::test_dashboard_kpi_baseline_matches_db": {
+      "status": "not run"
+    },
+    "tests/e2e/test_kpi_validation.py::test_district_kpi_matches_db[total-dan]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_kpi_validation.py::test_district_kpi_matches_db[total-south]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_kpi_validation.py::test_district_kpi_matches_db[total-north]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_kpi_validation.py::test_district_kpi_matches_db[in_use-dan]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_kpi_validation.py::test_district_kpi_matches_db[in_use-south]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_kpi_validation.py::test_district_kpi_matches_db[in_use-north]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_kpi_validation.py::test_district_kpi_matches_db[withdrawn-dan]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_kpi_validation.py::test_district_kpi_matches_db[withdrawn-south]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_kpi_validation.py::test_district_kpi_matches_db[withdrawn-north]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_kpi_validation.py::test_district_kpi_matches_db[allocated-dan]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_kpi_validation.py::test_district_kpi_matches_db[allocated-south]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_kpi_validation.py::test_district_kpi_matches_db[allocated-north]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_kpi_validation.py::test_filtered_kpis_match_db_get_dashboard_kpis[total]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_kpi_validation.py::test_filtered_kpis_match_db_get_dashboard_kpis[in_use]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_kpi_validation.py::test_filtered_kpis_match_db_get_dashboard_kpis[withdrawn]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_kpi_validation.py::test_filtered_kpis_match_db_get_dashboard_kpis[allocated]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_table_validation.py::test_tab_kpi_matches_db[all]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_table_validation.py::test_tab_kpi_matches_db[in_use]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_table_validation.py::test_tab_kpi_matches_db[allocated]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_table_validation.py::test_tab_kpi_matches_db[withdrawn]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_table_validation.py::test_tab_table_row_count_matches_kpi[all]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_table_validation.py::test_tab_table_row_count_matches_kpi[in_use]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_table_validation.py::test_tab_table_row_count_matches_kpi[allocated]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_table_validation.py::test_tab_table_row_count_matches_kpi[withdrawn]": {
+      "status": "not run"
+    },
+    "tests/e2e/test_table_validation.py::test_vehicle_search_matches_db": {
+      "status": "not run"
+    },
+    "tests/e2e/test_table_validation.py::test_filtered_tab_count_matches_db": {
+      "status": "not run"
+    },
+    "tests/e2e/test_table_validation.py::test_table_row_click_cross_filters_dashboard": {
+      "status": "not run"
+    },
+    "tests/helpers/sanity_yaml/test_engine.py::test_null_leaf_is_skipped": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/helpers/sanity_yaml/test_engine.py::test_zero_does_not_match_one": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/helpers/sanity_yaml/test_engine.py::test_empty_string_does_not_match_text": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/helpers/sanity_yaml/test_engine.py::test_presence_token_accepts_text_and_rejects_blanks": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/helpers/sanity_yaml/test_engine.py::test_integers_percents_and_quotes_fold": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/helpers/sanity_yaml/test_engine.py::test_legend_membership_ignores_extras": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/helpers/sanity_yaml/test_engine.py::test_representation_one_is_not_one_hundred_percent": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/helpers/sanity_yaml/test_engine.py::test_composed_path_and_summary_override": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/helpers/sanity_yaml/test_engine.py::test_missing_section_names_the_anchor": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/sanity/alerts_analysis_dashboard/test_data_validation.py::test_global_metrics_match_db": {
+      "status": "not run"
+    },
+    "tests/sanity/alerts_analysis_dashboard/test_data_validation.py::test_filtered_population_matches_db": {
+      "status": "not run"
+    },
+    "tests/sanity/alerts_analysis_dashboard/test_data_validation.py::test_alerted_population_by_settlement_matches_db": {
+      "status": "not run"
+    },
+    "tests/sanity/alerts_analysis_dashboard/test_data_validation.py::test_hierarchy_mahoz_sum_matches_db": {
+      "status": "not run"
+    },
+    "tests/sanity/alerts_analysis_dashboard/test_data_validation.py::test_hierarchy_mahoz_daily_avg_matches_db": {
+      "status": "not run"
+    },
+    "tests/sanity/alerts_analysis_dashboard/test_data_validation.py::test_alerts_by_date_matches_db": {
+      "status": "not run"
+    },
+    "tests/sanity/alerts_analysis_dashboard/test_data_validation.py::test_alerts_by_hour_sum_matches_db": {
+      "status": "not run"
+    },
+    "tests/sanity/alerts_analysis_dashboard/test_data_validation.py::test_alerts_by_hour_daily_avg_matches_db": {
+      "status": "not run"
+    },
+    "tests/sanity/alerts_analysis_dashboard/test_data_validation.py::test_hierarchy_nafa_matches_db": {
+      "status": "not run"
+    },
+    "tests/sanity/alerts_analysis_dashboard/test_data_validation.py::test_hierarchy_rashut_matches_db": {
+      "status": "not run"
+    },
+    "tests/sanity/alerts_analysis_dashboard/test_data_validation.py::test_hierarchy_yeshuv_matches_db": {
+      "status": "not run"
+    },
+    "tests/sanity/alerts_analysis_dashboard/test_data_validation.py::test_hierarchy_nafa_daily_avg_matches_db": {
+      "status": "not run"
+    },
+    "tests/sanity/alerts_analysis_dashboard/test_data_validation.py::test_hierarchy_rashut_daily_avg_matches_db": {
+      "status": "not run"
+    },
+    "tests/sanity/alerts_analysis_dashboard/test_data_validation.py::test_hierarchy_yeshuv_daily_avg_matches_db": {
+      "status": "not run"
+    },
+    "tests/sanity/authorities_status_dashboard/test_screen1_sanity.py::test_authorities_screen1_matches_golden": {
+      "status": "not run"
+    },
+    "tests/sanity/authorities_status_dashboard/test_screen2_sanity.py::test_authorities_screen2_matches_golden": {
+      "status": "not run"
+    },
+    "tests/sanity/authorities_status_dashboard/test_screen3_sanity.py::test_authorities_screen3_matches_golden": {
+      "status": "not run"
+    },
+    "tests/sanity/authorities_status_dashboard/test_screen4_sanity.py::test_authorities_screen4_matches_golden": {
+      "status": "not run"
+    },
+    "tests/sanity/authorities_status_dashboard/test_screen5_sanity.py::test_authorities_screen5_matches_golden": {
+      "status": "not run"
+    },
+    "tests/sanity/authorities_status_dashboard/test_screen6_sanity.py::test_authorities_screen6_matches_golden": {
+      "status": "not run"
+    },
+    "tests/sanity/authorities_status_dashboard/test_screen7_sanity.py::test_authorities_screen7_matches_golden": {
+      "status": "not run"
+    },
+    "tests/sanity/credit_consumption_dashboard/test_data_validation.py::test_export_page_opens": {
+      "status": "not run"
+    },
+    "tests/sanity/credit_consumption_dashboard/test_data_validation.py::test_kpi_metrics_match_golden": {
+      "status": "not run"
+    },
+    "tests/sanity/credit_consumption_dashboard/test_data_validation.py::test_daily_trends_match_golden": {
+      "status": "not run"
+    },
+    "tests/sanity/credit_consumption_dashboard/test_data_validation.py::test_expenses_by_authority_match_golden": {
+      "status": "not run"
+    },
+    "tests/sanity/credit_consumption_dashboard/test_data_validation.py::test_daily_alerts_match_golden": {
+      "status": "not run"
+    },
+    "tests/sanity/credit_consumption_dashboard/test_data_validation.py::test_export_table_match_golden": {
+      "status": "not run"
+    },
+    "tests/sanity/fleet_dashboard/test_db_sanity.py::test_summary_balances": {
+      "status": "not run"
+    },
+    "tests/sanity/fleet_dashboard/test_db_sanity.py::test_breakdowns_integrity": {
+      "status": "not run"
+    },
+    "tests/sanity/fleet_dashboard/test_db_sanity.py::test_vehicle_category_rates": {
+      "status": "not run"
+    },
+    "tests/sanity/fleet_dashboard/test_db_sanity.py::test_credited_vehicles_ledger": {
+      "status": "not run"
+    },
+    "tests/sanity/fleet_dashboard/test_db_sanity.py::test_ui_summary_kpis_match_golden": {
+      "status": "not run"
+    },
+    "tests/sanity/fleet_dashboard/test_db_sanity.py::test_ui_unit_breakdown_matches_golden": {
+      "status": "not run"
+    },
+    "tests/sanity/fleet_dashboard/test_db_sanity.py::test_ui_pull_source_matches_golden": {
+      "status": "not run"
+    },
+    "tests/sanity/fleet_dashboard/test_db_sanity.py::test_ui_credit_reasons_match_golden": {
+      "status": "not run"
+    },
+    "tests/sanity/fleet_dashboard/test_db_sanity.py::test_ui_category_actuals_match_golden": {
+      "status": "not run"
+    },
+    "tests/sanity/fleet_dashboard/test_db_sanity.py::test_ui_credited_ledger_rows": {
+      "status": "not run"
+    },
+    "tests/sanity/hosen_status_dashboard/test_screen1_sanity.py::test_hosen_screen1_matches_golden": {
+      "status": "not run"
+    },
+    "tests/sanity/hosen_status_dashboard/test_screen2_sanity.py::test_hosen_screen2_matches_golden": {
+      "status": "not run"
+    },
+    "tests/sanity/hosen_status_dashboard/test_screen3_sanity.py::test_hosen_screen3_matches_golden": {
+      "status": "not run"
+    },
+    "tests/sanity/hosen_status_dashboard/test_screen4_sanity.py::test_hosen_screen4_matches_golden": {
+      "status": "not run"
+    },
+    "tests/sanity/marsal_dashboard/test_dashboard_sanity.py::test_marsal_dashboard_matches_golden": {
+      "status": "not run"
+    },
+    "tests/sanity/public_inquiries_dashboard/test_data_validation.py::test_hasbara_screen1_filters_match_golden": {
+      "status": "not run"
+    },
+    "tests/sanity/public_inquiries_dashboard/test_data_validation.py::test_hasbara_screen2_filters_match_golden": {
+      "status": "not run"
+    },
+    "tests/sanity/public_inquiries_dashboard/test_data_validation.py::test_hasbara_screen3_filters_match_golden": {
+      "status": "not run"
+    },
+    "tests/sanity/public_inquiries_dashboard/test_data_validation.py::test_hasbara_screen4_filters_match_golden": {
+      "status": "not run"
+    },
+    "tests/sanity/public_inquiries_dashboard/test_data_validation.py::test_hasbara_screen1_kpi_match_golden": {
+      "status": "not run"
+    },
+    "tests/sanity/public_inquiries_dashboard/test_data_validation.py::test_hasbara_screen1_charts_match_golden": {
+      "status": "not run"
+    },
+    "tests/sanity/public_inquiries_dashboard/test_data_validation.py::test_hasbara_screen2_investigation_rows_match_golden": {
+      "status": "not run"
+    },
+    "tests/sanity/public_inquiries_dashboard/test_data_validation.py::test_hasbara_screen3_surveys_match_golden": {
+      "status": "not run"
+    },
+    "tests/sanity/public_inquiries_dashboard/test_data_validation.py::test_hasbara_screen3_distributions_match_golden": {
+      "status": "not run"
+    },
+    "tests/sanity/public_inquiries_dashboard/test_data_validation.py::test_hasbara_screen4_feedback_rows_match_golden": {
+      "status": "not run"
+    },
+    "tests/sanity/status_picture_dashboard/test_status_picture_validation.py::test_screen_1_global_metrics": {
+      "status": "not run"
+    },
+    "tests/sanity/status_picture_dashboard/test_status_picture_validation.py::test_screen_1_filtered_metrics": {
+      "status": "not run"
+    },
+    "tests/sanity/status_picture_dashboard/test_status_picture_validation.py::test_screen_1_alerts_by_category": {
+      "status": "not run"
+    },
+    "tests/sanity/status_picture_dashboard/test_status_picture_validation.py::test_screen_1_top_settlements": {
+      "status": "not run"
+    },
+    "tests/sanity/test_portal_navigation.py::test_portal_login_and_shell_navigation": {
+      "status": "not run"
+    },
+    "tests/sanity/test_portal_navigation.py::test_all_dashboards_load_from_catalog": {
+      "status": "not run"
+    },
+    "tests/ui/alerts_analysis_dashboard/test_dashboard_smoke.py::test_dashboard_updated_within_24_hours": {
+      "status": "not run"
+    },
+    "tests/ui/alerts_analysis_dashboard/test_db_parity.py::test_alerts_db_parity_last_30_days": {
+      "status": "not run"
+    },
+    "tests/ui/alerts_analysis_dashboard/test_population_invariants.py::test_population_suite_opens_second_page": {
+      "status": "not run"
+    },
+    "tests/ui/alerts_analysis_dashboard/test_population_invariants.py::test_clear_restores_population_snapshot": {
+      "status": "not run"
+    },
+    "tests/ui/alerts_analysis_dashboard/test_population_invariants.py::test_day_plus_night_equals_untoggled_sum": {
+      "status": "not run"
+    },
+    "tests/ui/alerts_analysis_dashboard/test_population_invariants.py::test_hour_date_and_district_sums_match": {
+      "status": "not run"
+    },
+    "tests/ui/alerts_analysis_dashboard/test_population_invariants.py::test_population_cards_within_total": {
+      "status": "not run"
+    },
+    "tests/ui/alerts_analysis_dashboard/test_population_invariants.py::test_settlement_series_match_legend": {
+      "status": "not run"
+    },
+    "tests/ui/authorities_status_dashboard/test_dashboard_smoke.py::test_dashboard_updated_within_24_hours": {
+      "status": "not run"
+    },
+    "tests/ui/credit_consumption_dashboard/test_dashboard_smoke.py::test_dashboard_updated_within_24_hours": {
+      "status": "not run"
+    },
+    "tests/ui/fleet_dashboard/test_dashboard_filters.py::test_basic_district_and_category_filtering": {
+      "status": "not run"
+    },
+    "tests/ui/fleet_dashboard/test_dashboard_filters.py::test_cross_category_filter_aggregation": {
+      "status": "not run"
+    },
+    "tests/ui/fleet_dashboard/test_dashboard_filters.py::test_cascading_dropdown_dependency": {
+      "status": "not run"
+    },
+    "tests/ui/fleet_dashboard/test_dashboard_filters.py::test_clear_filter_functionality_restoration": {
+      "status": "not run"
+    },
+    "tests/ui/fleet_dashboard/test_dashboard_filters.py::test_tab_navigation_functionality": {
+      "status": "not run"
+    },
+    "tests/ui/fleet_dashboard/test_dashboard_smoke.py::test_dashboard_loads_within_sla": {
+      "status": "passed",
+      "source": "result/085-live-probe.xml"
+    },
+    "tests/ui/fleet_dashboard/test_dashboard_smoke.py::test_dashboard_loads_all_kpi_cards": {
+      "status": "not run"
+    },
+    "tests/ui/fleet_dashboard/test_dashboard_smoke.py::test_iframe_and_filters_visible": {
+      "status": "not run"
+    },
+    "tests/ui/fleet_dashboard/test_dashboard_smoke.py::test_all_charts_visible_on_load": {
+      "status": "not run"
+    },
+    "tests/ui/fleet_dashboard/test_dashboard_smoke.py::test_vehicle_table_visible_on_load": {
+      "status": "not run"
+    },
+    "tests/ui/fleet_dashboard/test_dashboard_smoke.py::test_dashboard_updated_within_24_hours": {
+      "status": "not run"
+    },
+    "tests/ui/hosen_status_dashboard/test_dashboard_smoke.py::test_dashboard_updated_within_24_hours": {
+      "status": "not run"
+    },
+    "tests/ui/life_saving_guidelines_dashboard/test_dashboard_smoke.py::test_dashboard_updated_within_24_hours": {
+      "status": "not run"
+    },
+    "tests/ui/marsal_dashboard/test_dashboard_smoke.py::test_dashboard_updated_within_24_hours": {
+      "status": "not run"
+    },
+    "tests/ui/mass_events_dashboard/test_dashboard_smoke.py::test_dashboard_updated_within_24_hours": {
+      "status": "not run"
+    },
+    "tests/ui/maya_system_dashboard/test_dashboard_smoke.py::test_dashboard_updated_within_24_hours": {
+      "status": "not run"
+    },
+    "tests/ui/power_outages_dashboard/test_dashboard_smoke.py::test_dashboard_updated_within_24_hours": {
+      "status": "not run"
+    },
+    "tests/ui/public_inquiries_dashboard/test_dashboard_smoke.py::test_dashboard_updated_within_24_hours": {
+      "status": "not run"
+    },
+    "tests/ui/public_shelters_dashboard/test_dashboard_smoke.py::test_dashboard_updated_within_24_hours": {
+      "status": "not run"
+    },
+    "tests/ui/rescue_capabilities_dashboard/test_dashboard_smoke.py::test_dashboard_updated_within_24_hours": {
+      "status": "not run"
+    },
+    "tests/unit/test_chart_shape.py::test_descending_ties_pass_and_count_is_categories": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_chart_shape.py::test_descending_fails_when_a_later_value_is_larger": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_chart_shape.py::test_single_zero_category_passes": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_chart_shape.py::test_none_series_cell_fails_descending_and_stays_absent": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_chart_shape.py::test_two_series_keep_legend_order_and_count_categories_not_bars": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_chart_shape.py::test_empty_chart_is_not_a_sorted_zero": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_unknown_visual_fails_before_query": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_gauge_requires_maximum_sql": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_kpi_rejects_maximum_sql": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_metric_requires_name_and_sql": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_negative_series_index_rejected": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_plain_kpi_still_loads": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_scope_is_forwarded_to_kpi_number": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_blank_scope_is_none[]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_blank_scope_is_none[   ]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_blank_scope_is_none[null]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_gauge_maximum_mismatch_records_passing_value": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_gauge_reports_both_mismatches": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_gauge_zero_matches_zero": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_empty_gauge_fails": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_category_id_is_stringified_and_optional": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_chart_labels_match_and_scope_is_forwarded": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_chart_one_sided_label_fails": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_chart_duplicate_label_fails": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_chart_null_cell_matches_none": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_empty_chart_matches_no_rows": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_empty_chart_fails_when_rows_exist": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_chart_with_categories_fails_on_empty_rows": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_series_index_past_the_row_fails": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_alerts_contract_names_and_category_ids": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_text_compare_only_on_kpi[gauge]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_text_compare_only_on_kpi[chart]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_text_compare_only_on_kpi[map]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_unknown_compare_rejected": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_map_rejects_maximum_sql": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_map_zero_is_present": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_map_with_nothing_is_empty": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_map_placeholder_is_reported_raw": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_map_marks_without_a_number_are_present": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_text_kpi_compares_strings_and_skips_number": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_text_kpi_placeholder_fails": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_remaining_visuals_use_stub_sql": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_alerts_contract_threat_time_buckets": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_alerts_contract_general_time_buckets": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_alerts_contract_static_comparison_chart": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_alerts_stubs_do_not_hide_connection_errors": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_exclude_scopes_skips_matching_metrics": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_population_contract_scope": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_db_parity_engine.py::test_population_page_stubs": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_failure_screenshot.py::test_call_failure_attaches_html_and_screenshot": {
+      "status": "failed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_failure_screenshot.py::test_closed_page_does_not_raise": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_failure_screenshot.py::test_passing_call_does_not_screenshot": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_failure_screenshot.py::test_reportportal_error_does_not_fail_screenshot": {
+      "status": "failed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_gauge_scale.py::test_extract_gauge_scale_shapes[Series 3. \\u05e2\\u05e8\\u05da \\u05de\\u05d9\\u05e0\\u05d9\\u05de\\u05dc\\u05d9 0. \\u05e2\\u05e8\\u05da \\u05de\\u05e7\\u05e1\\u05d9\\u05de\\u05dc\\u05d9 1,337.-3-0-1337-value]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_gauge_scale.py::test_extract_gauge_scale_shapes[Minimum value 0. Maximum value 1,337. 3-3-0-1337-value]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_gauge_scale.py::test_extract_gauge_scale_shapes[0 1,337 3-3-0-1337-value]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_gauge_scale.py::test_extract_gauge_scale_shapes[3 / 10-3-None-10-value]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_gauge_scale.py::test_extract_gauge_scale_shapes[1,234-1234-None-None-value]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_gauge_scale.py::test_extract_gauge_scale_shapes[0-0-None-None-value]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_gauge_scale.py::test_extract_gauge_scale_shapes[-None-None-None-empty]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_gauge_scale.py::test_extract_kpi_value_text_unchanged_for_gauge_and_slash": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_kpi_normalize.py::test_normalize_strips_marks_commas_and_whitespace[1,234-1234]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_kpi_normalize.py::test_normalize_strips_marks_commas_and_whitespace[\\u200f1,234\\u200f-1234]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_kpi_normalize.py::test_normalize_strips_marks_commas_and_whitespace[  12 345 -12345]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_kpi_normalize.py::test_normalize_strips_marks_commas_and_whitespace[1\\xa0234-1234]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_kpi_normalize.py::test_normalize_strips_marks_commas_and_whitespace[\\u202b5,678\\u202c-5678]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_kpi_normalize.py::test_normalize_strips_marks_commas_and_whitespace[42-42]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_kpi_normalize.py::test_normalize_strips_marks_commas_and_whitespace[3.5-3.5]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_kpi_normalize.py::test_normalize_strips_marks_commas_and_whitespace[-]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_kpi_normalize.py::test_extract_pulls_numeric_token_from_group_label[1,234-1,234]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_kpi_normalize.py::test_extract_pulls_numeric_token_from_group_label[\\u05d0\\u05d6\\u05d5\\u05e8\\u05d9 \\u05d4\\u05ea\\u05e8\\u05e2\\u05d4 1,234-1,234]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_kpi_normalize.py::test_extract_pulls_numeric_token_from_group_label[\\u200f5,678\\u200f \\u05d0\\u05d5\\u05db\\u05dc\\u05d5\\u05e1\\u05d9\\u05d9\\u05d4-5,678]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_kpi_normalize.py::test_extract_pulls_numeric_token_from_group_label[Population 1\\xa0234-1\\xa0234]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_kpi_normalize.py::test_extract_pulls_numeric_token_from_group_label[avg 3.5 days-3.5]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_kpi_normalize.py::test_extract_pulls_numeric_token_from_group_label[N/A-N/A]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_kpi_normalize.py::test_extract_pulls_numeric_token_from_group_label[distinct_alerted_areas 3. \\u05e2\\u05e8\\u05da \\u05de\\u05d9\\u05e0\\u05d9\\u05de\\u05dc\\u05d9 0. \\u05e2\\u05e8\\u05da \\u05de\\u05e7\\u05e1\\u05d9\\u05de\\u05dc\\u05d9 1,337.-3]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_kpi_normalize.py::test_extract_pulls_numeric_token_from_group_label[Minimum value 0. Maximum value 1,337. 3-3]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_kpi_normalize.py::test_extract_pulls_numeric_token_from_group_label[0 1,337 3-3]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_kpi_normalize.py::test_extract_then_normalize_is_parseable[\\u05d0\\u05d6\\u05d5\\u05e8\\u05d9 \\u05d4\\u05ea\\u05e8\\u05e2\\u05d4 1,234-1234]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_kpi_normalize.py::test_extract_then_normalize_is_parseable[Population 1\\xa0234-1234]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_kpi_normalize.py::test_extract_then_normalize_is_parseable[avg 3.5 days-3.5]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_kpi_normalize.py::test_extract_then_normalize_is_parseable[distinct_alerted_areas 3. \\u05e2\\u05e8\\u05da \\u05de\\u05d9\\u05e0\\u05d9\\u05de\\u05dc\\u05d9 0. \\u05e2\\u05e8\\u05da \\u05de\\u05e7\\u05e1\\u05d9\\u05de\\u05dc\\u05d9 1,337.-3]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_kpi_normalize.py::test_extract_then_normalize_is_parseable[Minimum value 0. Maximum value 1,337. 3-3]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_kpi_normalize.py::test_extract_then_normalize_is_parseable[0 1,337 3-3]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_load_budget.py::test_load_budget_is_longer_than_the_action_budget": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_retry_preserves_successful_values[None]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_retry_preserves_successful_values[False]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_retry_preserves_successful_values[0]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_retry_preserves_successful_values[]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_retry_preserves_successful_values[value4]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_retry_preserves_successful_values[value5]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_retry_recovers_from_transient_timeout": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_retry_exhaustion_fails_with_context": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_retry_does_not_repeat_parsing_errors": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_retry_propagates_programming_errors": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_retry_stops_when_browser_is_closed": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_retry_records_recovery_failure": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_legacy_retry_behavior": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_virtual_grid_propagates_row_read_failure": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_filter_labels[success]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_filter_labels[empty]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_filter_labels[transient]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_filter_labels[exhausted]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_filter_labels[closed]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_section_visibility[success]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_section_visibility[absent]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_section_visibility[transient]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_section_visibility[exhausted]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_screen1_caller_propagates_section_failure[False]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_screen1_caller_propagates_section_failure[True]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_status_rows_do_not_return_partial_data[success]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_status_rows_do_not_return_partial_data[transient]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_status_rows_do_not_return_partial_data[exhausted]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_optional_spinner[absent]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_optional_spinner[stuck]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_optional_spinner[closed]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_marker_cleanup[False]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_marker_cleanup[True]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_dropdown_cleanup_failure": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_screen2_visual_table_failure[success]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_screen2_visual_table_failure[empty]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_screen2_visual_table_failure[failure]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_screen2_district_grid[success]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_screen2_district_grid[transient]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_screen2_district_grid[exhausted]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_final_grade_does_not_fallback_after_read_failure[read]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_final_grade_does_not_fallback_after_read_failure[timeout]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_extract_table_cleanup[False]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_extract_table_cleanup[True]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_screen3_cells_and_filters[_cell_text]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_screen3_cells_and_filters[_checked_slicer_labels]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_screen3_cleanup": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_remaining_grid_readers[_column_header_labels]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_remaining_grid_readers[_visible_data_grids]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_authorities_remaining_cleanup": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_hosen_initial_visibility": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_hosen_optional_spinner[False]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_hosen_optional_spinner[True]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_hosen_card_cleanup": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_hosen_chart_date_reader": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_hosen_sandbox_text_skips_main_frame[success]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_hosen_sandbox_text_skips_main_frame[transient]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_hosen_sandbox_text_skips_main_frame[exhausted]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_hosen_chart_cleanup": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_fleet_tooltip_visibility": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_fleet_reset_cleanup": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_fleet_tooltip_validation_propagates_failures[title]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_fleet_tooltip_validation_propagates_failures[tooltip]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_fleet_hierarchy_control_label": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_fleet_drilldown_failure_does_not_skip[read]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_fleet_drilldown_failure_does_not_skip[timeout]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_fleet_dismiss_tooltip_cleanup": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_credit_period_reader": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_credit_optional_info_overlay[absent]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_credit_optional_info_overlay[closed]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_credit_optional_info_overlay[stuck]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_credit_optional_info_overlay[unreadable]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_credit_table_cleanup": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_marsal_logo_reader": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_marsal_date_and_filter_failures": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_marsal_optional_spinner[False]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_marsal_optional_spinner[True]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_portal_landing_control_reader": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_portal_popup_cleanup": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_portal_environment_options": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_portal_dashboard_loading": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_portal_archive_navigation": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_public_inquiries_chart_titles": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_public_inquiries_grid_propagates_table_failure": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_public_inquiries_table_cleanup[False]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_public_inquiries_table_cleanup[True]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_rescue_filter_and_graph_readers": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_rescue_filter_preserves_cause": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_rescue_optional_spinners[absent]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_rescue_optional_spinners[hidden]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_rescue_optional_spinners[stuck]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_rescue_optional_spinners[closed]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_secondary_auth_gate_reader": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_secondary_auth_optional_screens": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_secondary_auth_confirmation_failure": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_secondary_auth_cleanup": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_status_picture_category_reader": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_status_picture_ranking_reader": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_status_picture_gauge_reader": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_status_picture_callers_fail_on_missing_data[card]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_status_picture_callers_fail_on_missing_data[category]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_status_picture_callers_fail_on_missing_data[ranking]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_shared_component_readers[chart-True]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_shared_component_readers[chart-False]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_shared_component_readers[slicer-True]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_shared_component_readers[slicer-False]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_shared_component_readers[visual-True]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_shared_component_readers[visual-False]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_shared_component_readers[table-True]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_shared_component_readers[table-False]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_shared_visual_absent_title": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_shared_visual_table_cleanup[False]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_shared_visual_table_cleanup[True]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_shared_portal_login_reader": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_shared_portal_empty_catalog": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_shared_browser_preserves_microsoft_popup": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_shared_browser_unknown_tab_fails": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_shared_browser_cleanup": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_shared_browser_closed_auth_popup": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_alerts_population_reader": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_public_inquiries_coordinate_parse_failure": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_db_parity_map_read_failure": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_refresh_caption_reads_html_and_svg[html]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_refresh_caption_reads_html_and_svg[svg]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_refresh_caption_reads_html_and_svg[error]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_refresh_caption_reads_html_and_svg[svg_error]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_rescue_tab_alternative_click[alternative]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_rescue_tab_alternative_click[all_blocked]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_rescue_tab_alternative_click[read_error]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_rescue_tab_alternative_click[closed]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_rescue_graph_reads_multiline_snapshot_label": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_hosen_listbox_detached_frame[detached]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_hosen_listbox_detached_frame[detaches_during_read]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_hosen_listbox_detached_frame[unreadable]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_page_reader_errors.py::test_hosen_listbox_detached_frame[closed]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_population_page.py::test_population_page_module": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_public_inquiries_chart_host.py::test_unreadable_host_is_skipped": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_public_inquiries_chart_host.py::test_parent_with_message_chart_is_rejected": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_public_inquiries_chart_host.py::test_message_title_is_rejected": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_public_inquiries_chart_host.py::test_platform_title_is_accepted": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_public_inquiries_chart_host.py::test_geometric_host_without_a_title_is_accepted": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_public_inquiries_chart_host.py::test_body_with_platform_title_is_accepted": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_public_inquiries_chart_host.py::test_whitespace_in_the_title_still_matches": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_public_inquiries_grid_binding.py::test_store_keeps_sentinel_and_treats_nbsp_as_blank": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_public_inquiries_grid_binding.py::test_nbsp_and_entity_stay_in_agent_column": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_public_inquiries_grid_binding.py::test_missing_middle_cell_does_not_shift_columns": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_public_inquiries_grid_binding.py::test_shared_chat_id_and_reused_aria_stay_separate_rows": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_public_inquiries_grid_binding.py::test_later_pass_fills_unseen_column_and_keeps_locked_empty": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_public_inquiries_grid_binding.py::test_repeated_feedback_request_id_stays_two_rows": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_public_inquiries_grid_binding.py::test_column_attribute_priority_beats_sibling_position": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_public_inquiries_grid_wait.py::test_painted_cell_returns_on_first_evaluate": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_public_inquiries_grid_wait.py::test_empty_budget_does_not_sleep": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_public_inquiries_grid_wait.py::test_replaced_node_is_evaluated_again": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_public_inquiries_grid_wait.py::test_source_evaluates_the_locator": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_report_descriptions.py::test_every_test_docstring_has_four_sections": {
+      "status": "failed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_run_report_timing.py::test_csv_includes_start_end_and_duration": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_run_report_timing.py::test_timing_summary_includes_duration": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_scope_host.py::test_blank_scope_returns_the_frame": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_scope_host.py::test_named_group_wins_and_skips_the_canvas": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_scope_host.py::test_unnamed_text_uses_the_visible_canvas": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_scope_host.py::test_text_only_group_uses_the_visible_canvas": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_scope_host.py::test_unresolved_scope_uses_the_visible_canvas": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_scope_host.py::test_visual_module_has_no_hebrew": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_validation_step.py::test_validation_step_records_in_progress_row": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_validation_step.py::test_validation_step_marks_assertion_and_reraises": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_validation_step.py::test_validation_step_skip_is_not_a_failure": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_validation_step.py::test_validation_step_without_report_yields": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_verify_freshness_stdout.py::test_verify_freshness_prints_extracted_date_to_stdout": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_visual_state.py::test_classify_presence[numbers0-0-value]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_visual_state.py::test_classify_presence[numbers1-2-value]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_visual_state.py::test_classify_presence[numbers2-0-empty]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_visual_state.py::test_classify_presence[numbers3-0-empty]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_visual_state.py::test_classify_presence[numbers4-3-value]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_visual_state.py::test_classify_presence[numbers5-2-value]": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_visual_state.py::test_none_cell_is_not_rewritten_to_zero": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_visual_table_bounds.py::test_inset_plot_is_inside_the_host": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_visual_table_bounds.py::test_plot_below_the_host_is_outside": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_visual_table_bounds.py::test_zero_width_box_is_outside": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_visual_table_bounds.py::test_edge_aligned_plot_is_inside_with_slack": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_visual_table_bounds.py::test_failure_text_names_the_step_and_the_target": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_visual_table_hit.py::test_clear_point_is_a_click": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_visual_table_hit.py::test_in_bounds_tooltip_overlay_is_an_overlay": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_visual_table_hit.py::test_tooltip_overlay_inside_the_target_is_an_overlay": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_visual_table_hit.py::test_clear_catcher_inside_the_target_is_an_overlay": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_visual_table_hit.py::test_chart_mark_is_rejected": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_visual_table_hit.py::test_outside_hit_is_rejected": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_visual_table_hit.py::test_empty_probe_is_rejected": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_visual_table_hit.py::test_other_cover_is_rejected": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_visual_table_rows.py::test_text_cell_and_integer_cell": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_visual_table_rows.py::test_zero_is_a_value": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_visual_table_rows.py::test_thousands_separators_and_bidi_marks_are_stripped": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_visual_table_rows.py::test_skip_label_drops_total_rows": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_visual_table_rows.py::test_pie_cell_keeps_the_name_and_the_leading_count": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_visual_table_rows.py::test_doubled_power_bi_label_collapses": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_visual_table_rows.py::test_first_value_wins_for_a_repeated_label": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_visual_table_rows.py::test_percent_only_cell_is_not_the_count": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_visual_table_rows.py::test_row_without_an_integer_is_omitted": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/unit/test_visual_table_rows.py::test_empty_rows_return_an_empty_mapping": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    },
+    "tests/sanity/rescue_capabilities_dashboard/test_screen_sanity.py::test_rescue_screen_matches_golden[screen_1_national_status-summary_cards]": {
+      "status": "not run"
+    },
+    "tests/sanity/rescue_capabilities_dashboard/test_screen_sanity.py::test_rescue_screen_matches_golden[screen_1_national_status-tabs-saar]": {
+      "status": "not run"
+    },
+    "tests/sanity/rescue_capabilities_dashboard/test_screen_sanity.py::test_rescue_screen_matches_golden[screen_1_national_status-tabs-mihaletz_02]": {
+      "status": "not run"
+    },
+    "tests/sanity/rescue_capabilities_dashboard/test_screen_sanity.py::test_rescue_screen_matches_golden[screen_1_national_status-graph_1_2026]": {
+      "status": "not run"
+    },
+    "tests/sanity/rescue_capabilities_dashboard/test_screen_sanity.py::test_rescue_screen_matches_golden[screen_1_national_status-graph_2_2027]": {
+      "status": "not run"
+    },
+    "tests/sanity/rescue_capabilities_dashboard/test_yaml_schema.py::test_rescue_yaml_schema": {
+      "status": "passed",
+      "source": "result/085-baseline-offline.xml"
+    }
+  }
+}

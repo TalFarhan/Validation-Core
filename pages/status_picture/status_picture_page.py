@@ -13,8 +13,13 @@ import time
 from playwright.sync_api import Locator, Page, expect
 
 from core.components.chart import Chart
-from core.components.kpi import KPI, extract_gauge_scale
+from core.components.kpi import KPI
 from pages.alerts_analysis.page import AlertsAnalysisPage
+from playwright.sync_api import Error as PlaywrightError
+from core.errors import LoadTimeoutError, ReadError, redact_read_error
+from core.components.input import InputOptions, fill_input, find_input
+from core.components.visual import VISUAL_OR_GROUP_ANCESTOR, VisualContainerOptions, find_visual_container
+from core.components.kpi import KPIReadOptions
 
 _SVG_MARKS = "svg rect, svg path, svg circle"
 _INTEGER_TEXT = re.compile(r"^(?:\d{1,3}(?:[,\u00a0\u202f ]\d{3})+|\d+)$")
@@ -101,7 +106,7 @@ class StatusPicturePage(AlertsAnalysisPage):
         page.set_default_navigation_timeout(self.timeout)
         page.set_default_timeout(self.timeout)
         self._kpi = KPI(page=page, frame=self.dashboard, timeout_ms=self.timeout)
-        self._chart = Chart(page=page, frame=self.dashboard, timeout_ms=self.timeout)
+        self._chart = Chart(page=page, frame=self.dashboard, timeout_ms=self.timeout, retry_page=self)
 
     def _report_ready_locator(self) -> Locator:
         # Consistently visible Screen 1 element: the warning-zones gauge card
@@ -156,8 +161,10 @@ class StatusPicturePage(AlertsAnalysisPage):
         try:
             # Reuse the generic slicer. A missing option is surfaced below.
             self._slicer.select("date_range", name)
-        except Exception as exc:
-            raise AssertionError(
+        except (PlaywrightError, AssertionError, ValueError, TypeError, KeyError) as exc:
+            if isinstance(exc, (ReadError, LoadTimeoutError)):
+                raise
+            raise ReadError(
                 f"Operation {name!r} is not a selectable option on this page"
             ) from exc
         self._wait_until_gauge_changes(before)
@@ -185,10 +192,11 @@ class StatusPicturePage(AlertsAnalysisPage):
         means those cards could not be read.
         """
         buttons = self._report_frame().get_by_role("button", name=self.RANGE_TOTAL)
-        try:
-            count = buttons.count()
-        except Exception:
-            return {}
+        count = self.retry_with_backoff(
+            lambda _retry_step: (buttons.count()),
+            description='StatusPicturePage.read_alerts_by_category: read for buttons',
+            retry_on=(PlaywrightError,),
+        )
         order = (
             "category_10_terrorists",
             "category_2_aircraft",
@@ -250,8 +258,8 @@ class StatusPicturePage(AlertsAnalysisPage):
         container = self._ranking_group()
         if container is None:
             return {}
-        try:
-            raw_lines = container.evaluate(
+        raw_lines = self.retry_with_backoff(
+            lambda _retry_step: (container.evaluate(
                 """el => {
                     const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
                     const found = [];
@@ -262,9 +270,10 @@ class StatusPicturePage(AlertsAnalysisPage):
                     }
                     return found;
                 }"""
-            )
-        except Exception:
-            return {}
+            )),
+            description='StatusPicturePage._ranking_from_text: read for container',
+            retry_on=(PlaywrightError,),
+        )
         lines: list[str] = []
         for item in raw_lines or []:
             raw = _plain_cell(str(item))
@@ -295,10 +304,11 @@ class StatusPicturePage(AlertsAnalysisPage):
                 continue
             if names:
                 values.extend(_value_tokens(line))
-        try:
-            blob = container.text_content(timeout=2000) or ""
-        except Exception:
-            blob = ""
+        blob = self.retry_with_backoff(
+            lambda _retry_step: (container.text_content(timeout=2000) or ""),
+            description='StatusPicturePage._ranking_from_text: read for container',
+            retry_on=(PlaywrightError,),
+        )
         paired = self._pairs_from_blob(blob)
         if len(paired) >= len(names) and paired:
             return paired
@@ -310,10 +320,11 @@ class StatusPicturePage(AlertsAnalysisPage):
         """Longest ranking chart. The day chart is left out."""
         frame = self._report_frame()
         groups = frame.get_by_role("group", name=self.RANKING_TITLE)
-        try:
-            count = min(groups.count(), 8)
-        except Exception:
-            return None
+        count = self.retry_with_backoff(
+            lambda _retry_step: (min(groups.count(), 8)),
+            description='StatusPicturePage._ranking_group: read for groups',
+            retry_on=(PlaywrightError,),
+        )
         container = None
         best_length = -1
         for index in range(count):
@@ -321,10 +332,11 @@ class StatusPicturePage(AlertsAnalysisPage):
             label = group.get_attribute("aria-label") or ""
             if self._OTHER_RANKING_PHRASE in label or self.RANKING_TITLE not in label:
                 continue
-            try:
-                text = group.text_content(timeout=2000) or ""
-            except Exception:
-                continue
+            text = self.retry_with_backoff(
+                lambda _retry_step: (group.text_content(timeout=2000) or ""),
+                description='StatusPicturePage._ranking_group: read for group',
+                retry_on=(PlaywrightError,),
+            )
             if self._OTHER_RANKING_PHRASE in text:
                 continue
             if len(text) > best_length:
@@ -341,21 +353,25 @@ class StatusPicturePage(AlertsAnalysisPage):
         container = self._ranking_group()
         if container is None:
             return False
-        try:
-            before = container.text_content(timeout=2000) or ""
-        except Exception:
-            return False
+        before = self.retry_with_backoff(
+            lambda _retry_step: (container.text_content(timeout=2000) or ""),
+            description='StatusPicturePage._scroll_ranking: read for container',
+            retry_on=(PlaywrightError,),
+        )
         try:
             container.scroll_into_view_if_needed(timeout=2000)
             container.hover(timeout=2000)
-        except Exception:
-            pass
+        except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+            if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                raise
+            raise ReadError(f"StatusPicturePage._scroll_ranking: read for _scroll_ranking: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
         self._drag_ranking_thumb(container)
         self.page.wait_for_timeout(250)
-        try:
-            after = container.text_content(timeout=2000) or ""
-        except Exception:
-            return False
+        after = self.retry_with_backoff(
+            lambda _retry_step: (container.text_content(timeout=2000) or ""),
+            description='StatusPicturePage._scroll_ranking: read for container',
+            retry_on=(PlaywrightError,),
+        )
         if after != before:
             return True
         box = container.bounding_box()
@@ -364,16 +380,17 @@ class StatusPicturePage(AlertsAnalysisPage):
         self.page.mouse.move(box["x"] + box["width"] * 0.7, box["y"] + box["height"] * 0.5)
         self.page.mouse.wheel(0, 36)
         self.page.wait_for_timeout(250)
-        try:
-            after = container.text_content(timeout=2000) or ""
-        except Exception:
-            return False
+        after = self.retry_with_backoff(
+            lambda _retry_step: (container.text_content(timeout=2000) or ""),
+            description='StatusPicturePage._scroll_ranking: read for container',
+            retry_on=(PlaywrightError,),
+        )
         return after != before
 
     def _drag_ranking_thumb(self, container: Locator) -> None:
         """Drag the narrow bar at the chart's right edge downward."""
-        try:
-            handle = container.evaluate_handle(
+        handle = self.retry_with_backoff(
+            lambda _retry_step: (container.evaluate_handle(
                 """el => {
                     const box = el.getBoundingClientRect();
                     let best = null;
@@ -390,9 +407,10 @@ class StatusPicturePage(AlertsAnalysisPage):
                     }
                     return best;
                 }"""
-            )
-        except Exception:
-            return
+            )),
+            description=f"StatusPicturePage._drag_ranking_thumb: read for container={redact_read_error(container)}",
+            retry_on=(PlaywrightError,),
+        )
         element = handle.as_element()
         if element is None:
             return
@@ -408,66 +426,67 @@ class StatusPicturePage(AlertsAnalysisPage):
 
     def _value_on_node(self, node: Locator) -> int | None:
         """Integer from the last paragraph, otherwise the node's own text."""
-        try:
+        def _read_attempt_E769(_retry_step):
             paragraphs = node.locator("p")
             if paragraphs.count() > 0:
                 parsed = _whole_number(paragraphs.last.inner_text(timeout=2000) or "")
                 if parsed is not None:
-                    return parsed
-        except Exception:
-            pass
-        try:
-            return _whole_number(node.inner_text(timeout=2000) or "")
-        except Exception:
-            return None
+                    return ("return", (parsed))
+        _read_signal_E769 = self.retry_with_backoff(_read_attempt_E769, description=f"StatusPicturePage._value_on_node: read for node={redact_read_error(node)}", retry_on=(PlaywrightError,))
+        if _read_signal_E769 is not None:
+            return _read_signal_E769[1]
+        return self.retry_with_backoff(
+            lambda _retry_step: (_whole_number(node.inner_text(timeout=2000) or "")),
+            description=f"StatusPicturePage._value_on_node: read for node={redact_read_error(node)}",
+            retry_on=(PlaywrightError,),
+        )
 
     def _range_total_in_scope(self, scope: str, others: tuple[str, ...]) -> int | None:
         """Selected-range card inside one threat section."""
         frame = self._report_frame()
         groups = frame.get_by_role("group", name=scope)
-        try:
-            count = min(groups.count(), 8)
-        except Exception:
-            count = 0
+        count = self.retry_with_backoff(
+            lambda _retry_step: (min(groups.count(), 8)),
+            description=f"StatusPicturePage._range_total_in_scope: read for scope={redact_read_error(scope)}, others={redact_read_error(others)}",
+            retry_on=(PlaywrightError,),
+        )
         for index in range(count):
             group = groups.nth(index)
-            try:
-                text = group.inner_text(timeout=2000) or ""
-            except Exception:
-                continue
+            text = self.retry_with_backoff(
+                lambda _retry_step: (group.inner_text(timeout=2000) or ""),
+                description=f"StatusPicturePage._range_total_in_scope: read for scope={redact_read_error(scope)}, others={redact_read_error(others)}",
+                retry_on=(PlaywrightError,),
+            )
             if scope not in text or self.RANGE_TOTAL not in text:
                 continue
             if any(other in text for other in others):
                 continue
             button = group.get_by_role("button", name=self.RANGE_TOTAL)
-            try:
-                if button.count() > 0:
-                    value = self._value_on_node(button.first)
-                    if value is not None:
-                        return value
-            except Exception:
-                pass
+            if self.retry_with_backoff(lambda _retry_step: (button.count() > 0), description=f"StatusPicturePage._range_total_in_scope: read for scope={redact_read_error(scope)}, others={redact_read_error(others)}", retry_on=(PlaywrightError,)):
+                value = self._value_on_node(button.first)
+                if value is not None:
+                    return value
             try:
                 return int(self._kpi.number(self.RANGE_TOTAL, scope=scope))
-            except Exception:
-                continue
+            except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+                if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                    raise
+                raise ReadError(f"StatusPicturePage._range_total_in_scope: read for scope={redact_read_error(scope)}, others={redact_read_error(others)}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
         container = self._titled_container(scope, None, required=self.RANGE_TOTAL, blocked=others)
         if container is None:
             return None
         button = container.get_by_role("button", name=self.RANGE_TOTAL)
-        try:
-            if button.count() > 0:
-                return self._value_on_node(button.first)
-        except Exception:
-            return None
+        if self.retry_with_backoff(lambda _retry_step: (button.count() > 0), description=f"StatusPicturePage._range_total_in_scope: read for scope={redact_read_error(scope)}, others={redact_read_error(others)}", retry_on=(PlaywrightError,)):
+            return self._value_on_node(button.first)
         return None
 
     def _categories_from_chart(self, title: str) -> dict[str, int]:
         """Category labels from Chart.read when mark labels already name them."""
-        try:
-            reading = self._chart.read(title)
-        except Exception:
-            return {}
+        reading = self.retry_with_backoff(
+            lambda _retry_step: (self._chart.read(title)),
+            description=f"StatusPicturePage._categories_from_chart: read for title={redact_read_error(title)}",
+            retry_on=(PlaywrightError,),
+        )
         if reading.state == "empty":
             return {}
         found: dict[str, int] = {}
@@ -482,10 +501,11 @@ class StatusPicturePage(AlertsAnalysisPage):
 
     def _pair_labels(self, container: Locator, ignored: set[str]) -> dict[str, int]:
         """Pair non-numeric lines with bare integer mark labels, in draw order."""
-        try:
-            raw_text = container.inner_text(timeout=self.timeout) or ""
-        except Exception:
-            return {}
+        raw_text = self.retry_with_backoff(
+            lambda _retry_step: (container.inner_text(timeout=self.timeout) or ""),
+            description=f"StatusPicturePage._pair_labels: read for container={redact_read_error(container)}, ignored={redact_read_error(ignored)}",
+            retry_on=(PlaywrightError,),
+        )
         if self._OTHER_RANKING_PHRASE in raw_text:
             return {}
         names: list[str] = []
@@ -510,17 +530,19 @@ class StatusPicturePage(AlertsAnalysisPage):
         """Accessible names of SVG marks inside one visual."""
         nodes = container.locator(_SVG_MARKS)
         labels: list[str] = []
-        try:
-            count = min(nodes.count(), 40)
-        except Exception:
-            return labels
+        count = self.retry_with_backoff(
+            lambda _retry_step: (min(nodes.count(), 40)),
+            description=f"StatusPicturePage._aria_labels: read for container={redact_read_error(container)}",
+            retry_on=(PlaywrightError,),
+        )
         for index in range(count):
             raw = ""
             for attr in ("aria-label", "title"):
-                try:
-                    value = nodes.nth(index).get_attribute(attr, timeout=500)
-                except Exception:
-                    value = None
+                value = self.retry_with_backoff(
+                    lambda _retry_step: (nodes.nth(index).get_attribute(attr, timeout=500)),
+                    description=f"StatusPicturePage._aria_labels: read for container={redact_read_error(container)}",
+                    retry_on=(PlaywrightError,),
+                )
                 if value:
                     raw = value
                     break
@@ -536,55 +558,35 @@ class StatusPicturePage(AlertsAnalysisPage):
         blocked: tuple[str, ...] = (),
     ) -> Locator | None:
         """Nearest box that holds this title and a number, without a blocked phrase."""
-        frame = self._report_frame()
-        visible = frame.get_by_text(title, exact=True).filter(visible=True)
-        try:
-            if visible.count() == 0:
-                visible = frame.get_by_text(title).filter(visible=True)
-            if visible.count() == 0:
-                return None
-        except Exception:
-            return None
-        title_node = visible.first
-        ancestor = (
-            "ancestor::*[contains(@class,'visualContainer')"
-            " or contains(@class,'visual-container')"
-            " or @role='group']"
+        return find_visual_container(
+            self._report_frame(),
+            title,
+            options=VisualContainerOptions(
+                lookup=("exact", "text_default"),
+                selection="walk",
+                ancestor_paths=("xpath=" + VISUAL_OR_GROUP_ANCESTOR,),
+                max_depth=11,
+                collect_before_checking=True,
+                require_title=True,
+                require_digit=True,
+                required_phrases=(required,) if required else (),
+                blocked_phrases=((blocked_phrase,) if blocked_phrase else ()) + tuple(blocked),
+                retry=True,
+                context=lambda: f"StatusPicturePage._titled_container: read for title={redact_read_error(title)}",
+                missing="none",
+                missing_title="none",
+            ),
+            retry_page=self,
         )
-        nodes = [title_node]
-        for index in range(1, 12):
-            node = title_node.locator(f"xpath={ancestor}[{index}]")
-            try:
-                if node.count() == 0:
-                    break
-            except Exception:
-                break
-            nodes.append(node)
-        for node in nodes:
-            try:
-                text = node.inner_text(timeout=2000) or ""
-            except Exception:
-                continue
-            if title not in text:
-                continue
-            if required and required not in text:
-                continue
-            if blocked_phrase and blocked_phrase in text:
-                continue
-            if any(phrase in text for phrase in blocked):
-                continue
-            if not any(character.isdigit() for character in text):
-                continue
-            return node
-        return None
 
     def _date_fields_visible(self) -> bool:
         """True when this page shows the start-date text field."""
         field = self._report_frame().locator("input[aria-label^='תאריך התחלה']")
-        try:
-            return field.count() > 0 and field.first.is_visible(timeout=500)
-        except Exception:
-            return False
+        return self.retry_with_backoff(
+            lambda _retry_step: (field.count() > 0 and field.first.is_visible(timeout=500)),
+            description='StatusPicturePage._date_fields_visible: read for field.first',
+            retry_on=(PlaywrightError,),
+        )
 
     def _gauge_scale(self, title: str):
         """Current value and maximum from the gauge image for this title."""
@@ -594,16 +596,15 @@ class StatusPicturePage(AlertsAnalysisPage):
         }.get(title)
         if token is None:
             return None
-        image = self._report_frame().locator(f"[aria-label^='{token}']")
-        try:
-            if image.count() == 0:
-                return None
-            raw = image.first.get_attribute("aria-label") or ""
-        except Exception:
-            return None
-        if not raw:
-            return None
-        return extract_gauge_scale(raw)
+        return KPI(self.page, self._report_frame(), timeout_ms=self.timeout).read(
+            token,
+            options=KPIReadOptions(
+                source="gauge",
+                output="gauge",
+                retry_page=self,
+                context=lambda step: f"StatusPicturePage._gauge_scale: read for title={redact_read_error(title)}",
+            ),
+        )
 
     def _gauge_current(self, title: str) -> int | None:
         """Current integer on one gauge. The maximum is not this number."""
@@ -641,16 +642,18 @@ class StatusPicturePage(AlertsAnalysisPage):
         names: list[str] = []
         values: list[int] = []
         ignored = {"אתמול", "היום", "תוויות סידרה", self.RANKING_TITLE}
-        try:
-            count = min(options.count(), 40)
-        except Exception:
-            return {}
+        count = self.retry_with_backoff(
+            lambda _retry_step: (min(options.count(), 40)),
+            description=f"StatusPicturePage._pair_options: read for container={redact_read_error(container)}",
+            retry_on=(PlaywrightError,),
+        )
         for index in range(count):
             node = options.nth(index)
-            try:
-                text = _plain_cell(node.text_content(timeout=500) or "")
-            except Exception:
-                continue
+            text = self.retry_with_backoff(
+                lambda _retry_step: (_plain_cell(node.text_content(timeout=500) or "")),
+                description=f"StatusPicturePage._pair_options: read for container={redact_read_error(container)}",
+                retry_on=(PlaywrightError,),
+            )
             if not text or text in ignored or self._OTHER_RANKING_PHRASE in text:
                 continue
             value = _whole_number(text)
@@ -663,23 +666,25 @@ class StatusPicturePage(AlertsAnalysisPage):
         return {name: values[index] for index, name in enumerate(names)}
 
     def _fill_input(self, label_prefix: str, value: str) -> None:
-        field = self._report_frame().locator(
-            f"input[aria-label^='{label_prefix}']"
-        ).first
+        field = find_input(self._report_frame(), [label_prefix])
         self._commit_field(field, value)
 
     def _dismiss_overlay(self) -> None:
         """Close a date picker or menu whose backdrop would block the next click."""
-        backdrop = self._report_frame().locator(".cdk-overlay-backdrop-showing")
-        if backdrop.count() == 0:
-            return
-        backdrop.first.click()
+        self.dismiss_overlay()
 
     def _commit_field(self, field: Locator, value: str) -> None:
         """Fill one input. A forced click reaches it under a leftover backdrop."""
-        self._dismiss_overlay()
-        expect(field).to_be_visible(timeout=self.timeout)
-        field.click(force=True)
-        field.fill(value)
-        field.press("Enter")
-        self._dismiss_overlay()
+        fill_input(
+            self.page,
+            field,
+            value,
+            options=InputOptions(
+                click="force",
+                require_visible=True,
+                timeout_ms=self.timeout,
+                commit=("Enter",),
+                before=self._dismiss_overlay,
+                after=self._dismiss_overlay,
+            ),
+        )

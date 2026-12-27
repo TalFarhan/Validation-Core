@@ -19,6 +19,12 @@ from core.components.virtual_grid import collect_virtualized_rows
 from core.components.visual import displayed_title_text
 from core.components.visual_table import VisualTable
 from core.portal.page import ReportShell
+from playwright.sync_api import Error as PlaywrightError
+from core.errors import LoadTimeoutError, ReadError, redact_read_error, handle_cleanup_error
+from core.portal.page import OverlayOptions
+from core.components.input import InputOptions, fill_input, find_input
+from core.components.visual import TITLED_VISUAL_CONTAINERS, VISUAL_HOST_ANCESTORS, VisualContainerOptions, find_visual_container
+from core.components.kpi import KPIReadOptions
 
 _BIDI_MARKS = ("\u200f", "\u200e", "\u202a", "\u202b", "\u202c")
 _DATE_RANGE = re.compile(r"(\d{2}/\d{2}/\d{4})\s*-\s*(\d{2}/\d{2}/\d{4})")
@@ -462,8 +468,8 @@ def _content_band(scroll_top: float, row_top: float) -> int:
     """8px band of a row's top inside the scrolled grid."""
     try:
         content_y = float(scroll_top) + float(row_top)
-    except (TypeError, ValueError):
-        content_y = 0.0
+    except (TypeError, ValueError) as read_error:
+        raise ReadError(f'PublicInquiriesPage._content_band: parse failed for grid coordinates: '+type(read_error).__name__+': '+redact_read_error(read_error)) from read_error
     return int(content_y / 8.0 + 0.5)
 
 
@@ -523,8 +529,8 @@ def _header_index_at_x(headers: list[tuple[str, dict]], center_x) -> int | None:
     """Index of the narrowest in-view header whose x-range contains ``center_x``."""
     try:
         x = float(center_x)
-    except (TypeError, ValueError):
-        return None
+    except (TypeError, ValueError) as read_error:
+        raise ReadError(f'PublicInquiriesPage._header_index_at_x: parse failed for grid coordinates: '+type(read_error).__name__+': '+redact_read_error(read_error)) from read_error
     best: int | None = None
     best_width: float | None = None
     for index, (key, header) in enumerate(headers):
@@ -533,8 +539,8 @@ def _header_index_at_x(headers: list[tuple[str, dict]], center_x) -> int | None:
         try:
             left = float(header.get("left"))
             right = float(header.get("right"))
-        except (TypeError, ValueError):
-            continue
+        except (TypeError, ValueError) as read_error:
+            raise ReadError(f'PublicInquiriesPage._header_index_at_x: parse failed for grid coordinates: '+type(read_error).__name__+': '+redact_read_error(read_error)) from read_error
         if right < left:
             left, right = right, left
         if left - 1 <= x <= right + 1:
@@ -579,8 +585,8 @@ def _bind_viewport(payload: dict, state: _RowKeyState) -> list[dict[str, str]]:
         return []
     try:
         scroll_top = float(payload.get("scrollTop") or 0)
-    except (TypeError, ValueError):
-        scroll_top = 0.0
+    except (TypeError, ValueError) as read_error:
+        raise ReadError(f'PublicInquiriesPage._bind_viewport: parse failed for grid coordinates: '+type(read_error).__name__+': '+redact_read_error(read_error)) from read_error
     headers = _prepared_headers(payload)
     found: list[dict[str, str]] = []
     for raw_row in payload.get("rows") or []:
@@ -591,8 +597,8 @@ def _bind_viewport(payload: dict, state: _RowKeyState) -> list[dict[str, str]]:
             continue
         try:
             top = float(raw_row.get("top") or 0)
-        except (TypeError, ValueError):
-            top = 0.0
+        except (TypeError, ValueError) as read_error:
+            raise ReadError(f'PublicInquiriesPage._bind_viewport: parse failed for grid coordinates: '+type(read_error).__name__+': '+redact_read_error(read_error)) from read_error
         row_key = state.row_key(str(raw_row.get("ariaRow") or ""), _content_band(scroll_top, top))
         item: dict[str, str] = {"\x00row": row_key}
         for cell in cells:
@@ -879,13 +885,13 @@ class PublicInquiriesPage(ReportShell):
         self.url = settings.PORTAL_CATALOG_URL
         frame = page.frame_locator("main iframe")
         self._kpi = KPI(page=page, frame=frame, timeout_ms=self.timeout)
-        self._charts = VisualTable(page=page, frame=frame, timeout_ms=self.timeout)
+        self._charts = VisualTable(page=page, frame=frame, timeout_ms=self.timeout, retry_page=self)
         self._slicer = Slicer(
             page=page,
             frame=frame,
             definitions=self._SLICER_DEFINITIONS,
             settle=lambda *_args, **_kwargs: False,
-            timeout_ms=self.timeout,
+            timeout_ms=self.timeout, retry_page=self,
         )
 
     def _report_ready_locator(self):
@@ -928,11 +934,8 @@ class PublicInquiriesPage(ReportShell):
         if not isinstance(phrase, str) or not phrase:
             return False
         locator = self._iframe_phrase_locator(phrase)
-        try:
-            if locator.is_visible(timeout=timeout_ms):
-                return True
-        except Error:
-            pass
+        if self.retry_with_backoff(lambda _retry_step: (locator.is_visible(timeout=timeout_ms)), description=f"PublicInquiriesPage._single_phrase_visible: read for phrase={redact_read_error(phrase)}, timeout_ms={redact_read_error(timeout_ms)}", retry_on=(PlaywrightError,)):
+            return True
         return self._body_contains(phrase)
 
     def visual_is_rendered(self, title: str) -> bool:
@@ -1014,20 +1017,22 @@ class PublicInquiriesPage(ReportShell):
         control = self._slicer_control(slicer_id)
         if control is None:
             return False
-        try:
-            return control.is_visible(timeout=1_500)
-        except Error:
-            return False
+        return self.retry_with_backoff(
+            lambda _retry_step: (control.is_visible(timeout=1_500)),
+            description=f"PublicInquiriesPage.slicer_is_visible: read for slicer_id={redact_read_error(slicer_id)}",
+            retry_on=(PlaywrightError,),
+        )
 
     def read_slicer_text(self, slicer_id: str) -> str:
         """Visible slicer text. Does not open the dropdown or select a value."""
         control = self._slicer_control(slicer_id)
         if control is None:
             return ""
-        try:
-            return _plain(control.inner_text(timeout=self.timeout))
-        except Error:
-            return ""
+        return self.retry_with_backoff(
+            lambda _retry_step: (_plain(control.inner_text(timeout=self.timeout))),
+            description=f"PublicInquiriesPage.read_slicer_text: read for slicer_id={redact_read_error(slicer_id)}",
+            retry_on=(PlaywrightError,),
+        )
 
     def open_screen(self, screen_id: str) -> None:
         """Open one of the four screens and wait until its title and data locator show."""
@@ -1100,10 +1105,11 @@ class PublicInquiriesPage(ReportShell):
             return [self._normalize_feedback_row(row) for row in rows]
         host = self._feedback_table_host()
         painted = False
-        try:
-            painted = bool(host.evaluate(_GRID_PAINT_JS))
-        except (Error, PlaywrightTimeoutError):
-            painted = False
+        painted = self.retry_with_backoff(
+            lambda _retry_step: (bool(host.evaluate(_GRID_PAINT_JS))),
+            description='PublicInquiriesPage.read_feedback_rows: read for host',
+            retry_on=(PlaywrightError,),
+        )
         grid = self._on_canvas_grid(host, self._FEEDBACK_HEADERS)
         state = (
             self._grid_state(grid)
@@ -1159,10 +1165,7 @@ class PublicInquiriesPage(ReportShell):
             )
             for candidate in candidates:
                 visible = candidate.filter(visible=True)
-                try:
-                    if visible.count() == 0:
-                        continue
-                except Error:
+                if self.retry_with_backoff(lambda _retry_step: (visible.count() == 0), description=f"PublicInquiriesPage.match_in: read for scope={redact_read_error(scope)}", retry_on=(PlaywrightError,)):
                     continue
                 return self._first_outside_tooltip(visible)
             return None
@@ -1171,7 +1174,10 @@ class PublicInquiriesPage(ReportShell):
         host: Locator | None
         try:
             host = self._visual_container(self._SATISFACTION_SECTION_TITLE)
-        except (AssertionError, Error):
+        except (ReadError, LoadTimeoutError):
+            raise
+        except AssertionError:
+            # The satisfaction section may have no dedicated host; search the report frame.
             host = None
         if host is not None:
             found = match_in(host)
@@ -1192,10 +1198,11 @@ class PublicInquiriesPage(ReportShell):
         A label with no covering fill is clicked directly.
         """
         box = None
-        try:
-            box = label_node.bounding_box(timeout=1_000)
-        except Error:
-            box = None
+        box = self.retry_with_backoff(
+            lambda _retry_step: (label_node.bounding_box(timeout=1_000)),
+            description=f"PublicInquiriesPage._click_satisfaction_control: read for label_node={redact_read_error(label_node)}",
+            retry_on=(PlaywrightError,),
+        )
         fill = self._button_fill_over(box) if box is not None else None
         if fill is not None:
             fill.click(force=True)
@@ -1205,20 +1212,22 @@ class PublicInquiriesPage(ReportShell):
     def _button_fill_over(self, box: dict) -> Locator | None:
         """Visible button fill in the report frame that contains this box."""
         fills = self._report_frame().locator(".ui-role-button-fill").filter(visible=True)
-        try:
-            count = min(fills.count(), 30)
-        except Error:
-            return None
+        count = self.retry_with_backoff(
+            lambda _retry_step: (min(fills.count(), 30)),
+            description=f"PublicInquiriesPage._button_fill_over: read for box={redact_read_error(box)}",
+            retry_on=(PlaywrightError,),
+        )
         center_x = box["x"] + box["width"] / 2
         center_y = box["y"] + box["height"] / 2
         best = None
         best_area = None
         for index in range(count):
             fill = fills.nth(index)
-            try:
-                fill_box = fill.bounding_box(timeout=500)
-            except Error:
-                continue
+            fill_box = self.retry_with_backoff(
+                lambda _retry_step: (fill.bounding_box(timeout=500)),
+                description=f"PublicInquiriesPage._button_fill_over: read for box={redact_read_error(box)}",
+                retry_on=(PlaywrightError,),
+            )
             if fill_box is None or fill_box["width"] < 1 or fill_box["height"] < 1:
                 continue
             inside_x = fill_box["x"] <= center_x <= fill_box["x"] + fill_box["width"]
@@ -1239,14 +1248,14 @@ class PublicInquiriesPage(ReportShell):
         """
         try:
             scope: Locator | FrameLocator = self._visual_container(self._SATISFACTION_SECTION_TITLE)
-        except (AssertionError, Error):
+        except (ReadError, LoadTimeoutError):
+            raise
+        except AssertionError:
+            # Without a dedicated section host, check for the spinner in the report frame.
             scope = self._report_frame()
         spinner = scope.locator("[class*='spinner'], [aria-busy='true']").filter(visible=True)
-        try:
-            if spinner.count() > 0:
-                expect(spinner.first).to_be_hidden(timeout=self.timeout)
-        except Error:
-            return
+        if self.retry_with_backoff(lambda _retry_step: (spinner.count() > 0), description='PublicInquiriesPage._hide_satisfaction_spinner: read for spinner', retry_on=(PlaywrightError, AssertionError,)):
+            expect(spinner.first).to_be_hidden(timeout=self.timeout)
 
     def _wait_for_survey_cards(self) -> None:
         """Classify each survey card. A titled card that is still loading raises."""
@@ -1263,10 +1272,11 @@ class PublicInquiriesPage(ReportShell):
         previous = None
         latest = None
         while True:
-            try:
-                latest = body.evaluate(_SURVEY_REGION_JS)
-            except Error:
-                latest = None
+            latest = self.retry_with_backoff(
+                lambda _retry_step: (body.evaluate(_SURVEY_REGION_JS)),
+                description='PublicInquiriesPage._wait_for_survey_regions: read for body',
+                retry_on=(PlaywrightError,),
+            )
             stable = (
                 isinstance(latest, dict)
                 and latest == previous
@@ -1283,14 +1293,14 @@ class PublicInquiriesPage(ReportShell):
         """Hide a visible spinner inside the visual that contains this title."""
         try:
             container = self._visual_container(title)
-        except (AssertionError, Error, PlaywrightTimeoutError):
+        except (ReadError, LoadTimeoutError):
+            raise
+        except AssertionError:
+            # An absent card has no spinner; the card reader reports a missing required card.
             return
         spinner = container.locator("[class*='spinner'], [aria-busy='true']").filter(visible=True)
-        try:
-            if spinner.count() > 0:
-                expect(spinner.first).to_be_hidden(timeout=self.timeout)
-        except Error:
-            return
+        if self.retry_with_backoff(lambda _retry_step: (spinner.count() > 0), description=f"PublicInquiriesPage._hide_card_spinner: read for title={redact_read_error(title)}", retry_on=(PlaywrightError, AssertionError,)):
+            expect(spinner.first).to_be_hidden(timeout=self.timeout)
 
     def _expect_survey_metrics_settled(self) -> None:
         """Poll until each survey card is stable. A loading card still raises."""
@@ -1363,10 +1373,11 @@ class PublicInquiriesPage(ReportShell):
         """
         frame = self._report_frame()
         images = frame.locator("img[aria-label*='CountTotalTickets']").filter(visible=True)
-        try:
-            count = images.count()
-        except Error:
-            return False
+        count = self.retry_with_backoff(
+            lambda _retry_step: (images.count()),
+            description='PublicInquiriesPage._any_kpi_visible: read for images',
+            retry_on=(PlaywrightError,),
+        )
         for index in range(count):
             if self._node_is_paintable(images.nth(index)):
                 return True
@@ -1382,14 +1393,15 @@ class PublicInquiriesPage(ReportShell):
         if title is None:
             return {}
         frame = self._report_frame()
-        try:
-            expect(
+        self.retry_with_backoff(
+            lambda _retry_step: (expect(
                 self._first_outside_tooltip(
                     frame.get_by_text(title, exact=False).filter(visible=True)
                 )
-            ).to_be_visible(timeout=self.timeout)
-        except (Error, PlaywrightTimeoutError, AssertionError):
-            return {}
+            ).to_be_visible(timeout=self.timeout)),
+            description=f"PublicInquiriesPage._read_duration_widget: read for titles={redact_read_error(titles)}",
+            retry_on=(PlaywrightError, AssertionError,),
+        )
         window = self._duration_window(self._duration_source_text(title, titles), title, titles)
         found: dict[str, str] = {}
         for key, caption in self._DURATION_CAPTIONS:
@@ -1411,15 +1423,24 @@ class PublicInquiriesPage(ReportShell):
         """
         try:
             container = self._visual_container(title)
-            hosted = _plain(container.inner_text(timeout=self.timeout))
-        except (Error, PlaywrightTimeoutError, AssertionError):
+        except (ReadError, LoadTimeoutError):
+            raise
+        except AssertionError:
+            # When the title has no visual host, the report body contains the same duration.
             hosted = ""
+        else:
+            hosted = self.retry_with_backoff(
+                lambda _retry_step: _plain(container.inner_text(timeout=self.timeout)),
+                description=f"PublicInquiriesPage._duration_source_text: read for title={redact_read_error(title)}",
+                retry_on=(PlaywrightError,),
+            )
         if _DURATION.search(self._duration_window(hosted, title, titles)):
             return hosted
-        try:
-            return _plain(self._report_frame().locator("body").inner_text(timeout=self.timeout))
-        except (Error, PlaywrightTimeoutError, AssertionError):
-            return hosted
+        return self.retry_with_backoff(
+            lambda _retry_step: (_plain(self._report_frame().locator("body").inner_text(timeout=self.timeout))),
+            description=f"PublicInquiriesPage._duration_source_text: read for title={redact_read_error(title)}, titles={redact_read_error(titles)}",
+            retry_on=(PlaywrightError,),
+        )
 
     def _duration_window(self, text: str, title: str, titles: tuple[str, ...]) -> str:
         """Slice from this title to the other duration widget, if that title follows."""
@@ -1450,19 +1471,17 @@ class PublicInquiriesPage(ReportShell):
                 frame.get_by_text("פניות פתוחות", exact=False).filter(visible=True)
             )
         ).to_be_visible(timeout=self.timeout)
-        try:
-            container = self._inquiries_container()
-        except (AssertionError, Error, PlaywrightTimeoutError):
-            container = None
+        container = self.retry_with_backoff(
+            lambda _retry_step: (self._inquiries_container()),
+            description='PublicInquiriesPage._wait_for_inquiries_widget: read for _wait_for_inquiries_widget',
+            retry_on=(PlaywrightError,),
+        )
         if container is not None:
             spinner = container.locator("[class*='spinner'], [aria-busy='true']").filter(
                 visible=True
             )
-            try:
-                if spinner.count() > 0:
-                    expect(spinner.first).to_be_hidden(timeout=self.timeout)
-            except Error:
-                pass
+            if self.retry_with_backoff(lambda _retry_step: (spinner.count() > 0), description='PublicInquiriesPage._wait_for_inquiries_widget: read for spinner', retry_on=(PlaywrightError, AssertionError,)):
+                expect(spinner.first).to_be_hidden(timeout=self.timeout)
         self._expect_inquiry_counts_settled()
 
     def _expect_inquiry_counts_settled(self) -> None:
@@ -1492,11 +1511,8 @@ class PublicInquiriesPage(ReportShell):
             raise AssertionError("Report frame is not available") from exc
         deadline = time.monotonic() + (self.timeout / 1000)
         while True:
-            try:
-                if body.evaluate(script):
-                    return
-            except Error:
-                pass
+            if self.retry_with_backoff(lambda _retry_step: (body.evaluate(script)), description=f"PublicInquiriesPage._poll_body_script: read for reset_js={redact_read_error(reset_js)}, script={redact_read_error(script)}", retry_on=(PlaywrightError,)):
+                return
             if time.monotonic() >= deadline:
                 raise AssertionError(failure)
             time.sleep(0.25)
@@ -1506,12 +1522,15 @@ class PublicInquiriesPage(ReportShell):
 
         An ``aria-hidden`` node, a tooltip, and an empty box are not values.
         """
-        try:
+        if False:  # Keep callback assignments local to the enclosing function.
+            hidden = None
+        def _read_attempt_N018(_retry_step):
+            nonlocal hidden
             if node.get_attribute("aria-hidden") == "true":
-                return False
+                return ("return", (False))
             box = node.bounding_box(timeout=300)
             if box is None or box["width"] < 1 or box["height"] < 1:
-                return False
+                return ("return", (False))
             hidden = node.evaluate(
                 """el => {
                     if (el.closest("[role='tooltip']")) return true;
@@ -1519,16 +1538,18 @@ class PublicInquiriesPage(ReportShell):
                     return style.display === "none" || style.visibility === "hidden";
                 }"""
             )
-        except Error:
-            return False
+        _read_signal_N018 = self.retry_with_backoff(_read_attempt_N018, description=f"PublicInquiriesPage._node_is_paintable: read for node={redact_read_error(node)}", retry_on=(PlaywrightError,))
+        if _read_signal_N018 is not None:
+            return _read_signal_N018[1]
         return not hidden
 
     def _first_outside_tooltip(self, locator: Locator) -> Locator:
         """First visible match that is not inside a tooltip."""
-        try:
-            count = min(locator.count(), 20)
-        except Error:
-            count = 0
+        count = self.retry_with_backoff(
+            lambda _retry_step: (min(locator.count(), 20)),
+            description=f"PublicInquiriesPage._first_outside_tooltip: read for locator={redact_read_error(locator)}",
+            retry_on=(PlaywrightError,),
+        )
         for index in range(count):
             node = locator.nth(index)
             if self._node_is_paintable(node):
@@ -1545,19 +1566,16 @@ class PublicInquiriesPage(ReportShell):
         )
         best: Locator | None = None
         best_area: float | None = None
-        try:
-            count = hosts.count()
-        except Error:
-            count = 0
+        count = self.retry_with_backoff(
+            lambda _retry_step: (hosts.count()),
+            description='PublicInquiriesPage._inquiries_container: read for hosts',
+            retry_on=(PlaywrightError,),
+        )
         for index in range(min(count, 40)):
             host = hosts.nth(index)
             if not self._node_is_paintable(host):
                 continue
-            try:
-                text = _plain(host.inner_text(timeout=500))
-                box = host.bounding_box(timeout=500)
-            except Error:
-                continue
+            text, box = self.retry_with_backoff(lambda _retry_step: ((_plain(host.inner_text(timeout=500))), (host.bounding_box(timeout=500))), description='PublicInquiriesPage._inquiries_container: read for host', retry_on=(PlaywrightError,))
             if not self._contains_inquiry_pair(text):
                 continue
             if box is None or box["width"] < 40 or box["height"] < 40:
@@ -1570,19 +1588,22 @@ class PublicInquiriesPage(ReportShell):
             return best
         for role in ("heading", "group"):
             named = frame.get_by_role(role, name="פניות", exact=True).filter(visible=True)
-            try:
+            def _read_attempt_N022(_retry_step):
+                nonlocal box, host, text
                 if named.count() == 0:
-                    continue
+                    return ("continue", None)
                 title_node = self._first_outside_tooltip(named)
                 if not self._node_is_paintable(title_node):
-                    continue
+                    return ("continue", None)
                 host = self._ancestor_visual_host(title_node)
                 if not self._node_is_paintable(host):
-                    continue
+                    return ("continue", None)
                 text = _plain(host.inner_text(timeout=500))
                 box = host.bounding_box(timeout=500)
-            except Error:
-                continue
+            _read_signal_N022 = self.retry_with_backoff(_read_attempt_N022, description='PublicInquiriesPage._inquiries_container: read for named', retry_on=(PlaywrightError,))
+            if _read_signal_N022 is not None:
+                if _read_signal_N022[0] == 'continue':
+                    continue
             if not self._contains_inquiry_pair(text):
                 continue
             if box is None or box["width"] < 40 or box["height"] < 40:
@@ -1597,44 +1618,32 @@ class PublicInquiriesPage(ReportShell):
 
     def _ancestor_visual_host(self, title_node: Locator) -> Locator:
         """Visual container that wraps this title node."""
-        for xpath in (
-            "ancestor::*[contains(@class,'visualContainerHost')][1]",
-            "ancestor::*[contains(@class,'visual-container-host')][1]",
-            "ancestor::*[contains(@class,'visualContainer')][1]",
-            "ancestor::*[contains(@class,'visual-container')][1]",
-        ):
-            node = title_node.locator(f"xpath={xpath}")
-            try:
-                if node.count() > 0:
-                    return node.first
-            except Error:
-                continue
-        return title_node
+        return find_visual_container(
+            None,
+            anchor=title_node,
+            options=VisualContainerOptions(
+                ancestor_paths=VISUAL_HOST_ANCESTORS,
+                retry=True,
+                context=lambda: f"PublicInquiriesPage._ancestor_visual_host: read for title_node={redact_read_error(title_node)}",
+                missing="anchor",
+            ),
+            retry_page=self,
+        )
 
     def _read_kpi_value(
         self, container: Locator, measure_id: str, titles: tuple[str, ...]
     ) -> str | None:
         """Visible display text for one inquiry card inside the inquiries widget."""
-        try:
-            return self._visible_inquiry_text(container, measure_id, titles)
-        except Error:
-            return None
-
-    def _visible_inquiry_text(
-        self, container: Locator, measure_id: str, titles: tuple[str, ...]
-    ) -> str | None:
-        """Visible card text, or a visible measure image in the same widget.
-
-        A hidden image is ignored. When the visible text and the image label
-        disagree, the visible text is kept.
-        """
-        visible = self._visible_card_count(container, titles)
-        image = self._visible_measure_text(container, measure_id)
-        if visible and image and re.sub(r"\D", "", visible) != re.sub(r"\D", "", image):
-            return visible
-        if visible:
-            return visible
-        return image
+        return KPI(self.page, None, timeout_ms=self.timeout).read(
+            container=container,
+            options=KPIReadOptions(
+                source="text_with_image",
+                retry_page=self,
+                context=lambda step: f"PublicInquiriesPage._read_kpi_value: read for measure_id={redact_read_error(measure_id)}, titles={redact_read_error(titles)}",
+                read_visible=lambda node: self._visible_card_count(node, titles),
+                read_image=lambda node: self._visible_measure_text(node, measure_id),
+            ),
+        )
 
     def _visible_card_count(self, container: Locator, titles: tuple[str, ...]) -> str | None:
         """Number painted for this card, taken from visible text in the widget."""
@@ -1642,10 +1651,11 @@ class PublicInquiriesPage(ReportShell):
         found = self._count_after_title(runs, titles) if runs else None
         if found:
             return found
-        try:
-            body = _plain(container.inner_text(timeout=1_000))
-        except Error:
-            return None
+        body = self.retry_with_backoff(
+            lambda _retry_step: (_plain(container.inner_text(timeout=1_000))),
+            description=f"PublicInquiriesPage._visible_card_count: read for titles={redact_read_error(titles)}",
+            retry_on=(PlaywrightError,),
+        )
         lines = [line.strip() for line in re.split(r"[\r\n]+", body) if line.strip()]
         return self._count_after_title(lines, titles)
 
@@ -1653,18 +1663,20 @@ class PublicInquiriesPage(ReportShell):
         """Visible SVG text runs inside the widget, in document order."""
         runs: list[str] = []
         nodes = container.locator("svg text").filter(visible=True)
-        try:
-            count = nodes.count()
-        except Error:
-            return runs
+        count = self.retry_with_backoff(
+            lambda _retry_step: (nodes.count()),
+            description=f"PublicInquiriesPage._visible_svg_runs: read for container={redact_read_error(container)}",
+            retry_on=(PlaywrightError,),
+        )
         for index in range(min(count, 40)):
             node = nodes.nth(index)
             if not self._node_is_paintable(node):
                 continue
-            try:
-                raw = _plain(node.text_content(timeout=300) or "")
-            except Error:
-                continue
+            raw = self.retry_with_backoff(
+                lambda _retry_step: (_plain(node.text_content(timeout=300) or "")),
+                description=f"PublicInquiriesPage._visible_svg_runs: read for container={redact_read_error(container)}",
+                retry_on=(PlaywrightError,),
+            )
             compact = raw.replace("\u00a0", "").replace("\u202f", "").strip()
             if compact:
                 runs.append(compact)
@@ -1696,18 +1708,20 @@ class PublicInquiriesPage(ReportShell):
     def _visible_measure_text(self, container: Locator, measure_id: str) -> str | None:
         """Trailing count on a visible measure image inside the widget."""
         images = container.locator(f"img[aria-label*='{measure_id}']").filter(visible=True)
-        try:
-            count = images.count()
-        except Error:
-            return None
+        count = self.retry_with_backoff(
+            lambda _retry_step: (images.count()),
+            description=f"PublicInquiriesPage._visible_measure_text: read for measure_id={redact_read_error(measure_id)}",
+            retry_on=(PlaywrightError,),
+        )
         for index in range(count):
             image = images.nth(index)
             if not self._node_is_paintable(image):
                 continue
-            try:
-                label = _plain(image.get_attribute("aria-label") or "")
-            except Error:
-                continue
+            label = self.retry_with_backoff(
+                lambda _retry_step: (_plain(image.get_attribute("aria-label") or "")),
+                description=f"PublicInquiriesPage._visible_measure_text: read for measure_id={redact_read_error(measure_id)}",
+                retry_on=(PlaywrightError,),
+            )
             match = re.search(r"(\d[\d,]*)\s*\.?$", label)
             if match:
                 return match.group(1)
@@ -1733,10 +1747,7 @@ class PublicInquiriesPage(ReportShell):
         frame = self._report_frame()
         for title in titles:
             locator = frame.get_by_text(title, exact=True).filter(visible=True)
-            try:
-                if locator.count() == 0:
-                    continue
-            except Error:
+            if self.retry_with_backoff(lambda _retry_step: (locator.count() == 0), description=f"PublicInquiriesPage._visible_exact_title: read for titles={redact_read_error(titles)}", retry_on=(PlaywrightError,)):
                 continue
             if self._node_is_paintable(self._first_outside_tooltip(locator)):
                 return title
@@ -1758,13 +1769,19 @@ class PublicInquiriesPage(ReportShell):
                 return pointed
         try:
             container = self._visual_container(title, charts_only=True)
-            try:
-                canvas = _plain(container.inner_text(timeout=2_000))
-            except Error:
-                canvas = ""
+            canvas = self.retry_with_backoff(
+                lambda _retry_step: _plain(container.inner_text(timeout=2_000)),
+                description=f"PublicInquiriesPage._read_category_chart: read for title={redact_read_error(title)}",
+                retry_on=(PlaywrightError,),
+            )
             rows = self._charts.read_rows(container, name=title)
-        except (Error, PlaywrightTimeoutError, AssertionError):
-            return []
+        except (ReadError, LoadTimeoutError):
+            raise
+        except (Error, PlaywrightTimeoutError, AssertionError) as exc:
+            raise ReadError(
+                f"PublicInquiriesPage._read_category_chart: read failed for title={redact_read_error(title)}: "
+                f"{type(exc).__name__}: {redact_read_error(exc)}"
+            ) from exc
         mapped: list[dict] = []
         for row in rows:
             item = self._map_category_row(row, label_field)
@@ -1849,8 +1866,13 @@ class PublicInquiriesPage(ReportShell):
             rows = self._charts.read_rows(
                 self._visual_container(title, charts_only=True), name=title
             )
-        except (Error, PlaywrightTimeoutError, AssertionError):
-            return {"series": [], "x_axis_labels": []}
+        except (ReadError, LoadTimeoutError):
+            raise
+        except (Error, PlaywrightTimeoutError, AssertionError) as exc:
+            raise ReadError(
+                f"PublicInquiriesPage._read_hourly_trend: read failed for title={redact_read_error(title)}: "
+                f"{type(exc).__name__}: {redact_read_error(exc)}"
+            ) from exc
         return self._hourly_from_rows(rows)
 
     def _hourly_from_rows(self, rows: list[dict[str, str]]) -> dict:
@@ -1914,39 +1936,43 @@ class PublicInquiriesPage(ReportShell):
     def _metric_near_label(self, labels: tuple[str, ...], anchor: str) -> str | None:
         """Value painted under a survey label. The number often sits in a sibling visual."""
         frame = self._report_frame()
-        try:
-            anchor_box = self._first_outside_tooltip(
+        anchor_box = self.retry_with_backoff(
+            lambda _retry_step: (self._first_outside_tooltip(
                 frame.get_by_role(
                     "heading", name=re.compile(re.escape(anchor))
                 ).filter(visible=True)
-            ).bounding_box()
-        except Error:
-            anchor_box = None
+            ).bounding_box()),
+            description=f"PublicInquiriesPage._metric_near_label: read for labels={redact_read_error(labels)}",
+            retry_on=(PlaywrightError,),
+        )
         if anchor_box is None:
-            try:
-                anchor_box = self._first_outside_tooltip(
+            anchor_box = self.retry_with_backoff(
+                lambda _retry_step: (self._first_outside_tooltip(
                     frame.get_by_text(anchor, exact=False).filter(visible=True)
-                ).bounding_box()
-            except Error:
-                anchor_box = None
+                ).bounding_box()),
+                description=f"PublicInquiriesPage._metric_near_label: read for labels={redact_read_error(labels)}",
+                retry_on=(PlaywrightError,),
+            )
         if anchor_box is None:
             return None
         best_value = None
         best_distance = None
         for label in sorted(labels, key=len, reverse=True):
             nodes = frame.get_by_text(label, exact=True).filter(visible=True)
-            try:
-                count = nodes.count()
-            except Error:
-                continue
+            count = self.retry_with_backoff(
+                lambda _retry_step: (nodes.count()),
+                description=f"PublicInquiriesPage._metric_near_label: read for labels={redact_read_error(labels)}",
+                retry_on=(PlaywrightError,),
+            )
             for index in range(count):
                 label_node = nodes.nth(index)
                 if not self._node_is_paintable(label_node):
                     continue
-                try:
-                    box = label_node.bounding_box()
-                except Error:
-                    continue
+                box = self.retry_with_backoff(
+                    lambda _retry_step: (label_node.bounding_box()),
+                    description=f"PublicInquiriesPage._metric_near_label: read for labels={redact_read_error(labels)}",
+                    retry_on=(PlaywrightError,),
+                )
                 if box is None:
                     continue
                 # A label above this heading belongs to the previous card.
@@ -1967,8 +1993,8 @@ class PublicInquiriesPage(ReportShell):
 
     def _metric_under_box(self, label_node: Locator) -> str | None:
         """Short metric painted just under a label. Both boxes are measured in the iframe."""
-        try:
-            hits = label_node.evaluate(
+        hits = self.retry_with_backoff(
+            lambda _retry_step: (label_node.evaluate(
                 """(el) => {
                     const label = el.getBoundingClientRect();
                     const labelCenter = label.x + label.width / 2;
@@ -1998,9 +2024,10 @@ class PublicInquiriesPage(ReportShell):
                     }
                     return hits;
                 }"""
-            )
-        except Error:
-            return None
+            )),
+            description=f"PublicInquiriesPage._metric_under_box: read for label_node={redact_read_error(label_node)}",
+            retry_on=(PlaywrightError,),
+        )
         if not hits:
             return None
         hits.sort(key=lambda item: item["dy"] if item["dy"] >= 0 else 1_000 + abs(item["dy"]))
@@ -2049,12 +2076,7 @@ class PublicInquiriesPage(ReportShell):
         ):
             rows = self._collect_grid_rows(grid)
         elif int(state["headers"]) > 0:
-            try:
-                rows = self._read_via_show_as_table(host, name)
-            except AssertionError as exc:
-                if "חזרה לדוח" in str(exc) or "Back to report" in str(exc):
-                    raise
-                rows = []
+            rows = self._read_via_show_as_table(host, name)
         else:
             rows = self._read_via_show_as_table(host, name)
         mapped = self._map_table_rows(rows, header_map)
@@ -2076,19 +2098,17 @@ class PublicInquiriesPage(ReportShell):
 
     def _settle_grid_host(self, host: Locator) -> None:
         """Scroll the visual into view and wait until its spinner is gone."""
-        try:
-            host.scroll_into_view_if_needed(timeout=self.timeout)
-        except Error:
-            pass
+        self.retry_with_backoff(
+            lambda _retry_step: (host.scroll_into_view_if_needed(timeout=self.timeout)),
+            description=f"PublicInquiriesPage._settle_grid_host: read for host={redact_read_error(host)}",
+            retry_on=(PlaywrightError,),
+        )
         for scope in (host, self._report_frame()):
             spinner = scope.locator("[class*='spinner'], [aria-busy='true']").filter(
                 visible=True
             )
-            try:
-                if spinner.count() > 0:
-                    expect(spinner.first).to_be_hidden(timeout=self.timeout)
-            except Error:
-                pass
+            if self.retry_with_backoff(lambda _retry_step: (spinner.count() > 0), description=f"PublicInquiriesPage._settle_grid_host: read for host={redact_read_error(host)}", retry_on=(PlaywrightError, AssertionError,)):
+                expect(spinner.first).to_be_hidden(timeout=self.timeout)
 
     def _poll_grid_data(self, node: Locator, timeout_ms: int = 4000) -> None:
         """Wait until a data cell is painted. A header-only body stays header-only.
@@ -2100,11 +2120,8 @@ class PublicInquiriesPage(ReportShell):
         """
         deadline = time.monotonic() + (timeout_ms / 1000)
         while True:
-            try:
-                if node.evaluate(_GRID_PAINT_JS):
-                    return
-            except (Error, PlaywrightTimeoutError):
-                pass
+            if self.retry_with_backoff(lambda _retry_step: (node.evaluate(_GRID_PAINT_JS)), description=f"PublicInquiriesPage._poll_grid_data: read for node={redact_read_error(node)}, timeout_ms={redact_read_error(timeout_ms)}", retry_on=(PlaywrightError,)):
+                return
             if time.monotonic() >= deadline:
                 return
             remaining = deadline - time.monotonic()
@@ -2114,10 +2131,11 @@ class PublicInquiriesPage(ReportShell):
 
     def _grid_state(self, node: Locator) -> dict:
         """Header count and whether a non-header cell has text."""
-        try:
-            raw = node.evaluate(_GRID_DATA_JS)
-        except Error:
-            return {"headers": 0, "data": False}
+        raw = self.retry_with_backoff(
+            lambda _retry_step: (node.evaluate(_GRID_DATA_JS)),
+            description=f"PublicInquiriesPage._grid_state: read for node={redact_read_error(node)}",
+            retry_on=(PlaywrightError,),
+        )
         if not isinstance(raw, dict):
             return {"headers": 0, "data": False}
         return {"headers": int(raw.get("headers") or 0), "data": bool(raw.get("data"))}
@@ -2130,16 +2148,14 @@ class PublicInquiriesPage(ReportShell):
         best_score = 0
         for role in ("grid", "table", "treegrid"):
             nodes = host.get_by_role(role)
-            try:
-                count = nodes.count()
-            except Error:
-                continue
+            count = self.retry_with_backoff(
+                lambda _retry_step: (nodes.count()),
+                description=f"PublicInquiriesPage._on_canvas_grid: read for host={redact_read_error(host)}, header_map={redact_read_error(header_map)}",
+                retry_on=(PlaywrightError,),
+            )
             for index in range(count):
                 candidate = nodes.nth(index)
-                try:
-                    if not candidate.is_visible():
-                        continue
-                except Error:
+                if self.retry_with_backoff(lambda _retry_step: (not candidate.is_visible()), description=f"PublicInquiriesPage._on_canvas_grid: read for host={redact_read_error(host)}, header_map={redact_read_error(header_map)}", retry_on=(PlaywrightError,)):
                     continue
                 score = self._header_overlap(candidate, header_map)
                 if score > best_score:
@@ -2155,12 +2171,13 @@ class PublicInquiriesPage(ReportShell):
         self, node: Locator, header_map: dict[str, tuple[str, ...]]
     ) -> int:
         """How many column headers map onto header_map."""
-        try:
-            raw = node.get_by_role("columnheader").evaluate_all(
+        raw = self.retry_with_backoff(
+            lambda _retry_step: (node.get_by_role("columnheader").evaluate_all(
                 "nodes => nodes.map(node => (node.innerText || '').trim())"
-            )
-        except Error:
-            return 0
+            )),
+            description=f"PublicInquiriesPage._header_overlap: read for node={redact_read_error(node)}, header_map={redact_read_error(header_map)}",
+            retry_on=(PlaywrightError,),
+        )
         count = 0
         for text in raw:
             if self._field_for_header(_plain(str(text).split("\n", 1)[0]), header_map):
@@ -2169,8 +2186,8 @@ class PublicInquiriesPage(ReportShell):
 
     def _canvas_rows_complete(self, grid: Locator) -> bool:
         """True when a visible data row has a cell for every column header."""
-        try:
-            return bool(
+        return self.retry_with_backoff(
+            lambda _retry_step: (bool(
                 grid.evaluate(
                     """(el) => {
                       const headers = el.querySelectorAll("[role='columnheader']").length;
@@ -2185,23 +2202,25 @@ class PublicInquiriesPage(ReportShell):
                       return maxCells >= headers;
                     }"""
                 )
-            )
-        except Error:
-            return False
+            )),
+            description=f"PublicInquiriesPage._canvas_rows_complete: read for grid={redact_read_error(grid)}",
+            retry_on=(PlaywrightError,),
+        )
 
     def _horizontally_virtualized(self, grid: Locator) -> bool:
         """True when a column is outside the painted viewport."""
-        try:
-            return bool(
+        return self.retry_with_backoff(
+            lambda _retry_step: (bool(
                 grid.evaluate(
                     """(el) => {
                       const nodes = [el, ...el.querySelectorAll("*")];
                       return nodes.some((node) => node.scrollWidth - node.clientWidth > 8);
                     }"""
                 )
-            )
-        except Error:
-            return False
+            )),
+            description=f"PublicInquiriesPage._horizontally_virtualized: read for grid={redact_read_error(grid)}",
+            retry_on=(PlaywrightError,),
+        )
 
     def _collect_grid_rows(self, grid: Locator) -> list[dict[str, str]]:
         """Virtualized rows. Each cell stays on its own row band and column."""
@@ -2218,10 +2237,11 @@ class PublicInquiriesPage(ReportShell):
 
     def _visible_grid_rows(self, grid: Locator) -> list[dict[str, str]]:
         """One viewport. In-view empty cells are locked so a later pass cannot fill them."""
-        try:
-            raw = grid.evaluate(_GRID_CELLS_JS)
-        except Error:
-            return []
+        raw = self.retry_with_backoff(
+            lambda _retry_step: (grid.evaluate(_GRID_CELLS_JS)),
+            description=f"PublicInquiriesPage._visible_grid_rows: read for grid={redact_read_error(grid)}",
+            retry_on=(PlaywrightError,),
+        )
         if not isinstance(raw, dict):
             return []
         return _bind_viewport(raw, self._row_key_state)
@@ -2253,17 +2273,31 @@ class PublicInquiriesPage(ReportShell):
                 rows = []
             else:
                 raise AssertionError(f"{name!r} has no accessible table")
-        except Exception as exc:
+        except (PlaywrightError, AssertionError, ValueError, TypeError, KeyError) as exc:
             error = exc
             if not opened:
-                self._dismiss_menu()
+                try:
+                    self._dismiss_menu()
+                except (PlaywrightError, ReadError, LoadTimeoutError) as cleanup_error:
+                    # Cleanup: dismissing the menu must not replace the original read failure.
+                    handle_cleanup_error(cleanup_error, f"PublicInquiriesPage._read_via_show_as_table: cleanup for {name!r}")
         finally:
             if opened:
                 try:
                     self._back_to_report(name)
-                except Exception as leave_exc:
+                except (PlaywrightError, AssertionError) as leave_exc:
+                    # Cleanup: return to the report while preserving any original read error.
                     if error is None:
-                        error = leave_exc
+                        error = ReadError(
+                            f"PublicInquiriesPage._read_via_show_as_table: cleanup failed for {name!r}: "
+                            f"{type(leave_exc).__name__}: {redact_read_error(leave_exc)}"
+                        )
+                        error.__cause__ = leave_exc
+                    else:
+                        error.add_note(
+                            f"PublicInquiriesPage._read_via_show_as_table: cleanup failed for {name!r}: "
+                            f"{type(leave_exc).__name__}: {redact_read_error(leave_exc)}"
+                        )
         if error is not None:
             if isinstance(error, AssertionError):
                 raise error
@@ -2277,14 +2311,16 @@ class PublicInquiriesPage(ReportShell):
         header More options button. Labels are ``הצג כטבלה``, ``הצג טבלה``,
         and ``Show as a table``.
         """
-        try:
-            visual.scroll_into_view_if_needed(timeout=self.timeout)
-        except Error:
-            pass
-        try:
-            box = visual.bounding_box()
-        except Error:
-            box = None
+        self.retry_with_backoff(
+            lambda _retry_step: (visual.scroll_into_view_if_needed(timeout=self.timeout)),
+            description=f"PublicInquiriesPage._open_show_as_table: read for name={redact_read_error(name)}",
+            retry_on=(PlaywrightError,),
+        )
+        box = self.retry_with_backoff(
+            lambda _retry_step: (visual.bounding_box()),
+            description=f"PublicInquiriesPage._open_show_as_table: read for name={redact_read_error(name)}",
+            retry_on=(PlaywrightError,),
+        )
         if box is None:
             raise AssertionError(f"{name!r} has no box to right-click")
         gestures = (
@@ -2310,7 +2346,10 @@ class PublicInquiriesPage(ReportShell):
             if self._click_show_table():
                 return
             self._dismiss_menu()
-        except Error:
+        except Error as menu_error:
+            # Alternative menu gestures open the same table; the caller fails if none succeeds.
+            if self.page.is_closed() is True:
+                raise ReadError(f'PublicInquiriesPage._open_show_as_table: open failed for {name!r}: browser closed') from menu_error
             pass
         more = visual.get_by_role("button", name=re.compile(r"אפשרויות|More options"))
         for x in (box["x"] + 18, box["x"] + max(18, box["width"] - 18)):
@@ -2320,7 +2359,10 @@ class PublicInquiriesPage(ReportShell):
                     more.first.click(force=True, timeout=2000)
                     if self._click_show_table():
                         return
-            except Error:
+            except Error as menu_error:
+                # Alternative menu gestures open the same table; the caller fails if none succeeds.
+                if self.page.is_closed() is True:
+                    raise ReadError(f'PublicInquiriesPage._open_show_as_table: open failed for {name!r}: browser closed') from menu_error
                 pass
         try:
             visual.hover(timeout=2000)
@@ -2333,7 +2375,10 @@ class PublicInquiriesPage(ReportShell):
                 if self._click_show_table():
                     return
                 self._dismiss_menu()
-        except Error:
+        except Error as menu_error:
+            # Alternative menu gestures open the same table; the caller fails if none succeeds.
+            if self.page.is_closed() is True:
+                raise ReadError(f'PublicInquiriesPage._open_show_as_table: open failed for {name!r}: browser closed') from menu_error
             pass
         raise AssertionError(f"{name!r} has no show-as-table menu item")
 
@@ -2343,8 +2388,18 @@ class PublicInquiriesPage(ReportShell):
             self._report_frame().get_by_text(_SHOW_TABLE_PATTERN).filter(
                 visible=True
             ).first.wait_for(state="visible", timeout=800)
-        except (Error, PlaywrightTimeoutError):
-            pass
+        except PlaywrightTimeoutError as exc:
+            # The menu item may be absent in this frame or appear in another frame.
+            # The following scan checks every frame and the main page.
+            if self.page.is_closed() is True:
+                raise ReadError(
+                    "PublicInquiriesPage._click_show_table: wait failed for Show as a table: browser closed"
+                ) from exc
+        except Error as exc:
+            raise ReadError(
+                f"PublicInquiriesPage._click_show_table: wait failed for Show as a table: "
+                f"{type(exc).__name__}: {redact_read_error(exc)}"
+            ) from exc
         for root in list(self.page.frames) + [self.page]:
             finders = (
                 root.get_by_role("menuitem", name=_SHOW_TABLE_PATTERN),
@@ -2358,16 +2413,22 @@ class PublicInquiriesPage(ReportShell):
                         continue
                     item.first.click(timeout=2000)
                     return True
-                except Error:
-                    continue
+                except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+                    if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                        raise
+                    raise ReadError(f"PublicInquiriesPage._click_show_table: read for item: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
         return False
 
     def _dismiss_menu(self) -> None:
         """Close a context menu that did not offer Show as a table."""
-        try:
-            self.page.keyboard.press("Escape")
-        except Error:
-            return
+        self.dismiss_overlay(
+            options=OverlayOptions(
+                escape_count=1,
+                click_backdrop=False,
+                cleanup_errors=True,
+                diagnostic="PublicInquiriesPage._dismiss_menu: read for _dismiss_menu",
+            )
+        )
 
     def _export_grid(self) -> Locator | None:
         """Visible grid in the Show as a table view. A data grid wins."""
@@ -2377,16 +2438,14 @@ class PublicInquiriesPage(ReportShell):
         for root in (self._report_frame(), self.page):
             for role in ("grid", "table", "treegrid"):
                 nodes = root.get_by_role(role)
-                try:
-                    count = nodes.count()
-                except Error:
-                    continue
+                count = self.retry_with_backoff(
+                    lambda _retry_step: (nodes.count()),
+                    description='PublicInquiriesPage._export_grid: read for nodes',
+                    retry_on=(PlaywrightError,),
+                )
                 for index in range(count):
                     candidate = nodes.nth(index)
-                    try:
-                        if not candidate.is_visible():
-                            continue
-                    except Error:
+                    if self.retry_with_backoff(lambda _retry_step: (not candidate.is_visible()), description='PublicInquiriesPage._export_grid: read for candidate', retry_on=(PlaywrightError,)):
                         continue
                     state = self._grid_state(candidate)
                     headers = int(state["headers"])
@@ -2410,12 +2469,13 @@ class PublicInquiriesPage(ReportShell):
         while time.monotonic() < deadline:
             if self._find_back_button() is not None:
                 return
-            try:
-                self._report_frame().locator("body").evaluate(
+            self.retry_with_backoff(
+                lambda _retry_step: (self._report_frame().locator("body").evaluate(
                     "() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
-                )
-            except Error:
-                pass
+                )),
+                description=f"PublicInquiriesPage._wait_for_back_button: read for name={redact_read_error(name)}",
+                retry_on=(PlaywrightError,),
+            )
         raise AssertionError(
             f"{name}: 'חזרה לדוח' was not visible after Show as a table"
         )
@@ -2428,16 +2488,18 @@ class PublicInquiriesPage(ReportShell):
                 root.get_by_text(_BACK_TO_REPORT_PATTERN),
             ):
                 nodes = finder.filter(visible=True)
-                try:
-                    count = min(nodes.count(), 6)
-                except Error:
-                    continue
+                count = self.retry_with_backoff(
+                    lambda _retry_step: (min(nodes.count(), 6)),
+                    description='PublicInquiriesPage._find_back_button: read for nodes',
+                    retry_on=(PlaywrightError,),
+                )
                 for index in range(count):
                     node = nodes.nth(index)
-                    try:
-                        box = node.bounding_box()
-                    except Error:
-                        continue
+                    box = self.retry_with_backoff(
+                        lambda _retry_step: (node.bounding_box()),
+                        description='PublicInquiriesPage._find_back_button: read for node',
+                        retry_on=(PlaywrightError,),
+                    )
                     if box is None or box["width"] < 8 or box["height"] < 8:
                         continue
                     if box["width"] > 360 or box["height"] > 48:
@@ -2450,10 +2512,11 @@ class PublicInquiriesPage(ReportShell):
         button = self._find_back_button()
         if button is None:
             return
-        try:
-            box = button.bounding_box()
-        except Error:
-            box = None
+        box = self.retry_with_backoff(
+            lambda _retry_step: (button.bounding_box()),
+            description=f"PublicInquiriesPage._back_to_report: read for name={redact_read_error(name)}",
+            retry_on=(PlaywrightError,),
+        )
         if box is not None:
             self.page.mouse.click(
                 box["x"] + box["width"] / 2,
@@ -2465,12 +2528,13 @@ class PublicInquiriesPage(ReportShell):
         while time.monotonic() < deadline:
             if self._find_back_button() is None:
                 return
-            try:
-                self._report_frame().locator("body").evaluate(
+            self.retry_with_backoff(
+                lambda _retry_step: (self._report_frame().locator("body").evaluate(
                     "() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)))"
-                )
-            except Error:
-                break
+                )),
+                description=f"PublicInquiriesPage._back_to_report: read for name={redact_read_error(name)}",
+                retry_on=(PlaywrightError,),
+            )
         if self._find_back_button() is not None:
             raise AssertionError(
                 f"{name}: 'חזרה לדוח' stayed visible after Show as a table"
@@ -2478,37 +2542,22 @@ class PublicInquiriesPage(ReportShell):
 
     def _grid_visual_host(self, grid: Locator) -> Locator:
         """Smallest visual container around this grid, so the right-click hits it."""
-        xpaths = (
-            "ancestor::*[contains(@class,'visualContainerHost')][1]",
-            "ancestor::*[contains(@class,'visual-container-host')][1]",
-            "ancestor::*[contains(@class,'visualContainer')][1]",
-            "ancestor::*[contains(@class,'visual-container')][1]",
+        return find_visual_container(
+            None,
+            anchor=grid,
+            options=VisualContainerOptions(
+                selection="smallest",
+                ancestor_paths=VISUAL_HOST_ANCESTORS,
+                min_width=40,
+                min_height=40,
+                box_timeout_ms=500,
+                accept=self._node_is_paintable,
+                retry=True,
+                context=lambda: f"PublicInquiriesPage._grid_visual_host: read for grid={redact_read_error(grid)}",
+                missing="anchor",
+            ),
+            retry_page=self,
         )
-        best: Locator | None = None
-        best_area: float | None = None
-        for xpath in xpaths:
-            node = grid.locator(f"xpath={xpath}")
-            try:
-                if node.count() == 0:
-                    continue
-            except Error:
-                continue
-            host = node.first
-            if not self._node_is_paintable(host):
-                continue
-            try:
-                box = host.bounding_box(timeout=500)
-            except Error:
-                continue
-            if box is None or box["width"] < 40 or box["height"] < 40:
-                continue
-            area = box["width"] * box["height"]
-            if best_area is None or area < best_area:
-                best = host
-                best_area = area
-        if best is not None:
-            return best
-        return grid
 
     def _map_table_rows(
         self,
@@ -2527,10 +2576,11 @@ class PublicInquiriesPage(ReportShell):
 
     def _comments_header_visible(self) -> bool:
         """True when the screen 4 comments header is on screen."""
-        try:
-            return self._feedback_comments_header().is_visible(timeout=2_000)
-        except Error:
-            return False
+        return self.retry_with_backoff(
+            lambda _retry_step: (self._feedback_comments_header().is_visible(timeout=2_000)),
+            description='PublicInquiriesPage._comments_header_visible: read for self._feedback_comments_header()',
+            retry_on=(PlaywrightError,),
+        )
 
     def _feedback_table_host(self) -> Locator:
         """visual-tableEx that contains the survey-sent header."""
@@ -2542,10 +2592,11 @@ class PublicInquiriesPage(ReportShell):
         )
         best: Locator | None = None
         best_area: float | None = None
-        try:
-            count = hosts.count()
-        except Error:
-            count = 0
+        count = self.retry_with_backoff(
+            lambda _retry_step: (hosts.count()),
+            description='PublicInquiriesPage._feedback_table_host: read for hosts',
+            retry_on=(PlaywrightError,),
+        )
         for index in range(min(count, 6)):
             host = hosts.nth(index)
             box = self._paintable_box(host)
@@ -2561,10 +2612,11 @@ class PublicInquiriesPage(ReportShell):
 
     def _read_pivot_body(self, host: Locator) -> list[dict[str, str]]:
         """Same row and column binding when the body has no role rows for the collector."""
-        try:
-            raw = host.evaluate(_GRID_CELLS_JS)
-        except Error:
-            return []
+        raw = self.retry_with_backoff(
+            lambda _retry_step: (host.evaluate(_GRID_CELLS_JS)),
+            description=f"PublicInquiriesPage._read_pivot_body: read for host={redact_read_error(host)}",
+            retry_on=(PlaywrightError,),
+        )
         if not isinstance(raw, dict):
             return []
         return [
@@ -2581,17 +2633,15 @@ class PublicInquiriesPage(ReportShell):
         frame = self._report_frame()
         for role in ("grid", "table"):
             tables = frame.get_by_role(role)
-            try:
-                count = tables.count()
-            except Error:
-                continue
+            count = self.retry_with_backoff(
+                lambda _retry_step: (tables.count()),
+                description='PublicInquiriesPage._visible_grid: read for tables',
+                retry_on=(PlaywrightError,),
+            )
             for index in range(count):
                 candidate = tables.nth(index)
-                try:
-                    if candidate.is_visible():
-                        return candidate
-                except Error:
-                    continue
+                if self.retry_with_backoff(lambda _retry_step: (candidate.is_visible()), description='PublicInquiriesPage._visible_grid: read for candidate', retry_on=(PlaywrightError,)):
+                    return candidate
         return None
 
     def _visual_container(self, title: str, *, charts_only: bool = False) -> Locator:
@@ -2606,54 +2656,27 @@ class PublicInquiriesPage(ReportShell):
         if charts_only:
             return self._chart_visual_container(title)
         frame = self._report_frame()
-        hosts = (
-            frame.locator(
-                "[class*='visualContainerHost'], [class*='visual-container-host'], "
-                "[class*='visualContainer'], [class*='visual-container']"
-            )
-            .filter(has_text=title)
-            .filter(visible=True)
+        return find_visual_container(
+            frame,
+            title,
+            options=VisualContainerOptions(
+                selection="smallest",
+                max_candidates=12,
+                min_width=40,
+                min_height=40,
+                box_timeout_ms=500,
+                accept=self._node_is_paintable,
+                retry=True,
+                context=lambda: f"PublicInquiriesPage._visual_container: read for title={redact_read_error(title)}",
+                fallback=VisualContainerOptions(
+                    lookup=("text", "group"),
+                    ancestor_paths=VISUAL_HOST_ANCESTORS,
+                    filter_anchor=self._first_outside_tooltip,
+                    missing="anchor",
+                ),
+            ),
+            retry_page=self,
         )
-        best: Locator | None = None
-        best_area: float | None = None
-        try:
-            count = hosts.count()
-        except Error:
-            count = 0
-        for index in range(min(count, 12)):
-            host = hosts.nth(index)
-            if not self._node_is_paintable(host):
-                continue
-            try:
-                box = host.bounding_box(timeout=500)
-            except Error:
-                continue
-            if box is None or box["width"] < 40 or box["height"] < 40:
-                continue
-            area = box["width"] * box["height"]
-            if best_area is None or area < best_area:
-                best = host
-                best_area = area
-        if best is not None:
-            return best
-        visible = frame.get_by_text(title, exact=False).filter(visible=True)
-        if visible.count() == 0:
-            named = frame.get_by_role("group", name=title, exact=False).filter(visible=True)
-            if named.count() == 0:
-                raise AssertionError(f"Chart {title!r} has no visual container")
-            title_node = self._first_outside_tooltip(named)
-        else:
-            title_node = self._first_outside_tooltip(visible)
-        for xpath in (
-            "ancestor::*[contains(@class,'visualContainerHost')][1]",
-            "ancestor::*[contains(@class,'visual-container-host')][1]",
-            "ancestor::*[contains(@class,'visualContainer')][1]",
-            "ancestor::*[contains(@class,'visual-container')][1]",
-        ):
-            node = title_node.locator(f"xpath={xpath}")
-            if node.count() > 0:
-                return node.first
-        return title_node
 
     def _chart_host_ok(self, host: Locator, title: str, *, geometric: bool) -> bool:
         """True when this host's own title is the requested chart.
@@ -2672,16 +2695,12 @@ class PublicInquiriesPage(ReportShell):
                 if alias in requested or len(alias) < 8:
                     continue
                 others.append(alias)
-        try:
-            own_title = displayed_title_text(host)
-        except Exception:
-            own_title = ""
-        try:
-            body_text = host.inner_text(timeout=1_000)
-            text_known = True
-        except (Error, PlaywrightTimeoutError):
-            body_text = ""
-            text_known = False
+        own_title = self.retry_with_backoff(
+            lambda _retry_step: (displayed_title_text(host, retry_page=self)),
+            description=f"PublicInquiriesPage._chart_host_ok: read for title={redact_read_error(title)}",
+            retry_on=(PlaywrightError,),
+        )
+        body_text, text_known = self.retry_with_backoff(lambda _retry_step: ((host.inner_text(timeout=1_000)), (True)), description=f"PublicInquiriesPage._chart_host_ok: read for title={redact_read_error(title)}", retry_on=(PlaywrightError,))
         return chart_host_matches(
             own_title,
             requested,
@@ -2727,10 +2746,7 @@ class PublicInquiriesPage(ReportShell):
             return sibling
         frame = self._report_frame()
         hosts = (
-            frame.locator(
-                "[class*='visualContainerHost'], [class*='visual-container-host'], "
-                "[class*='visualContainer'], [class*='visual-container']"
-            )
+            frame.locator(TITLED_VISUAL_CONTAINERS)
             .filter(has_text=title)
             .filter(visible=True)
         )
@@ -2756,10 +2772,11 @@ class PublicInquiriesPage(ReportShell):
         not the platform visual. Short aliases that sit inside ``title`` do
         not count.
         """
-        try:
-            text = _plain(host.inner_text(timeout=1_000))
-        except Error:
-            return False
+        text = self.retry_with_backoff(
+            lambda _retry_step: (_plain(host.inner_text(timeout=1_000))),
+            description=f"PublicInquiriesPage._hosts_another_chart: read for title={redact_read_error(title)}",
+            retry_on=(PlaywrightError,),
+        )
         for titles in self._CHART_TITLES.values():
             for other in titles:
                 if len(other) < 8:
@@ -2772,10 +2789,11 @@ class PublicInquiriesPage(ReportShell):
 
     def _is_title_chip(self, host: Locator, title: str) -> bool:
         """True when the host is a title with no measure digits."""
-        try:
-            text = _plain(host.inner_text(timeout=1_000))
-        except Error:
-            return False
+        text = self.retry_with_backoff(
+            lambda _retry_step: (_plain(host.inner_text(timeout=1_000))),
+            description=f"PublicInquiriesPage._is_title_chip: read for title={redact_read_error(title)}",
+            retry_on=(PlaywrightError,),
+        )
         collapsed = re.sub(r"\s+", " ", text).strip()
         if any(character.isdigit() for character in collapsed):
             return False
@@ -2788,10 +2806,11 @@ class PublicInquiriesPage(ReportShell):
             if title in aliases:
                 requested = aliases
                 break
-        try:
-            own = _collapse_ws(displayed_title_text(host))
-        except Exception:
-            return False
+        own = self.retry_with_backoff(
+            lambda _retry_step: (_collapse_ws(displayed_title_text(host, retry_page=self))),
+            description=f"PublicInquiriesPage._displayed_title_is: read for title={redact_read_error(title)}",
+            retry_on=(PlaywrightError,),
+        )
         if not own:
             return False
         for alias in requested:
@@ -2815,10 +2834,11 @@ class PublicInquiriesPage(ReportShell):
         """
         best: Locator | None = None
         best_area: float | None = None
-        try:
-            count = hosts.count()
-        except Error:
-            return None
+        count = self.retry_with_backoff(
+            lambda _retry_step: (hosts.count()),
+            description=f"PublicInquiriesPage._smallest_titled_host: read for hosts={redact_read_error(hosts)}, chrome={redact_read_error(chrome)}",
+            retry_on=(PlaywrightError,),
+        )
         for index in range(min(count, limit)):
             host = hosts.nth(index)
             if not self._displayed_title_is(host, title):
@@ -2852,10 +2872,11 @@ class PublicInquiriesPage(ReportShell):
         """
         best: Locator | None = None
         best_area: float | None = None
-        try:
-            count = hosts.count()
-        except Error:
-            return None
+        count = self.retry_with_backoff(
+            lambda _retry_step: (hosts.count()),
+            description=f"PublicInquiriesPage._smallest_chart_host: read for hosts={redact_read_error(hosts)}, chrome={redact_read_error(chrome)}",
+            retry_on=(PlaywrightError,),
+        )
         for index in range(min(count, limit)):
             host = hosts.nth(index)
             if strict and not self._chart_host_ok(host, title, geometric=False):
@@ -2907,16 +2928,26 @@ class PublicInquiriesPage(ReportShell):
             export = self._export_grid() or export
             if self._grid_state(export)["data"]:
                 rows = self._collect_grid_rows(export)
-        except (Error, PlaywrightTimeoutError, AssertionError):
+        except (Error, PlaywrightTimeoutError, AssertionError) as exc:
             if not opened:
-                self._dismiss_menu()
-            return []
+                try:
+                    self._dismiss_menu()
+                except (Error, ReadError, LoadTimeoutError) as cleanup_error:
+                    # Cleanup: keep the original platform-table error.
+                    handle_cleanup_error(cleanup_error, f"PublicInquiriesPage._read_platform_below_title: cleanup for {title!r}")
+            if isinstance(exc, (ReadError, LoadTimeoutError)):
+                raise
+            raise ReadError(
+                f"PublicInquiriesPage._read_platform_below_title: read failed for {title!r}: "
+                f"{type(exc).__name__}: {redact_read_error(exc)}"
+            ) from exc
         finally:
             if opened:
                 try:
                     self._back_to_report(title)
-                except (Error, PlaywrightTimeoutError, AssertionError):
-                    pass
+                except (Error, PlaywrightTimeoutError, AssertionError) as cleanup_error:
+                    # Cleanup: return to the report and preserve any original read error.
+                    handle_cleanup_error(cleanup_error, f"PublicInquiriesPage._read_platform_below_title: cleanup for {title!r}")
         mapped: list[dict] = []
         for row in rows:
             item = self._map_category_row(row, label_field)
@@ -2934,8 +2965,10 @@ class PublicInquiriesPage(ReportShell):
                   return parts.join("\\n");
                 }"""
             )
-        except Error:
-            canvas = ""
+        except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+            if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                raise
+            raise ReadError(f"PublicInquiriesPage._read_platform_below_title: read for title={redact_read_error(title)}, label_field={redact_read_error(label_field)}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
         self._fill_percentages_from_canvas(mapped, label_field, _plain(str(canvas or "")))
         ratings = {"במידה רבה", "במידה בינונית", "במידה מועטה"}
         labels = {str(item.get(label_field)) for item in mapped}
@@ -2946,10 +2979,11 @@ class PublicInquiriesPage(ReportShell):
     def _smallest_title_box(self, title: str) -> dict | None:
         """Smallest visible box that contains this title. A page-sized box is not a title."""
         visible = self._report_frame().get_by_text(title, exact=False).filter(visible=True)
-        try:
-            count = visible.count()
-        except Error:
-            return None
+        count = self.retry_with_backoff(
+            lambda _retry_step: (visible.count()),
+            description=f"PublicInquiriesPage._smallest_title_box: read for title={redact_read_error(title)}",
+            retry_on=(PlaywrightError,),
+        )
         best = None
         best_area: float | None = None
         for index in range(min(count, 12)):
@@ -2972,20 +3006,18 @@ class PublicInquiriesPage(ReportShell):
         """
         frame = self._report_frame()
         plots = frame.locator("svg, canvas").filter(visible=True)
-        try:
-            count = plots.count()
-        except Error:
-            return None
+        count = self.retry_with_backoff(
+            lambda _retry_step: (plots.count()),
+            description=f"PublicInquiriesPage._platform_plot: read for title={redact_read_error(title)}",
+            retry_on=(PlaywrightError,),
+        )
         best: Locator | None = None
         best_area: float | None = None
         for index in range(min(count, 30)):
             node = plots.nth(index)
             for _ in range(6):
                 parent = node.locator("xpath=..")
-                try:
-                    if parent.count() == 0:
-                        break
-                except Error:
+                if self.retry_with_backoff(lambda _retry_step: (parent.count() == 0), description=f"PublicInquiriesPage._platform_plot: read for title={redact_read_error(title)}", retry_on=(PlaywrightError,)):
                     break
                 box = self._paintable_box(parent)
                 if box is None:
@@ -2993,10 +3025,11 @@ class PublicInquiriesPage(ReportShell):
                     continue
                 if box["width"] > 900 or box["height"] > 700:
                     break
-                try:
-                    text = _plain(parent.inner_text(timeout=800))
-                except Error:
-                    break
+                text = self.retry_with_backoff(
+                    lambda _retry_step: (_plain(parent.inner_text(timeout=800))),
+                    description=f"PublicInquiriesPage._platform_plot: read for title={redact_read_error(title)}",
+                    retry_on=(PlaywrightError,),
+                )
                 if "האם המידע שהתקבל סייע" in text:
                     break
                 if "Whatsapp" in text and ("מוקד טלפוני" in text or "SMS" in text):
@@ -3016,10 +3049,11 @@ class PublicInquiriesPage(ReportShell):
         """
         frame = self._report_frame()
         visible = frame.get_by_text(title, exact=False).filter(visible=True)
-        try:
-            count = visible.count()
-        except Error:
-            return None
+        count = self.retry_with_backoff(
+            lambda _retry_step: (visible.count()),
+            description=f"PublicInquiriesPage._plot_near_title: read for title={redact_read_error(title)}",
+            retry_on=(PlaywrightError,),
+        )
         title_box = None
         title_area: float | None = None
         for index in range(min(count, 12)):
@@ -3034,10 +3068,11 @@ class PublicInquiriesPage(ReportShell):
         if title_box is None or title_area is None or title_area > 400 * 80:
             return None
         plots = frame.locator("svg, canvas").filter(visible=True)
-        try:
-            count = plots.count()
-        except Error:
-            return None
+        count = self.retry_with_backoff(
+            lambda _retry_step: (plots.count()),
+            description=f"PublicInquiriesPage._plot_near_title: read for title={redact_read_error(title)}",
+            retry_on=(PlaywrightError,),
+        )
         title_left = title_box["x"]
         title_right = title_left + title_box["width"]
         title_bottom = title_box["y"] + title_box["height"]
@@ -3081,20 +3116,14 @@ class PublicInquiriesPage(ReportShell):
         """
         frame = self._report_frame()
         visible = frame.get_by_text(title, exact=False).filter(visible=True)
-        try:
-            if visible.count() == 0:
-                return None
-        except Error:
+        if self.retry_with_backoff(lambda _retry_step: (visible.count() == 0), description=f"PublicInquiriesPage._tight_title_ancestor: read for title={redact_read_error(title)}", retry_on=(PlaywrightError,)):
             return None
         node = self._first_outside_tooltip(visible)
         best: Locator | None = None
         best_area: float | None = None
         for _ in range(10):
             parent = node.locator("xpath=..")
-            try:
-                if parent.count() == 0:
-                    break
-            except Error:
+            if self.retry_with_backoff(lambda _retry_step: (parent.count() == 0), description=f"PublicInquiriesPage._tight_title_ancestor: read for title={redact_read_error(title)}", retry_on=(PlaywrightError,)):
                 break
             box = self._paintable_box(parent)
             if box is not None and self._covers_report(box, chrome):
@@ -3123,25 +3152,24 @@ class PublicInquiriesPage(ReportShell):
         """
         frame = self._report_frame()
         visible = frame.get_by_text(title, exact=False).filter(visible=True)
-        try:
-            if visible.count() == 0:
-                return None
-        except Error:
+        if self.retry_with_backoff(lambda _retry_step: (visible.count() == 0), description=f"PublicInquiriesPage._chart_enclosing_title: read for title={redact_read_error(title)}", retry_on=(PlaywrightError,)):
             return None
         title_node = self._first_outside_tooltip(visible)
-        try:
-            title_box = title_node.bounding_box(timeout=500)
-        except Error:
-            return None
+        title_box = self.retry_with_backoff(
+            lambda _retry_step: (title_node.bounding_box(timeout=500)),
+            description=f"PublicInquiriesPage._chart_enclosing_title: read for title={redact_read_error(title)}",
+            retry_on=(PlaywrightError,),
+        )
         if title_box is None:
             return None
         hosts = frame.locator(
             "[class*='visualContainer'], [class*='visual-container']"
         ).filter(visible=True)
-        try:
-            count = hosts.count()
-        except Error:
-            return None
+        count = self.retry_with_backoff(
+            lambda _retry_step: (hosts.count()),
+            description=f"PublicInquiriesPage._chart_enclosing_title: read for title={redact_read_error(title)}",
+            retry_on=(PlaywrightError,),
+        )
         title_left = title_box["x"]
         title_top = title_box["y"]
         title_right = title_left + title_box["width"]
@@ -3173,25 +3201,24 @@ class PublicInquiriesPage(ReportShell):
         """Chart-sized visual just under a detached title, overlapping it on x."""
         frame = self._report_frame()
         visible = frame.get_by_text(title, exact=False).filter(visible=True)
-        try:
-            if visible.count() == 0:
-                return None
-        except Error:
+        if self.retry_with_backoff(lambda _retry_step: (visible.count() == 0), description=f"PublicInquiriesPage._chart_below_title: read for title={redact_read_error(title)}", retry_on=(PlaywrightError,)):
             return None
         title_node = self._first_outside_tooltip(visible)
-        try:
-            title_box = title_node.bounding_box(timeout=500)
-        except Error:
-            return None
+        title_box = self.retry_with_backoff(
+            lambda _retry_step: (title_node.bounding_box(timeout=500)),
+            description=f"PublicInquiriesPage._chart_below_title: read for title={redact_read_error(title)}",
+            retry_on=(PlaywrightError,),
+        )
         if title_box is None:
             return None
         hosts = frame.locator(
             "[class*='visualContainer'], [class*='visual-container']"
         ).filter(visible=True)
-        try:
-            count = hosts.count()
-        except Error:
-            return None
+        count = self.retry_with_backoff(
+            lambda _retry_step: (hosts.count()),
+            description=f"PublicInquiriesPage._chart_below_title: read for title={redact_read_error(title)}",
+            retry_on=(PlaywrightError,),
+        )
         title_bottom = title_box["y"] + title_box["height"]
         title_left = title_box["x"]
         title_right = title_left + title_box["width"]
@@ -3222,20 +3249,22 @@ class PublicInquiriesPage(ReportShell):
         """Bounding box of a painted node, or None when it cannot be measured."""
         if not self._node_is_paintable(host):
             return None
-        try:
-            box = host.bounding_box(timeout=500)
-        except Error:
-            return None
+        box = self.retry_with_backoff(
+            lambda _retry_step: (host.bounding_box(timeout=500)),
+            description=f"PublicInquiriesPage._paintable_box: read for host={redact_read_error(host)}",
+            retry_on=(PlaywrightError,),
+        )
         if box is None or box["width"] < 1 or box["height"] < 1:
             return None
         return box
 
     def _report_chrome_box(self) -> dict | None:
         """Report iframe body box. Used to reject a host that wraps the page."""
-        try:
-            return self._report_frame().locator("body").bounding_box(timeout=500)
-        except Error:
-            return None
+        return self.retry_with_backoff(
+            lambda _retry_step: (self._report_frame().locator("body").bounding_box(timeout=500)),
+            description="PublicInquiriesPage._report_chrome_box: read for self._report_frame().locator('body')",
+            retry_on=(PlaywrightError,),
+        )
 
     def _covers_report(self, box: dict, chrome: dict | None) -> bool:
         """True when this host is the report chrome rather than one visual.
@@ -3254,8 +3283,8 @@ class PublicInquiriesPage(ReportShell):
 
     def _visible_block_text(self, node: Locator) -> str:
         """Visible text of one node, skipping tooltips and aria-hidden descendants."""
-        try:
-            raw = node.evaluate(
+        raw = self.retry_with_backoff(
+            lambda _retry_step: (node.evaluate(
                 """el => {
                     const hidden = (current) => {
                         if (!current || current.nodeType !== 1) return false;
@@ -3278,9 +3307,10 @@ class PublicInquiriesPage(ReportShell):
                     for (const child of el.childNodes) walk(child);
                     return parts.join("\\n");
                 }"""
-            )
-        except Error:
-            return ""
+            )),
+            description=f"PublicInquiriesPage._visible_block_text: read for node={redact_read_error(node)}",
+            retry_on=(PlaywrightError,),
+        )
         return _plain(str(raw or ""))
 
     def _survey_section_text(self, title: str) -> str:
@@ -3304,10 +3334,11 @@ class PublicInquiriesPage(ReportShell):
         chosen = ""
         scoped = ""
         for _ in range(8):
-            try:
-                chosen = self._visible_block_text(node)
-            except Error:
-                break
+            chosen = self.retry_with_backoff(
+                lambda _retry_step: (self._visible_block_text(node)),
+                description=f"PublicInquiriesPage._survey_section_text: read for title={redact_read_error(title)}",
+                retry_on=(PlaywrightError,),
+            )
             if any(other in chosen for other in others):
                 break
             scoped = chosen
@@ -3316,10 +3347,7 @@ class PublicInquiriesPage(ReportShell):
             )
             has_value = bool(re.search(r"\d", chosen)) or "לא ידוע" in chosen or "אין מידע" in chosen
             parent = node.locator("xpath=..")
-            try:
-                if parent.count() == 0:
-                    break
-            except Error:
+            if self.retry_with_backoff(lambda _retry_step: (parent.count() == 0), description=f"PublicInquiriesPage._survey_section_text: read for title={redact_read_error(title)}", retry_on=(PlaywrightError,)):
                 break
             node = parent
             if has_pair and has_value and re.search(r"\d", chosen):
@@ -3333,28 +3361,23 @@ class PublicInquiriesPage(ReportShell):
         frame = self._report_frame()
         for name in aliases:
             locator = frame.get_by_role("combobox", name=name, exact=True)
-            try:
-                if locator.count() > 0 and locator.first.is_visible(timeout=400):
-                    return locator.first
-            except Error:
-                continue
+            if self.retry_with_backoff(lambda _retry_step: (locator.count() > 0 and locator.first.is_visible(timeout=400)), description=f"PublicInquiriesPage._slicer_control: read for slicer_id={redact_read_error(slicer_id)}", retry_on=(PlaywrightError,)):
+                return locator.first
         try:
             control = self._slicer.control(slicer_id)
         except KeyError:
             return None
-        try:
-            if control.count() > 0:
-                return control.first
-        except Error:
-            return None
+        if self.retry_with_backoff(lambda _retry_step: (control.count() > 0), description=f"PublicInquiriesPage._slicer_control: read for slicer_id={redact_read_error(slicer_id)}", retry_on=(PlaywrightError,)):
+            return control.first
         return None
 
     def _tab_is_visible(self, label: str) -> bool:
         locator = self._tab_locator(label)
-        try:
-            return locator.is_visible(timeout=800)
-        except Error:
-            return False
+        return self.retry_with_backoff(
+            lambda _retry_step: (locator.is_visible(timeout=800)),
+            description=f"PublicInquiriesPage._tab_is_visible: read for label={redact_read_error(label)}",
+            retry_on=(PlaywrightError,),
+        )
 
     def _open_tab(self, labels: tuple[str, ...]) -> None:
         for label in labels:
@@ -3369,26 +3392,22 @@ class PublicInquiriesPage(ReportShell):
         spinner = frame.locator("[class*='spinner'], [aria-busy='true']").filter(
             visible=True
         )
-        try:
-            if spinner.count() > 0:
-                expect(spinner.first).to_be_hidden(timeout=self.timeout)
-        except Error:
-            pass
+        if self.retry_with_backoff(lambda _retry_step: (spinner.count() > 0), description='PublicInquiriesPage._wait_for_report_settled: read for spinner', retry_on=(PlaywrightError, AssertionError,)):
+            expect(spinner.first).to_be_hidden(timeout=self.timeout)
         self._wait_until_ready(self._current_screen_id)
 
     def _date_inputs_ready(self) -> bool:
         """True when both date inputs are visible and enabled."""
         start = self._date_field("תאריך התחלה", "Start date")
         end = self._date_field("תאריך סיום", "End date")
-        try:
-            return (
-                start.is_visible(timeout=1_000)
+        return self.retry_with_backoff(
+            lambda _retry_step: (start.is_visible(timeout=1_000)
                 and start.is_enabled(timeout=1_000)
                 and end.is_visible(timeout=1_000)
-                and end.is_enabled(timeout=1_000)
-            )
-        except Error:
-            return False
+                and end.is_enabled(timeout=1_000)),
+            description='PublicInquiriesPage._date_inputs_ready: read for start',
+            retry_on=(PlaywrightError,),
+        )
 
     def _expect_date_inputs_ready(self) -> None:
         """Fail when the toggle click does not reveal both date inputs."""
@@ -3417,12 +3436,7 @@ class PublicInquiriesPage(ReportShell):
     def _date_field(self, hebrew: str, english: str) -> Locator:
         """Visible bilingual date input. Enabled state is checked by the caller."""
         frame = self._report_frame()
-        return (
-            frame.locator(f"input[aria-label^='{hebrew}']")
-            .or_(frame.locator(f"input[aria-label^='{english}']"))
-            .filter(visible=True)
-            .first
-        )
+        return find_input(frame, [hebrew, english], visible_only=True)
 
     def _click_tab(self, label: str) -> None:
         locator = self._tab_locator(label)
@@ -3449,44 +3463,43 @@ class PublicInquiriesPage(ReportShell):
         replace the node after that commit, so the input is resolved again.
         """
         field = self._date_input(hebrew, english)
-        if field is None:
-            return False
-        try:
-            field.click(force=True)
-            field.fill(value)
-            field.press("Tab")
-        except Error:
-            return False
-        # Resolve the input again so a replaced node is the one left on screen.
-        self._date_input(hebrew, english)
-        return True
+        return fill_input(
+            self.page,
+            field,
+            value,
+            options=InputOptions(
+                click="force",
+                commit=("Tab",),
+                error_context=lambda: f"PublicInquiriesPage._fill_date_input: read for value={redact_read_error(value)}",
+                after=lambda: self._date_input(hebrew, english),
+            ),
+        )
 
     def _body_contains(self, phrase: str) -> bool:
         """True when split text runs still contain the phrase once whitespace is collapsed."""
-        try:
-            text = self._report_frame().locator("body").inner_text(timeout=2_000)
-        except Error:
-            return False
+        text = self.retry_with_backoff(
+            lambda _retry_step: (self._report_frame().locator("body").inner_text(timeout=2_000)),
+            description=f"PublicInquiriesPage._body_contains: read for phrase={redact_read_error(phrase)}",
+            retry_on=(PlaywrightError,),
+        )
         collapsed = re.sub(r"\s+", " ", _plain(text))
         return phrase in collapsed
 
     def _date_input(self, hebrew: str, english: str) -> Locator | None:
         field = self._date_field(hebrew, english)
-        try:
-            if field.is_visible(timeout=1_000) and field.is_enabled(timeout=1_000):
-                return field
-        except Error:
-            return None
+        if self.retry_with_backoff(lambda _retry_step: (field.is_visible(timeout=1_000) and field.is_enabled(timeout=1_000)), description=f"PublicInquiriesPage._date_input: read for hebrew={redact_read_error(hebrew)}, english={redact_read_error(english)}", retry_on=(PlaywrightError,)):
+            return field
         return None
 
     def _input_value(self, hebrew: str, english: str) -> str:
         field = self._date_input(hebrew, english)
         if field is None:
             return ""
-        try:
-            return _plain(field.input_value(timeout=1_000))
-        except Error:
-            return ""
+        return self.retry_with_backoff(
+            lambda _retry_step: (_plain(field.input_value(timeout=1_000))),
+            description=f"PublicInquiriesPage._input_value: read for hebrew={redact_read_error(hebrew)}, english={redact_read_error(english)}",
+            retry_on=(PlaywrightError,),
+        )
 
     @staticmethod
     def _normalize_range(date_range: str) -> str:

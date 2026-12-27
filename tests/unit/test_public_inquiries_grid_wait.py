@@ -4,6 +4,8 @@ import inspect
 
 from playwright.sync_api import Error
 
+from core.base_page import BasePage
+
 from pages.public_inquiries.page import PublicInquiriesPage
 from reports.test_run_report import validation_step
 
@@ -24,7 +26,9 @@ class _Node:
 
 
 def _page() -> PublicInquiriesPage:
-    return PublicInquiriesPage.__new__(PublicInquiriesPage)
+    page = PublicInquiriesPage.__new__(PublicInquiriesPage)
+    BasePage.__init__(page, None)
+    return page
 
 
 def test_painted_cell_returns_on_first_evaluate():

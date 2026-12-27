@@ -12,6 +12,8 @@ from db.clients.fleet import DatabaseClient, KpiType
 from core.errors import LoadTimeoutError
 from pages.fleet_dashboard.main_dashboard_page import MainDashboardPage
 from reports.test_run_report import get_current_report
+from playwright.sync_api import Error as PlaywrightError
+from core.errors import ReadError, redact_read_error, handle_cleanup_error
 
 KPI_TYPES: tuple[KpiType, ...] = ("total", "in_use", "withdrawn", "allocated")
 DISTRICT_KEYS: tuple[str, ...] = ("dan", "south", "north")
@@ -193,8 +195,10 @@ def assert_chart_tooltip_segment_matches_db(
             if (titles.nth(i).text_content() or "").strip() == segment_label:
                 has_title = True
                 break
-    except Exception:
-        pass
+    except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+        if isinstance(read_error, (ReadError, LoadTimeoutError)):
+            raise
+        raise ReadError(f"page.assert_chart_tooltip_segment_matches_db: read for segment_label={redact_read_error(segment_label)}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
     if not has_title and section.get_by_text(segment_label, exact=True).count() == 0:
         pytest.skip(
             f"Segment '{segment_label}' not shown on chart '{chart_key}' UI "
@@ -208,8 +212,10 @@ def assert_chart_tooltip_segment_matches_db(
     entries: dict[str, int] = {}
     try:
         entries = dashboard.parse_tooltip_entries()
-    except Exception:
-        entries = {}
+    except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+        if isinstance(read_error, (ReadError, LoadTimeoutError)):
+            raise
+        raise ReadError(f"page.assert_chart_tooltip_segment_matches_db: read for dashboard={redact_read_error(dashboard)}, db_client={redact_read_error(db_client)}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
 
     value_ok = (
         entries.get(segment_label) == expected
@@ -262,8 +268,14 @@ def assert_chart_tooltips_match_db_sample(
                 if (titles.nth(i).text_content() or "").strip() == label:
                     has_title = True
                     break
-        except Exception:
-            pass
+        except (PlaywrightError, ReadError, LoadTimeoutError) as read_error:
+            try:
+                dashboard.dismiss_tooltip()
+            except (PlaywrightError, AssertionError) as cleanup_error:
+                handle_cleanup_error(cleanup_error, f"dashboard_validation: cleanup for chart {chart_key!r}")
+            if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                raise
+            raise ReadError(f"dashboard_validation.assert_chart_tooltips_match_db_sample: read failed for chart {chart_key!r}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
         has_text = section.get_by_text(label, exact=True).count() > 0
         if has_title or has_text:
             visible_ranked.append((label, count))
@@ -308,18 +320,23 @@ def assert_chart_tooltips_match_db_sample(
                 matched += 1
                 break
             except LoadTimeoutError as exc:
-                # Hover hit-test flake — retry, then try another segment.
-                last_error = exc
-                dashboard.dismiss_tooltip()
-                time.sleep(0.3)
+                try:
+                    dashboard.dismiss_tooltip()
+                except (PlaywrightError, AssertionError) as cleanup_error:
+                    handle_cleanup_error(cleanup_error, f"dashboard_validation: cleanup for chart {chart_key!r}")
+                raise
             except AssertionError:
                 # Real tooltip value mismatch vs DB — fail immediately.
                 dashboard.dismiss_tooltip()
                 raise
-            except Exception as exc:  # noqa: BLE001 — retry once on transient flake
-                last_error = exc
-                dashboard.dismiss_tooltip()
-                time.sleep(0.3)
+            except (PlaywrightError, ReadError, LoadTimeoutError) as read_error:
+                try:
+                    dashboard.dismiss_tooltip()
+                except (PlaywrightError, AssertionError) as cleanup_error:
+                    handle_cleanup_error(cleanup_error, f"dashboard_validation: cleanup for chart {chart_key!r}")
+                if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                    raise
+                raise ReadError(f"dashboard_validation.assert_chart_tooltips_match_db_sample: read failed for chart {chart_key!r}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
         if last_error is None:
             dashboard.dismiss_tooltip()
             continue
@@ -376,8 +393,10 @@ def assert_withdrawal_tooltips_match_db_via_scan(
     for x_ratio, y_ratio in positions:
         try:
             box = section.bounding_box(timeout=2000)
-        except Exception:
-            box = None
+        except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+            if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                raise
+            raise ReadError(f"page.assert_withdrawal_tooltips_match_db_via_scan: read for dashboard={redact_read_error(dashboard)}, db_client={redact_read_error(db_client)}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
         if not box:
             continue
         try:
@@ -388,13 +407,17 @@ def assert_withdrawal_tooltips_match_db_via_scan(
                 },
                 force=True,
             )
-        except Exception:
-            continue
+        except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+            if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                raise
+            raise ReadError(f"page.assert_withdrawal_tooltips_match_db_via_scan: read for dashboard={redact_read_error(dashboard)}, db_client={redact_read_error(db_client)}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
         time.sleep(0.25)
         try:
             tip = dashboard.get_tooltip_text()
-        except Exception:
-            tip = ""
+        except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+            if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                raise
+            raise ReadError(f"page.assert_withdrawal_tooltips_match_db_via_scan: read for dashboard={redact_read_error(dashboard)}, db_client={redact_read_error(db_client)}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
         if not tip:
             continue
         tip_norm = tip.replace("\u200f", "").replace(",", "")
@@ -405,8 +428,10 @@ def assert_withdrawal_tooltips_match_db_via_scan(
                 found[label] = expected
         try:
             dashboard.dismiss_tooltip()
-        except Exception:
-            pass
+        except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+            if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                raise
+            raise ReadError(f"page.assert_withdrawal_tooltips_match_db_via_scan: read for dashboard={redact_read_error(dashboard)}, db_client={redact_read_error(db_client)}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
         if len(found) >= sample_size:
             break
 

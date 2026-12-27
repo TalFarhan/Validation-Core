@@ -15,7 +15,11 @@ from typing import Literal
 from playwright.sync_api import FrameLocator, Locator, Page, expect
 
 from config.settings import settings
+from core.base_page import BasePage, resolve_retry_page
 from reports.test_run_report import get_current_report
+from playwright.sync_api import Error as PlaywrightError
+from core.errors import redact_read_error
+from core.components.input import InputOptions, fill_input
 
 SlicerKind = Literal["dropdown", "checkbox", "search"]
 SlicerHost = Literal["report", "visual_sandbox"]
@@ -57,6 +61,8 @@ class Slicer:
         settle: Callable[..., bool | None] | None = None,
         clear_all_control: Locator | None = None,
         timeout_ms: int | None = None,
+        *,
+        retry_page: BasePage | None = None,
     ) -> None:
         self._page = page
         self._frame = frame
@@ -70,6 +76,18 @@ class Slicer:
             "button",
             name=_CLEAR_ALL_NAME,
         )
+        self._retry_page = retry_page
+
+    def retry_owner(self) -> BasePage:
+        """Return the page object that performs this component's read retries."""
+        owner = getattr(self, "_retry_page", None)
+        if owner is None:
+            owner = resolve_retry_page(
+                self._page, timeout_ms=getattr(self, "_timeout", settings.DEFAULT_TIMEOUT)
+            )
+            self._retry_page = owner
+        return owner
+
 
     def _definition(self, slicer_id: str) -> SlicerDefinition:
         try:
@@ -125,17 +143,22 @@ class Slicer:
         )
 
     def close_open(self) -> None:
-        self._page.keyboard.press("Escape")
-        self._page.keyboard.press("Escape")
+        from core.portal.page import OverlayOptions, ReportShell
+
+        ReportShell.dismiss_overlay_for(
+            self._page,
+            options=OverlayOptions(escape_count=2, click_backdrop=False),
+        )
 
     def _dropdown_shows_selection(
         self, dropdown: Locator, option_name: str
     ) -> bool:
-        try:
+        def _read_attempt_E795(_retry_step):
             text = (dropdown.inner_text() or "").replace("\u200f", "")
-            return option_name in text
-        except Exception:
-            return False
+            return ("return", (option_name in text))
+        _read_signal_E795 = self.retry_owner().retry_with_backoff(_read_attempt_E795, description=f"Slicer._dropdown_shows_selection: read for option_name={redact_read_error(option_name)}", retry_on=(PlaywrightError,))
+        if _read_signal_E795 is not None:
+            return _read_signal_E795[1]
 
     def select(self, slicer_id: str, value: str) -> None:
         definition = self._definition(slicer_id)
@@ -217,28 +240,42 @@ class Slicer:
 
     def search(self, slicer_id: str, query: str) -> None:
         field, submit, _clear = self._search_parts(slicer_id)
-        self._call_settle("before_search")
-        expect(field).to_be_visible(timeout=self._timeout)
-        field.click(force=True)
-        field.fill(str(query))
-        submit.click(force=True)
-        self._call_settle("after_search", required=True)
+        def submitted():
+            submit.click(force=True)
+            self._call_settle("after_search", required=True)
+
+        fill_input(
+            self._page,
+            field,
+            str(query),
+            options=InputOptions(
+                click="force",
+                require_visible=True,
+                timeout_ms=self._timeout,
+                before=lambda: self._call_settle("before_search"),
+                after=submitted,
+            ),
+        )
 
     def clear_search(self, slicer_id: str) -> None:
         field, _submit, clear_btn = self._search_parts(slicer_id)
-        try:
-            current = (field.input_value(timeout=1000) or "").strip()
-        except Exception:
-            current = ""
+        current = self.retry_owner().retry_with_backoff(
+            lambda _retry_step: ((field.input_value(timeout=1000) or "").strip()),
+            description=f"Slicer.clear_search: read for slicer_id={redact_read_error(slicer_id)}",
+            retry_on=(PlaywrightError,),
+        )
         if not current and clear_btn.count() == 0:
             return
         self._call_settle("before_search")
         if clear_btn.count() > 0:
             clear_btn.click(force=True)
         else:
-            field.click(force=True)
-            field.fill("")
-            field.press("Enter")
+            fill_input(
+                self._page,
+                field,
+                "",
+                options=InputOptions(click="force", commit=("Enter",)),
+            )
         self._call_settle("after_search", required=False)
 
     def clear_all(self, *, wait_full_timeout: bool = True) -> None:

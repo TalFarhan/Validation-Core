@@ -44,9 +44,9 @@ def _apply_golden_range(page) -> dict:
 
 
 def _require_card(cards: dict, key: str):
-    """Return one card, or skip when the page did not expose that title."""
+    """Return one card, or fail when the page did not expose that title."""
     if key not in cards:
-        pytest.skip(f"Missing Page Object reader for {key}")
+        raise AssertionError(f"StatusPicturePage.read_cards: read failed for card {key!r}: value is missing")
     return cards[key]
 
 
@@ -156,7 +156,7 @@ def test_screen_1_alerts_by_category(status_picture_dashboard):
     ):
         actual = status_picture_dashboard.read_alerts_by_category()
         if not actual:
-            pytest.skip("Missing Page Object reader for alerts_by_category")
+            raise AssertionError("StatusPicturePage.read_alerts_by_category: read failed for alerts_by_category: no values")
         expected = screen["metrics"]["alerts_by_category"]["values"]
         _assert_golden_entries(actual, expected)
 
@@ -182,7 +182,7 @@ def test_screen_1_top_settlements(status_picture_dashboard):
     ):
         actual = status_picture_dashboard.read_top_10_settlements()
         if not actual:
-            pytest.skip("Missing Page Object reader for top_10_settlements")
+            raise AssertionError("StatusPicturePage.read_top_10_settlements: read failed for top_10_settlements: no values")
         expected = screen["metrics"]["top_10_settlements"]["values"]
         tie = _tie_value(expected)
         # Settlements above the tie keep their exact names and counts.

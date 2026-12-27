@@ -326,10 +326,10 @@ pytest tests/ui/fleet_dashboard/test_dashboard_filters.py::test_status_filter_na
 
 ## אותו רעיון במסך רשויות (בלי JSON נפרד)
 
-ב-`pages/authorities_status/page.py` התגיות יושבות כזוגות `(id, תווית עברית)`:
+ב-`pages/authorities_status/common.py` התגיות יושבות כזוגות `(id, תווית עברית)`:
 
 ```python
-_FILTER_ROLES = (
+FILTER_ROLES = (
     ("date", "בחירת תאריך"),
     ("district", "בחירת מחוז"),
     ("sub_district", "בחירת נפה"),
@@ -345,6 +345,23 @@ page.wait_for_screen_1_idle()
 
 הערכים הצפויים (המספרים) יושבים ב-`data/reshuyot/db_sanity.yaml`, לא בטסט.  
 הטסט טוען את הבלוק, מפעיל את הפילטרים שכתובים שם, קורא את המסך, ומשווה מפתח מול מפתח.
+
+### מבנה הקוד של מסך הרשויות
+
+`pages/authorities_status/page.py` הוא facade: המחלקה `AuthoritiesStatusPage` מאחדת את שבעת המסכים ושומרת על הממשק הקיים שממנו הטסטים מייבאים אותה.
+
+| קובץ | מחלקה | אחריות |
+|------|-------|--------|
+| `pages/authorities_status/common.py` | `AuthoritiesStatusCommon` | אתחול, ניווט, פילטרים, קריאה משותפת ותצוגת טבלה |
+| `pages/authorities_status/screen1.py` | `AuthoritiesStatusScreen1` | מסך 1 |
+| `pages/authorities_status/screen2.py` | `AuthoritiesStatusScreen2` | מסך 2 |
+| `pages/authorities_status/screen3.py` | `AuthoritiesStatusScreen3` | מסך 3 |
+| `pages/authorities_status/screen4.py` | `AuthoritiesStatusScreen4` | מסך 4 |
+| `pages/authorities_status/screen5.py` | `AuthoritiesStatusScreen5` | מסך 5 |
+| `pages/authorities_status/screen6.py` | `AuthoritiesStatusScreen6` | מסך 6 |
+| `pages/authorities_status/screen7.py` | `AuthoritiesStatusScreen7` | מסך 7 |
+
+כל מחלקת מסך יורשת מ-`AuthoritiesStatusCommon`, שיורשת מ-`ReportShell`. כל המסכים חולקים מופע אחד ואת אותו דף דפדפן. סקריפטי JavaScript ארוכים נמצאים ב-`pages/authorities_status/js/common/` וב-`pages/authorities_status/js/screen1/` עד `screen7/`, ונטענים באמצעות `load_script`. שינוי ייעודי למסך נעשה בקובץ של אותו מסך.
 
 ---
 
@@ -570,7 +587,7 @@ Page Object:  מוצא את הסלייסר, לוחץ, ממתין, קורא KPI �
 
 | דפוס | בפרויקט |
 |------|---------|
-| Inheritance | `BasePage` → `ReportShell` → `AuthoritiesStatusPage` |
+| Inheritance | `BasePage` → `ReportShell` → `AuthoritiesStatusCommon` → `AuthoritiesStatusScreen1`…`AuthoritiesStatusScreen7` → `AuthoritiesStatusPage` |
 | Composition | העמוד **מרכיב** `Slicer` / `KPI` / `VisualTable` — לא יורש מהם |
 
 `Slicer` הוא משתף פעולה, לא מחלקת בסיס.
@@ -718,6 +735,11 @@ db/clients/<דוח>.py                 ← מחסן, SELECT בלבד
 3. **Page Object Discipline** — הטסט לא מדבר עם לוקייטורים.
 4. **Warehouse as Source of Truth** — ב-E2E האמת היא SQL, לא "נראה לי מהמסך".
 5. **Observability** — ריצה בלי CSV/HTML/screenshot בכשל אינה שלמה.
+6. **Refactoring Preserves Test Validation** — רפקטורינג אינו משנה את מה שטסט מאמת. כל שינוי בתוצאות pass/fail/skip חייב להיות מפורט ומוסבר.
+7. **Failed Reads Fail Tests** — קריאה שנכשלה היא כשל של הטסט, ולא ערך ריק או skip.
+8. **Core Contains No Dashboard-Specific Knowledge** — `core/` אינו מכיל ידע ייחודי לדשבורד מסוים.
+9. **Single Source of Shared Logic and Public Interfaces** — לוגיקה משותפת קיימת במקום אחד; אסור לייבא פונקציות `_private` בין מודולים.
+10. **Incremental, Independently Verifiable Delivery** — כל פיצ'ר נמסר בשלבים קטנים, שכל אחד מהם ניתן לאימות בנפרד.
 
 פירוט מלא: [`.specify/memory/constitution.md`](../.specify/memory/constitution.md).
 

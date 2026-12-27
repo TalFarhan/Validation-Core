@@ -355,7 +355,15 @@ UI נקרא דרך Layer 2 (`KPI.number` / `KPI.read_text` / `KPI.scale` / `Char
 
 מיפוי בקוד:
 
-- דף: `pages/authorities_status/page.py` (`AuthoritiesStatusPage`)
+- דף (facade): `pages/authorities_status/page.py` (`AuthoritiesStatusPage`)
+- התנהגות משותפת: `pages/authorities_status/common.py` (`AuthoritiesStatusCommon`)
+- מסך 1: `pages/authorities_status/screen1.py` (`AuthoritiesStatusScreen1`)
+- מסך 2: `pages/authorities_status/screen2.py` (`AuthoritiesStatusScreen2`)
+- מסך 3: `pages/authorities_status/screen3.py` (`AuthoritiesStatusScreen3`)
+- מסך 4: `pages/authorities_status/screen4.py` (`AuthoritiesStatusScreen4`)
+- מסך 5: `pages/authorities_status/screen5.py` (`AuthoritiesStatusScreen5`)
+- מסך 6: `pages/authorities_status/screen6.py` (`AuthoritiesStatusScreen6`)
+- מסך 7: `pages/authorities_status/screen7.py` (`AuthoritiesStatusScreen7`)
 - עוזר השוואה למסכים 4–7: `tests/sanity/authorities_status_dashboard/yaml_screen.py`
 - מתקן: `tests/sanity/authorities_status_dashboard/conftest.py`
 - טסט מסך 1: `tests/sanity/authorities_status_dashboard/test_screen1_sanity.py`

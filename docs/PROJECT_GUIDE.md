@@ -126,7 +126,7 @@ units_breakdown:
   מחוז צפון: 71
 ```
 
-הטסט של הגרף קורא את הוויזואל דרך "הצג כטבלה" ומשווה כל תווית לערך בקובץ. אם הגרף לא חשף אף תווית מהרשומה, הבדיקה מדווחת `skip`. ערך גלוי שגוי הוא כשל.
+הטסט של הגרף קורא את הוויזואל דרך "הצג כטבלה" ומשווה כל תווית לערך בקובץ. אם הגרף לא חשף אף תווית מהרשומה, הבדיקה הקיימת מדווחת `skip`. לפי עיקרון IX ב[חוקה](../.specify/memory/constitution.md), קריאה שנכשלה חייבת לגרום לכשל של הטסט, ולא לערך ריק או ל-`skip`. ערך גלוי שגוי הוא כשל.
 
 **ג. Parity — YAML עם SQL, קוראים גנריים**  
 `data/alerts/alerts_contract.yaml` אינו רשימת מספרים. כל מדד הוא:
@@ -220,6 +220,21 @@ units_breakdown:
 | `visual.py` | scope, ריק מול אפס, ספירת סימנים | שמות דוחות |
 | `visual_table.py` | קליק ימני, "הצג כטבלה" / "Show as a table", קריאת גריד, "חזרה לדוח" | כותרת גרף של הצי, אסימון `סה"כ` |
 
+#### Shared Power BI actions
+
+Dashboard pages use these public actions and supply their own titles, labels, and generic options.
+
+| Action | Public API |
+| --- | --- |
+| Dismiss a menu or backdrop | `ReportShell.dismiss_overlay(options=OverlayOptions(...), target=...)`. Standalone components call `ReportShell.dismiss_overlay_for(page, frame_provider, options=..., target=...)`. |
+| Secondary authentication | A gated dashboard sets `secondary_auth_handler = staticmethod(bypass_secondary_auth)`. `ReportShell` dispatches the handler; the default is a no-op. The sign-in flow remains in `pages/secondary_auth.py`. |
+| Find a visual container | `find_visual_container(root, title, anchor=..., options=VisualContainerOptions(...), retry_page=...)` in `core/components/visual.py`. |
+| Find and fill an input | `find_input(frame, labels, exact=...)` and `fill_input(page, target, value, options=InputOptions(...), retry_page=...)` in `core/components/input.py`. |
+| Read a KPI | `KPI.read(title, container=..., scope=..., options=KPIReadOptions(...))`, `read_kpi_locator(locator, output=...)`, and `read_kpi_snapshot(title, options)` in `core/components/kpi.py`. |
+| Scroll a virtual grid | `scroll_grid(grid, mode)` and `wait_for_grid_paint(grid)` in `core/components/virtual_grid.py`. |
+
+`tests/unit/test_core_public_imports.py` checks that dashboard pages use only public functions from `core/`.
+
 ### 3.4 שכבה 3 — `data/<report>/`
 
 `core/` לא קורא את הקבצים האלה.
@@ -260,6 +275,33 @@ units_breakdown:
 - טסט מפעיל את הדפדפן דרך אובייקט העמוד.
 - שינוי בשכבה 0 או 2 נמדד מול עשן הצי.
 - שאילתה עסקית נשארת ב-`db/clients/` ונשארת `SELECT`.
+- רפקטורינג אינו משנה את מה שטסט מאמת. כל שינוי בתוצאות pass/fail/skip חייב להיות מפורט ומוסבר.
+- קריאה שנכשלה היא כשל של הטסט, ולא ערך ריק או skip.
+- `core/` אינו מכיל ידע ייחודי לדשבורד מסוים.
+- לוגיקה משותפת קיימת במקום אחד; אסור לייבא פונקציות `_private` בין מודולים.
+- כל פיצ'ר נמסר בשלבים קטנים, שכל אחד מהם ניתן לאימות בנפרד.
+
+### 3.8 Page reader errors, optional UI, and cleanup
+
+**Failed reads.** A reader that supplies data to an assertion must fail explicitly when it cannot locate, retrieve, or parse that data. Raise `ReadError` from `core/errors.py`, chained with `from exc`. The message identifies the page object, reader, step, and target, followed by the original error type and message. Use `redact_read_error()` for diagnostic values. Callers propagate `ReadError` and `LoadTimeoutError`; both inherit from `AssertionError`, so a caller that handles an ordinary assertion must re-raise these two errors first. A failed read must not become an empty value, an omitted assertion, or a skipped test.
+
+**Retries.** Catch specific exceptions, such as `playwright.sync_api.TimeoutError` for waits and `playwright.sync_api.Error` for browser reads. For a repeatable read, use the existing retry method:
+
+```python
+text = self.retry_with_backoff(
+    lambda step_ms: locator.inner_text(timeout=step_ms),
+    description="ReportShell.read_title: read failed for report title",
+    retry_on=(PlaywrightError,),
+)
+```
+
+A successful value, including `0`, `False`, empty text, or an empty collection, is returned immediately. Exhausted retries raise `LoadTimeoutError` with the original cause. Inner `ReadError` and `LoadTimeoutError` propagate without another retry cycle. A closed page or browser fails immediately. Parsing errors (`ValueError`, `TypeError`, `KeyError`) fail immediately with context, and unexpected programming errors propagate. Shared components receive the owning page through the optional `retry_page` argument and use `resolve_retry_page()` when used independently. Existing retry callers that omit `retry_on` retain their previous behavior.
+
+**Optional UI.** Confirm absence with a successful presence check. Document beside the reader which element is optional, which condition is tolerated, and why. For example, a loading spinner may never appear if the report has already loaded; a spinner that appears and remains visible fails. If an optional element is present and its content is required, failing to read that content fails the test. A closed browser is never treated as optional absence.
+
+**Cleanup.** Catch only expected browser errors for browser cleanup and expected file errors for file cleanup. If cleanup fails while another error is active, preserve the original error and attach the cleanup details with `add_note()`. If required cleanup fails after a successful operation, raise a contextual failure. `handle_cleanup_error()` in `core/errors.py` implements this behavior for cleanup performed inside an active exception handler. Supplementary diagnostics for an already failing test may be omitted if collecting them fails, provided the original test failure remains.
+
+Report newly failing tests as findings. Keep assertions, reference data, and skip conditions intact, and run `tests/ui/fleet_dashboard/` after changing shared or navigation code.
 
 ---
 
@@ -333,6 +375,8 @@ units_breakdown:
 | תמ"צ מחסים ציבוריים | `PublicSheltersPage` | אותו מסך כניסה משני |
 
 מסך הכניסה המשותף יושב ב-`pages/secondary_auth.py`. `ReportShell` רק קורא ל-hook. מימוש הלחיצות נשאר מחוץ ל-`core/`.
+
+**הערכת מצב רשויות** — `pages/authorities_status/page.py` מכיל את ה-facade‏ `AuthoritiesStatusPage`, שמאחד שבע מחלקות מסך: `AuthoritiesStatusScreen1` עד `AuthoritiesStatusScreen7` בקבצים `pages/authorities_status/screen1.py` עד `pages/authorities_status/screen7.py`. כל אחת מהן יורשת מ-`AuthoritiesStatusCommon` ב-`pages/authorities_status/common.py`, שבו נמצאים הניווט, הפילטרים והקריאה המשותפים. סקריפטי JavaScript ארוכים שמורים ב-`pages/authorities_status/js/`. הטסטים ממשיכים לייבא את `AuthoritiesStatusPage` מ-`pages.authorities_status.page`.
 
 ### 5.3 עומק במבט אחד
 

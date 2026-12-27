@@ -103,6 +103,18 @@
 - **[Entity 1]**: [What it represents, key attributes without implementation]
 - **[Entity 2]**: [What it represents, relationships to other entities]
 
+## Validation and Delivery Constraints *(mandatory)*
+
+- **VC-001**: Refactoring MUST NOT change what a test validates. Any change
+  in pass/fail/skip results MUST be listed and explained.
+- **VC-002**: A failed read MUST cause a test failure, never an empty value
+  or a skip.
+- **VC-003**: `core/` MUST contain no dashboard-specific knowledge.
+- **VC-004**: Shared logic MUST exist in one place. Modules MUST NOT import
+  `_private` functions across modules.
+- **VC-005**: Each feature MUST be delivered in small, independently
+  verifiable steps.
+
 ## Architectural Constraints *(mandatory for core/portal and page-object work)*
 
 <!--

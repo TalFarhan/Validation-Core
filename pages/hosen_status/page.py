@@ -5,8 +5,7 @@ from __future__ import annotations
 import re
 import time
 
-from playwright.sync_api import Error, Locator, Page, expect
-from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
+from playwright.sync_api import Locator, Page, expect
 
 from config.settings import settings
 from core.components.kpi import KPI
@@ -14,6 +13,12 @@ from core.components.slicer import Slicer, SlicerDefinition
 from core.components.virtual_grid import collect_virtualized_rows
 from core.components.visual_table import VisualTable, target_within_bounds
 from core.portal.page import ReportShell
+from playwright.sync_api import Error as PlaywrightError
+from core.errors import LoadTimeoutError, ReadError, redact_read_error, restore_read_state, save_read_state, handle_cleanup_error
+from core.portal.page import ESCAPE_OVERLAY
+from core.components.input import InputOptions, InputRecovery, fill_input
+from core.components.visual import VisualContainerOptions, find_visual_container
+from core.components.kpi import KPIReadOptions
 
 _BIDI = ("\u200f", "\u200e", "\u202a", "\u202b", "\u202c")
 _PERCENT = re.compile(r"\d+(?:[.,]\d+)?\s*%")
@@ -350,32 +355,33 @@ class HosenStatusPage(ReportShell):
             definitions=(
                 SlicerDefinition(id=slicer_id, role_name=role_name, kind="dropdown"),
             ),
-            timeout_ms=self.timeout,
+            timeout_ms=self.timeout, retry_page=self,
         )
 
     def section_anchor_visible(self, section: str) -> bool:
         """True when that Screen 1 block is on the landing page."""
         frame = self._report_frame()
-        try:
+        def _read_attempt_E400(_retry_step):
             if section == "survey_status":
                 locator = frame.get_by_text("הזינו את הסקר", exact=False)
-                return locator.count() > 0 and locator.first.is_visible()
+                return ("return", (locator.count() > 0 and locator.first.is_visible()))
             if section == "kpis":
-                return self._national_title() != ""
+                return ("return", (self._national_title() != ""))
             if section == "resilience_scores":
                 header = frame.get_by_role("columnheader", name=_RESILIENCE_TITLE)
-                return header.count() > 0 and header.first.is_visible()
+                return ("return", (header.count() > 0 and header.first.is_visible()))
             if section in ("active_filters", "filters"):
-                return frame.get_by_role("combobox").count() > 0
+                return ("return", (frame.get_by_role("combobox").count() > 0))
             if section == "date":
                 control, _names = self._filter_control(
                     "date", self._filter_role_names("date")
                 )
                 if control is None:
-                    return False
-                return control.count() > 0 and control.first.is_visible()
-        except Exception:
-            return False
+                    return ("return", (False))
+                return ("return", (control.count() > 0 and control.first.is_visible()))
+        _read_signal_E400 = self.retry_with_backoff(_read_attempt_E400, description=f"HosenStatusPage.section_anchor_visible: read for section={redact_read_error(section)}", retry_on=(PlaywrightError,))
+        if _read_signal_E400 is not None:
+            return _read_signal_E400[1]
         return False
 
     def _screen_1_settle(self, kind: str = "after_select", **_kwargs) -> bool:
@@ -398,11 +404,15 @@ class HosenStatusPage(ReportShell):
         spinner = frame.locator("[class*='spinner'], [aria-busy='true']").filter(
             visible=True
         )
+        # Optional UI: Loading spinner may be absent; tolerate absence only, while a spinner that remains visible should fail.
+        # The report may finish loading before this check; a zero count confirms absence.
         try:
             if spinner.count() > 0:
                 expect(spinner.first).to_be_hidden(timeout=self.timeout)
-        except Exception:
-            pass
+        except (PlaywrightError, AssertionError, ValueError, TypeError, KeyError) as read_error:
+            if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                raise
+            raise ReadError(f"HosenStatusPage._hide_visible_spinner: read for spinner: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
 
     def _wait_for_screen_1_settled(self) -> None:
         """Expect a visible loading spinner to hide, then the ready locator."""
@@ -421,26 +431,29 @@ class HosenStatusPage(ReportShell):
         box placeholder is the Hebrew title.
         """
         hook = settle or self._screen_1_settle
-        try:
-            self._report_frame().wait_for_function(
-                """(hints) => {
-                  const docs = [document];
-                  for (const iframe of document.querySelectorAll('iframe')) {
-                    try {
-                      if (iframe.contentDocument) docs.push(iframe.contentDocument);
-                    } catch (err) {}
-                  }
-                  return docs.some((doc) =>
-                    [...doc.querySelectorAll('input')].some((node) =>
-                      hints.some((hint) => (node.placeholder || '').includes(hint))
-                    )
-                  );
-                }""",
-                arg=list(role_names),
-                timeout=self.timeout,
+
+        def filter_input_present(_step_ms):
+            for sandbox in self.page.frames:
+                if "Sandbox" not in (sandbox.url or ""):
+                    continue
+                for hint in role_names:
+                    if sandbox.locator(f"input[placeholder*='{hint}']").count() > 0:
+                        return True
+            return False
+
+        # Sandbox frames are cross-origin, so inspect each frame directly.
+        # A successful absence check lets the search below decide whether this
+        # filter is available; browser read errors still fail the test.
+        deadline = time.monotonic() + self.timeout / 1000
+        while True:
+            present = self.retry_with_backoff(
+                filter_input_present,
+                description=f"HosenStatusPage._select_smart_filter: read for role_names={redact_read_error(role_names)}, value={redact_read_error(value)}",
+                retry_on=(PlaywrightError,),
             )
-        except Exception:
-            pass
+            if present or time.monotonic() >= deadline:
+                break
+            self.page.wait_for_timeout(250)
         field = None
         owner = None
         viewport = self.page.viewport_size or {"width": 1600, "height": 900}
@@ -449,16 +462,18 @@ class HosenStatusPage(ReportShell):
                 continue
             for hint in role_names:
                 candidate = frame.locator(f"input[placeholder*='{hint}']")
-                try:
-                    count = candidate.count()
-                except Exception:
-                    continue
+                count = self.retry_with_backoff(
+                    lambda _retry_step: (candidate.count()),
+                    description=f"HosenStatusPage._select_smart_filter: read for role_names={redact_read_error(role_names)}, value={redact_read_error(value)}",
+                    retry_on=(PlaywrightError,),
+                )
                 for index in range(count):
                     item = candidate.nth(index)
-                    try:
-                        box = item.bounding_box()
-                    except Exception:
-                        continue
+                    box = self.retry_with_backoff(
+                        lambda _retry_step: (item.bounding_box()),
+                        description=f"HosenStatusPage._select_smart_filter: read for role_names={redact_read_error(role_names)}, value={redact_read_error(value)}",
+                        retry_on=(PlaywrightError,),
+                    )
                     if box is None or box["width"] < 8 or box["height"] < 8:
                         continue
                     center_x = box["x"] + box["width"] / 2
@@ -486,20 +501,23 @@ class HosenStatusPage(ReportShell):
             search_input = field
             shell.click(timeout=5000)
             # force=True bypasses the ul.TokensContainer overlay that intercepts pointer events.
-            search_input.click(force=True)
-            search_input.fill(value, force=True)
-            search_input.press("Enter")
+            fill_input(
+                self.page,
+                search_input,
+                value,
+                options=InputOptions(click="force", force_fill=True, commit=("Enter",)),
+            )
             if self._smart_filter_label(role_names) != value and not self._filter_value_visible(value):
                 choice = owner.locator("li").get_by_text(value, exact=True).filter(
                     visible=True
                 )
                 expect(choice.first).to_be_visible(timeout=5000)
                 choice.first.click(force=True)
-        except Exception as exc:
-            self._dropdown_trace = f"{type(exc).__name__}:{str(exc).splitlines()[0][:140]}"
-            self.page.keyboard.press("Escape")
-            return False
-        self.page.keyboard.press("Escape")
+        except (PlaywrightError, AssertionError, ValueError, TypeError, KeyError) as read_error:
+            if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                raise
+            raise ReadError(f"HosenStatusPage._select_smart_filter: read for role_names={redact_read_error(role_names)}, value={redact_read_error(value)}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
+        self.dismiss_overlay(options=ESCAPE_OVERLAY)
         if self._smart_filter_label(role_names) == value or self._filter_value_visible(value):
             hook("after_select")
             return True
@@ -511,10 +529,11 @@ class HosenStatusPage(ReportShell):
         exact = re.compile(rf"^{re.escape(value)}$")
         for scope in (frame, self.page):
             choice = scope.locator("li, [role='option']").filter(has_text=exact)
-            try:
-                count = min(choice.count(), 8)
-            except Exception:
-                continue
+            count = self.retry_with_backoff(
+                lambda _retry_step: (min(choice.count(), 8)),
+                description=f"HosenStatusPage._click_open_choice: read for value={redact_read_error(value)}",
+                retry_on=(PlaywrightError,),
+            )
             for index in range(count):
                 item = choice.nth(index)
                 try:
@@ -522,8 +541,10 @@ class HosenStatusPage(ReportShell):
                         continue
                     item.click(timeout=3000)
                     return True
-                except Exception:
-                    continue
+                except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+                    if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                        raise
+                    raise ReadError(f"HosenStatusPage._click_open_choice: read for value={redact_read_error(value)}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
         return False
 
     def _filter_value_visible(self, value: str) -> bool:
@@ -535,11 +556,8 @@ class HosenStatusPage(ReportShell):
             if "Sandbox" not in (frame.url or ""):
                 continue
             chip = frame.get_by_text(value, exact=True).filter(visible=True)
-            try:
-                if chip.count() > 0:
-                    return True
-            except Exception:
-                continue
+            if self.retry_with_backoff(lambda _retry_step: (chip.count() > 0), description=f"HosenStatusPage._filter_value_visible: read for value={redact_read_error(value)}", retry_on=(PlaywrightError,)):
+                return True
         return False
 
     def _smart_filter_label(self, role_names: tuple[str, ...]) -> str:
@@ -558,17 +576,19 @@ class HosenStatusPage(ReportShell):
             if "Sandbox" not in (frame.url or ""):
                 continue
             shells = frame.locator("ul.TokensContainer")
-            try:
-                count = shells.count()
-            except Exception:
-                continue
+            count = self.retry_with_backoff(
+                lambda _retry_step: (shells.count()),
+                description=f"HosenStatusPage._smart_filter_label: read for role_names={redact_read_error(role_names)}",
+                retry_on=(PlaywrightError,),
+            )
             boxes: list[tuple[float, Locator]] = []
             for item_index in range(count):
                 item = shells.nth(item_index)
-                try:
-                    box = item.bounding_box()
-                except Exception:
-                    continue
+                box = self.retry_with_backoff(
+                    lambda _retry_step: (item.bounding_box()),
+                    description=f"HosenStatusPage._smart_filter_label: read for role_names={redact_read_error(role_names)}",
+                    retry_on=(PlaywrightError,),
+                )
                 if box is None or box["width"] < 8 or box["width"] > 450:
                     continue
                 if box["height"] < 8 or box["height"] > 120:
@@ -577,10 +597,11 @@ class HosenStatusPage(ReportShell):
             boxes.sort(key=lambda pair: pair[0])
             chips: list[str] = []
             for _top, item in boxes:
-                try:
-                    text = item.inner_text(timeout=2000)
-                except Exception:
-                    continue
+                text = self.retry_with_backoff(
+                    lambda _retry_step: (item.inner_text(timeout=2000)),
+                    description=f"HosenStatusPage._smart_filter_label: read for role_names={redact_read_error(role_names)}",
+                    retry_on=(PlaywrightError,),
+                )
                 cleaned = (
                     _plain(text).replace("×", "").replace("✕", "").replace("✖", "").strip()
                 )
@@ -593,11 +614,13 @@ class HosenStatusPage(ReportShell):
 
     def _report_frames(self) -> list:
         """The report iframe and the frames nested inside it."""
-        try:
+        if False:  # Keep callback assignments local to the enclosing function.
+            report = None
+        def _read_attempt_E412(_retry_step):
+            nonlocal report
             host = self.page.locator("main iframe, iframe").first.element_handle()
             report = host.content_frame() if host is not None else None
-        except Exception:
-            return []
+        self.retry_with_backoff(_read_attempt_E412, description='HosenStatusPage._report_frames: read for _report_frames', retry_on=(PlaywrightError,))
         if report is None:
             return []
         frames = [report]
@@ -618,20 +641,20 @@ class HosenStatusPage(ReportShell):
         """
         found: list[Locator] = []
         for child in self._report_frames():
-            try:
+            if False:  # Keep callback assignments local to the enclosing function.
+                combos = None
+                count = None
+            def _read_attempt_E413(_retry_step):
+                nonlocal combos, count
                 combos = child.get_by_role("combobox")
                 count = combos.count()
-            except Exception:
-                continue
+            self.retry_with_backoff(_read_attempt_E413, description='HosenStatusPage._unnamed_comboboxes: read for combos', retry_on=(PlaywrightError,))
             for index in range(count):
                 combo = combos.nth(index)
                 label = _plain(combo.get_attribute("aria-label") or "")
                 if label:
                     continue
-                try:
-                    if not combo.is_visible():
-                        continue
-                except Exception:
+                if self.retry_with_backoff(lambda _retry_step: (not combo.is_visible()), description='HosenStatusPage._unnamed_comboboxes: read for combo', retry_on=(PlaywrightError,)):
                     continue
                 found.append(combo)
         return found
@@ -646,14 +669,15 @@ class HosenStatusPage(ReportShell):
                 if choice.count() == 0:
                     choice = owner.get_by_role("checkbox", name=value, exact=True)
                 if choice.count() == 0:
-                    self.page.keyboard.press("Escape")
+                    self.dismiss_overlay(options=ESCAPE_OVERLAY)
                     continue
                 expect(choice.first).to_be_visible(timeout=self.timeout)
                 choice.first.click(force=True)
-            except Exception:
-                self.page.keyboard.press("Escape")
-                continue
-            self.page.keyboard.press("Escape")
+            except (PlaywrightError, AssertionError, ValueError, TypeError, KeyError) as read_error:
+                if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                    raise
+                raise ReadError(f"HosenStatusPage._select_unnamed_combobox: read for value={redact_read_error(value)}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
+            self.dismiss_overlay(options=ESCAPE_OVERLAY)
             self._screen_1_settle("after_select")
             return True
         return False
@@ -708,7 +732,7 @@ class HosenStatusPage(ReportShell):
                 ),
             ),
             settle=self._screen_1_settle,
-            timeout_ms=self.timeout,
+            timeout_ms=self.timeout, retry_page=self,
         )
         slicer.select(slicer_id, value)
 
@@ -720,10 +744,11 @@ class HosenStatusPage(ReportShell):
         stack = [host]
         while stack:
             current = stack.pop()
-            try:
-                children = list(current.child_frames)
-            except Exception:
-                continue
+            children = self.retry_with_backoff(
+                lambda _retry_step: (list(current.child_frames)),
+                description=f"HosenStatusPage._frames_under: read for host={redact_read_error(host)}",
+                retry_on=(PlaywrightError,),
+            )
             for child in children:
                 frames.append(child)
                 stack.append(child)
@@ -734,35 +759,57 @@ class HosenStatusPage(ReportShell):
         fallback: Locator | None = None
         fallback_frame = None
         for frame in frames:
-            boxes = frame.get_by_role("listbox")
-            try:
-                count = boxes.count()
-            except Exception:
+            is_detached = getattr(frame, "is_detached", None)
+            # Optional UI: a detached frame cannot display a listbox.
+            if callable(is_detached) and is_detached() is True:
                 continue
-            for index in range(count):
-                box = boxes.nth(index)
+            def read_frame(_step_ms):
+                frame_fallback = None
                 try:
-                    if not box.is_visible():
-                        continue
-                except Exception:
-                    continue
-                label = _plain(box.get_attribute("aria-label") or "")
-                if label == "SlicerDate":
-                    return box, frame
-                if fallback is None:
-                    fallback = box
-                    fallback_frame = frame
+                    boxes = frame.get_by_role("listbox")
+                    count = boxes.count()
+                    for index in range(count):
+                        box = boxes.nth(index)
+                        if not box.is_visible():
+                            continue
+                        label = _plain(box.get_attribute("aria-label") or "")
+                        if label == "SlicerDate":
+                            return box, True
+                        if frame_fallback is None:
+                            frame_fallback = box
+                except PlaywrightError as exc:
+                    # Optional UI: the frame detached during the search. Skip it
+                    # only when the page is open and detachment is confirmed.
+                    if (
+                        "Frame was detached" in str(exc)
+                        and self.page.is_closed() is not True
+                        and callable(is_detached)
+                        and is_detached() is True
+                    ):
+                        return None, False
+                    raise
+                return frame_fallback, False
+
+            found, preferred = self.retry_with_backoff(
+                read_frame,
+                description=f"HosenStatusPage._visible_listbox: read for frames={redact_read_error(frames)}",
+                retry_on=(PlaywrightError,),
+            )
+            if preferred:
+                return found, frame
+            if fallback is None and found is not None:
+                fallback = found
+                fallback_frame = frame
         return fallback, fallback_frame
 
     def _frame_has_slicer_date_combobox(self, frame) -> bool:
         """True when this frame holds the combobox ``Slicer.select`` will click."""
-        try:
-            return (
-                frame.get_by_role("combobox", name="SlicerDate", exact=True).count()
-                > 0
-            )
-        except Exception:
-            return False
+        return self.retry_with_backoff(
+            lambda _retry_step: (frame.get_by_role("combobox", name="SlicerDate", exact=True).count()
+                > 0),
+            description=f"HosenStatusPage._frame_has_slicer_date_combobox: read for frame={redact_read_error(frame)}",
+            retry_on=(PlaywrightError,),
+        )
 
     def _select_date_combobox(self, control: Locator, value: str, settle=None) -> None:
         """Open the resolved date combobox once and choose ``value``.
@@ -831,7 +878,7 @@ class HosenStatusPage(ReportShell):
                 ),
             ),
             settle=hook,
-            timeout_ms=self.timeout,
+            timeout_ms=self.timeout, retry_page=self,
         ).select("date", value)
 
     def _click_open_date_option(self, frames, listbox: Locator | None, value: str) -> None:
@@ -851,17 +898,15 @@ class HosenStatusPage(ReportShell):
     def _visible_named_option(self, scope, value: str) -> Locator | None:
         """A visible option named ``value`` inside a listbox or a frame."""
         options = scope.get_by_role("option", name=value, exact=True)
-        try:
-            count = options.count()
-        except Exception:
-            return None
+        count = self.retry_with_backoff(
+            lambda _retry_step: (options.count()),
+            description=f"HosenStatusPage._visible_named_option: read for value={redact_read_error(value)}",
+            retry_on=(PlaywrightError,),
+        )
         for index in range(min(count, 8)):
             item = options.nth(index)
-            try:
-                if item.is_visible():
-                    return item
-            except Exception:
-                continue
+            if self.retry_with_backoff(lambda _retry_step: (item.is_visible()), description=f"HosenStatusPage._visible_named_option: read for value={redact_read_error(value)}", retry_on=(PlaywrightError,)):
+                return item
         return None
 
     def _choose_dropdown_option(self, control: Locator, value: str) -> None:
@@ -874,7 +919,7 @@ class HosenStatusPage(ReportShell):
             option = owner.get_by_text(value, exact=True)
         expect(option.first).to_be_visible(timeout=self.timeout)
         option.first.click(force=True)
-        self.page.keyboard.press("Escape")
+        self.dismiss_overlay(options=ESCAPE_OVERLAY)
 
     def read_screen_1_metrics(self) -> dict:
         """Landing-screen survey, KPIs, resilience rows, filters, and the date."""
@@ -889,18 +934,16 @@ class HosenStatusPage(ReportShell):
 
     def _read_screen_1_date(self) -> str:
         """Selected date label. The golden date stays in the YAML."""
-        try:
-            control, names = self._filter_control(
+        (control, names) = self.retry_with_backoff(
+            lambda _retry_step: (self._filter_control(
                 "date", self._filter_role_names("date")
-            )
-        except Exception:
-            return ""
+            )),
+            description='HosenStatusPage._read_screen_1_date: read for _read_screen_1_date',
+            retry_on=(PlaywrightError,),
+        )
         if control is None:
             return ""
-        try:
-            if control.count() == 0 or not control.first.is_visible():
-                return ""
-        except Exception:
+        if self.retry_with_backoff(lambda _retry_step: (control.count() == 0 or not control.first.is_visible()), description='HosenStatusPage._read_screen_1_date: read for control', retry_on=(PlaywrightError,)):
             return ""
         return self._selected_label(control, names)
 
@@ -955,8 +998,8 @@ class HosenStatusPage(ReportShell):
 
     def _mark_titled_dropdown(self, frame, role_names: tuple[str, ...]) -> Locator | None:
         """Mark the dropdown in one frame, including a nested visual frame."""
-        try:
-            found = frame.evaluate(
+        found = self.retry_with_backoff(
+            lambda _retry_step: (frame.evaluate(
                 """(needles) => {
                   const selector = '[role="combobox"], button, [role="button"], [aria-haspopup="listbox"], [class*="slicer-dropdown"], [class*="dropdown-menu"]';
                   const nodes = [...document.querySelectorAll('div, span, h3, p, button, label')];
@@ -1020,9 +1063,10 @@ class HosenStatusPage(ReportShell):
                   return false;
                 }""",
                 list(role_names),
-            )
-        except Exception:
-            return None
+            )),
+            description=f"HosenStatusPage._mark_titled_dropdown: read for role_names={redact_read_error(role_names)}",
+            retry_on=(PlaywrightError,),
+        )
         if not found:
             return None
         marked = frame.locator("[data-hosen-slicer='active']")
@@ -1074,8 +1118,8 @@ class HosenStatusPage(ReportShell):
             if locator.count() == 0:
                 return None
             node = locator.first
-        try:
-            marked = node.evaluate(
+        marked = self.retry_with_backoff(
+            lambda _retry_step: (node.evaluate(
                 """(el) => {
                   const needle = (el.textContent || '').trim().slice(0, 24);
                   let current = el.parentElement;
@@ -1091,9 +1135,10 @@ class HosenStatusPage(ReportShell):
                   }
                   return false;
                 }"""
-            )
-        except Exception:
-            return None
+            )),
+            description=f"HosenStatusPage._mark_card: read for title={redact_read_error(title)}",
+            retry_on=(PlaywrightError,),
+        )
         if not marked:
             return None
         return frame.locator("[data-hosen-card='active']")
@@ -1101,85 +1146,30 @@ class HosenStatusPage(ReportShell):
     def _clear_card_mark(self, host: Locator) -> None:
         try:
             host.evaluate("el => el.removeAttribute('data-hosen-card')")
-        except Exception:
+        except (PlaywrightError, ReadError, LoadTimeoutError) as cleanup_error:
+            handle_cleanup_error(cleanup_error, f"HosenStatusPage._clear_card_mark: cleanup for host={redact_read_error(host)}")
             return
-
-    def _percentage_from_snapshot(self, snapshot: str) -> str:
-        """Main grade from image accessible names. Yesterday's figure is skipped."""
-        for name in re.findall(r'img "([^"]*)"', snapshot or ""):
-            if "yesterday" in name.lower():
-                continue
-            value = _display_value(name)
-            if value:
-                return value
-        return ""
-
-    def _svg_grade(self, root: Locator) -> str:
-        """Percent painted in the card SVG. innerText is empty on tspan."""
-        node = root.locator(".value tspan").first
-        if node.count() == 0:
-            node = root.locator(
-                "xpath=.//*[local-name()='text' and contains("
-                "concat(' ', normalize-space(@class), ' '), ' value ')]"
-                "/*[local-name()='tspan']"
-            ).first
-        if node.count() == 0:
-            return ""
-        raw = node.text_content(timeout=self.timeout) or ""
-        grade = _main_percentage(_plain(raw))
-        return grade or _plain(raw)
 
     def _read_card(self, title: str) -> dict | None:
         """One assessment card. KPI is used when the title is the card name."""
-        try:
-            card = self._kpi().card(title)
-            if card.count() > 0 and card.is_visible():
-                percentage = self._svg_grade(card)
-                if not percentage:
-                    raw = ""
-                    try:
-                        raw = self._kpi().read_text(title)
-                    except Exception:
-                        raw = ""
-                    percentage = _main_percentage(_plain(raw))
-                try:
-                    signals = card.evaluate(_CARD_SIGNALS_JS)
-                except Exception:
-                    signals = []
-                return {
-                    "title": title,
-                    "percentage": percentage,
-                    "trend": _trend_word(signals if isinstance(signals, list) else []),
-                }
-        except Exception:
-            pass
-        host = self._mark_card(title)
-        if host is None:
-            return None
-        percentage = ""
-        snapshot = ""
-        signals: list = []
-        try:
-            percentage = self._svg_grade(host)
-            snapshot = host.aria_snapshot() or ""
-            try:
-                evaluated = host.evaluate(_CARD_SIGNALS_JS)
-                signals = evaluated if isinstance(evaluated, list) else []
-            except Exception:
-                signals = []
-        except Exception:
-            pass
-        finally:
-            self._clear_card_mark(host)
-        if not percentage:
-            percentage = self._percentage_from_snapshot(snapshot)
-        if not percentage:
-            percentage = _main_percentage(_plain(snapshot))
-        return {
-            "title": title,
-            "percentage": percentage,
-            "trend": _trend_word(signals if isinstance(signals, list) else []),
-        }
+        return KPI(self.page, None, timeout_ms=self.timeout).read(
+            title,
+            options=KPIReadOptions(
+                source="svg_grade",
+                output="card_record",
+                retry_page=self,
+                context=lambda step: f"HosenStatusPage._read_card: read for title={redact_read_error(title)}",
+                kpi_provider=self._kpi,
+                normalize=_plain,
+                extract_percentage=_main_percentage,
+                extract_display=_display_value,
+                ignored_snapshot_text="yesterday",
+                fallback_container=lambda: self._mark_card(title),
+                clear_fallback=self._clear_card_mark,
+                signals_script=_CARD_SIGNALS_JS,
+                interpret_signals=_trend_word,
+            ),
+        )
 
     def _read_kpis(self) -> dict:
         empty = {
@@ -1224,9 +1214,20 @@ class HosenStatusPage(ReportShell):
         found: list[dict[str, str]] = []
         for index in range(rows.count()):
             row = rows.nth(index)
-            try:
+            _read_state_E432 = {}
+            def _read_attempt_E432(_retry_step):
+                nonlocal found
+                if _read_state_E432:
+                    if 'found' in _read_state_E432:
+                        found = restore_read_state(_read_state_E432['found'])
+                else:
+                    _read_state_E432['__saved__'] = True
+                    try:
+                        _read_state_E432['found'] = save_read_state(found)
+                    except NameError:
+                        pass  # The variable is initialized by this read.
                 if row.get_by_role("columnheader").count() > 0:
-                    continue
+                    return ("continue", None)
                 cells = row.get_by_role("gridcell")
                 authority = ""
                 for cell_index in range(cells.count()):
@@ -1235,8 +1236,10 @@ class HosenStatusPage(ReportShell):
                         authority = text
                 if authority:
                     found.append({"authority": authority})
-            except Exception:
-                continue
+            _read_signal_E432 = self.retry_with_backoff(_read_attempt_E432, description=f"HosenStatusPage._visible_missing_rows: read for grid={redact_read_error(grid)}", retry_on=(PlaywrightError,))
+            if _read_signal_E432 is not None:
+                if _read_signal_E432[0] == 'continue':
+                    continue
         return found
 
     def _read_survey_status(self) -> dict:
@@ -1282,26 +1285,33 @@ class HosenStatusPage(ReportShell):
         found: list[dict[str, str]] = []
         for index in range(rows.count()):
             row = rows.nth(index)
-            try:
+            if False:  # Keep callback assignments local to the enclosing function.
+                authority = None
+                colors = None
+                score = None
+            def _read_attempt_E433(_retry_step):
+                nonlocal authority, colors, score
                 if row.get_by_role("columnheader").count() > 0:
-                    continue
+                    return ("continue", None)
                 cells = row.get_by_role("gridcell")
                 if cells.count() == 0:
-                    continue
+                    return ("continue", None)
                 if authority_index < 0 or authority_index >= cells.count():
-                    continue
+                    return ("continue", None)
                 extracted_text = cells.nth(authority_index).inner_text(timeout=500) or ""
                 authority = _plain(extracted_text.split("\n")[0])
                 if not authority or not _HEBREW.search(authority):
-                    continue
+                    return ("continue", None)
                 score = ""
                 if 0 <= score_index < cells.count():
                     score = _plain(cells.nth(score_index).inner_text(timeout=500) or "")
                     colors = cells.nth(score_index).evaluate(_ROW_COLORS_JS)
                 else:
                     colors = []
-            except Exception:
-                continue
+            _read_signal_E433 = self.retry_with_backoff(_read_attempt_E433, description=f"HosenStatusPage._visible_resilience_rows: read for grid={redact_read_error(grid)}", retry_on=(PlaywrightError,))
+            if _read_signal_E433 is not None:
+                if _read_signal_E433[0] == 'continue':
+                    continue
             status = _row_status(colors if isinstance(colors, list) else [])
             found.append(
                 {"authority": authority, "score": score, "status": status}
@@ -1360,16 +1370,14 @@ class HosenStatusPage(ReportShell):
         self._screen_2_settle()
 
     def _node_visible(self, locator: Locator) -> bool:
-        try:
-            count = locator.count()
-        except Exception:
-            return False
+        count = self.retry_with_backoff(
+            lambda _retry_step: (locator.count()),
+            description=f"HosenStatusPage._node_visible: read for locator={redact_read_error(locator)}",
+            retry_on=(PlaywrightError,),
+        )
         for index in range(min(count, 8)):
-            try:
-                if locator.nth(index).is_visible():
-                    return True
-            except Exception:
-                continue
+            if self.retry_with_backoff(lambda _retry_step: (locator.nth(index).is_visible()), description=f"HosenStatusPage._node_visible: read for locator={redact_read_error(locator)}", retry_on=(PlaywrightError,)):
+                return True
         return False
 
     def _control_name_matches(self, actual: str, labels: list[str]) -> bool:
@@ -1398,19 +1406,24 @@ class HosenStatusPage(ReportShell):
         visual title alone.
         """
         for role in _NAV_ROLES:
-            try:
+            if False:  # Keep callback assignments local to the enclosing function.
+                count = None
+                nodes = None
+            def _read_attempt_E436(_retry_step):
+                nonlocal count, nodes
                 nodes = scope.get_by_role(role).filter(visible=True)
                 count = min(nodes.count(), 20)
-            except Exception:
-                continue
+            self.retry_with_backoff(_read_attempt_E436, description=f"HosenStatusPage._click_named_control: read for labels={redact_read_error(labels)}", retry_on=(PlaywrightError,))
             for index in range(count):
                 node = nodes.nth(index)
-                try:
+                if False:  # Keep callback assignments local to the enclosing function.
+                    label = None
+                def _read_attempt_E437(_retry_step):
+                    nonlocal label
                     label = _plain(node.get_attribute("aria-label") or "")
                     if not label:
                         label = _plain(node.inner_text(timeout=1000) or "")
-                except Exception:
-                    continue
+                self.retry_with_backoff(_read_attempt_E437, description=f"HosenStatusPage._click_named_control: read for labels={redact_read_error(labels)}", retry_on=(PlaywrightError,))
                 if not self._control_name_matches(label, labels):
                     continue
                 node.click(force=True, timeout=5000)
@@ -1428,11 +1441,8 @@ class HosenStatusPage(ReportShell):
                 frame.get_by_label(name),
             ):
                 visible = finder.filter(visible=True)
-                try:
-                    if visible.count() > 0:
-                        scopes.append(visible.first)
-                except Exception:
-                    continue
+                if self.retry_with_backoff(lambda _retry_step: (visible.count() > 0), description='HosenStatusPage._navigation_scopes: read for visible', retry_on=(PlaywrightError,)):
+                    scopes.append(visible.first)
         scopes.append(frame)
         return scopes
 
@@ -1483,16 +1493,14 @@ class HosenStatusPage(ReportShell):
                 scopes.append(frame)
         for scope in scopes:
             shells = scope.locator("ul.TokensContainer")
-            try:
-                count = shells.count()
-            except Exception:
-                continue
+            count = self.retry_with_backoff(
+                lambda _retry_step: (shells.count()),
+                description='HosenStatusPage._smart_filter_shell_visible: read for shells',
+                retry_on=(PlaywrightError,),
+            )
             for index in range(min(count, 6)):
-                try:
-                    if shells.nth(index).is_visible():
-                        return True
-                except Exception:
-                    continue
+                if self.retry_with_backoff(lambda _retry_step: (shells.nth(index).is_visible()), description='HosenStatusPage._smart_filter_shell_visible: read for shells.nth(index)', retry_on=(PlaywrightError,)):
+                    return True
         return False
 
     def _summary_label_visible(self) -> bool:
@@ -1505,30 +1513,32 @@ class HosenStatusPage(ReportShell):
     def screen_2_section_visible(self, section: str) -> bool:
         """True when that Screen 2 block is on the investigation screen."""
         frame = self._report_frame()
-        try:
+        def _read_attempt_E441(_retry_step):
             if section == "title":
-                return self._node_visible(self._screen_2_anchor())
+                return ("return", (self._node_visible(self._screen_2_anchor())))
             if section == "date":
                 control, _names = self._filter_control(
                     "date", self._filter_role_names("date")
                 )
-                return control is not None and self._node_visible(control)
+                return ("return", (control is not None and self._node_visible(control)))
             if section == "filters":
-                return self._smart_filter_shell_visible() or self._node_visible(
+                return ("return", (self._smart_filter_shell_visible() or self._node_visible(
                     frame.get_by_role("combobox")
                 )
+                ))
             if section == "authorities_breakdown_table":
                 authority = frame.get_by_role("columnheader", name=re.compile("רשות"))
                 leadership = frame.get_by_role(
                     "columnheader", name=re.compile("מנהיגות")
                 )
-                return self._node_visible(authority) and self._node_visible(leadership)
+                return ("return", (self._node_visible(authority) and self._node_visible(leadership)))
             if section == "totals_row":
-                return self._summary_label_visible()
+                return ("return", (self._summary_label_visible()))
             if section == "trends_by_date_table":
-                return self._trends_title_visible()
-        except Exception:
-            return False
+                return ("return", (self._trends_title_visible()))
+        _read_signal_E441 = self.retry_with_backoff(_read_attempt_E441, description=f"HosenStatusPage.screen_2_section_visible: read for section={redact_read_error(section)}", retry_on=(PlaywrightError,))
+        if _read_signal_E441 is not None:
+            return _read_signal_E441[1]
         return False
 
     def _read_screen_2_title(self) -> str:
@@ -1537,18 +1547,22 @@ class HosenStatusPage(ReportShell):
         for segment in self._title_segments():
             locator = self._segment_locator(segment)
             text = ""
-            try:
-                count = min(locator.count(), 4)
-            except Exception:
-                return ""
+            count = self.retry_with_backoff(
+                lambda _retry_step: (min(locator.count(), 4)),
+                description='HosenStatusPage._read_screen_2_title: read for locator',
+                retry_on=(PlaywrightError,),
+            )
             for index in range(count):
                 node = locator.nth(index)
-                try:
+                def _read_attempt_E443(_retry_step):
+                    nonlocal text
                     if not node.is_visible():
-                        continue
+                        return ("continue", None)
                     text = _plain(node.inner_text(timeout=1000)).split("\n")[0].strip()
-                except Exception:
-                    continue
+                _read_signal_E443 = self.retry_with_backoff(_read_attempt_E443, description='HosenStatusPage._read_screen_2_title: read for node', retry_on=(PlaywrightError,))
+                if _read_signal_E443 is not None:
+                    if _read_signal_E443[0] == 'continue':
+                        continue
                 if text:
                     break
             if not text:
@@ -1559,58 +1573,61 @@ class HosenStatusPage(ReportShell):
     def _header_fields(self, grid: Locator) -> list[str]:
         headers = grid.get_by_role("columnheader")
         fields: list[str] = []
-        try:
-            count = headers.count()
-        except Exception:
-            return fields
+        count = self.retry_with_backoff(
+            lambda _retry_step: (headers.count()),
+            description=f"HosenStatusPage._header_fields: read for grid={redact_read_error(grid)}",
+            retry_on=(PlaywrightError,),
+        )
         for index in range(count):
-            try:
-                label = _plain(headers.nth(index).inner_text(timeout=500) or "")
-            except Exception:
-                label = ""
+            label = self.retry_with_backoff(
+                lambda _retry_step: (_plain(headers.nth(index).inner_text(timeout=500) or "")),
+                description=f"HosenStatusPage._header_fields: read for grid={redact_read_error(grid)}",
+                retry_on=(PlaywrightError,),
+            )
             fields.append(_field_for_header(label))
         return fields
 
     def _breakdown_grid(self) -> Locator | None:
         frame = self._report_frame()
         header = frame.get_by_role("columnheader", name=re.compile("מנהיגות"))
-        try:
-            count = header.count()
-        except Exception:
-            return None
+        count = self.retry_with_backoff(
+            lambda _retry_step: (header.count()),
+            description='HosenStatusPage._breakdown_grid: read for header',
+            retry_on=(PlaywrightError,),
+        )
         for index in range(count):
             item = header.nth(index)
-            try:
-                if not item.is_visible():
-                    continue
-            except Exception:
+            if self.retry_with_backoff(lambda _retry_step: (not item.is_visible()), description='HosenStatusPage._breakdown_grid: read for item', retry_on=(PlaywrightError,)):
                 continue
             grid = item.locator(
                 "xpath=ancestor::*[@role='grid' or @role='treegrid' or @role='table'][1]"
             )
-            try:
-                if grid.count() > 0:
-                    return grid
-            except Exception:
-                continue
+            if self.retry_with_backoff(lambda _retry_step: (grid.count() > 0), description='HosenStatusPage._breakdown_grid: read for grid', retry_on=(PlaywrightError,)):
+                return grid
         return None
 
     def _visible_breakdown_rows(self, grid: Locator) -> list[dict[str, str]]:
         fields = self._header_fields(grid)
         rows = grid.get_by_role("row")
         found: list[dict[str, str]] = []
-        try:
-            count = rows.count()
-        except Exception:
-            return found
+        count = self.retry_with_backoff(
+            lambda _retry_step: (rows.count()),
+            description=f"HosenStatusPage._visible_breakdown_rows: read for grid={redact_read_error(grid)}",
+            retry_on=(PlaywrightError,),
+        )
         for index in range(count):
             row = rows.nth(index)
-            try:
+            if False:  # Keep callback assignments local to the enclosing function.
+                cells = None
+            def _read_attempt_E450(_retry_step):
+                nonlocal cells
                 if row.get_by_role("columnheader").count() > 0:
-                    continue
+                    return ("continue", None)
                 cells = row.evaluate(_ROW_TEXT_JS)
-            except Exception:
-                continue
+            _read_signal_E450 = self.retry_with_backoff(_read_attempt_E450, description=f"HosenStatusPage._visible_breakdown_rows: read for grid={redact_read_error(grid)}", retry_on=(PlaywrightError,))
+            if _read_signal_E450 is not None:
+                if _read_signal_E450[0] == 'continue':
+                    continue
             if not isinstance(cells, list) or not cells:
                 continue
             record = {field: "" for field, _header in _SCREEN2_HEADERS}
@@ -1637,43 +1654,28 @@ class HosenStatusPage(ReportShell):
         ``vcGroupBody`` is the wrapper whose menu does.
         """
         frame = self._report_frame()
-        try:
-            marked = node.evaluate(
-                """(el, attr) => {
-                  let current = el.parentElement;
-                  for (let depth = 0; depth < 16 && current; depth += 1) {
-                    const box = current.getBoundingClientRect();
-                    const cls = String(current.className || '');
-                    if (
-                      box.width >= 200
-                      && box.height >= 120
-                      && cls.includes('vcGroupBody')
-                    ) {
-                      current.setAttribute(attr, 'active');
-                      return true;
-                    }
-                    current = current.parentElement;
-                  }
-                  return false;
-                }""",
-                attr,
-            )
-        except Exception:
-            return None
-        if not marked:
-            return None
-        marked_node = frame.locator(f"[{attr}='active']")
-        try:
-            if marked_node.count() == 0:
-                return None
-        except Exception:
-            return None
-        return marked_node.first
+        return find_visual_container(
+            frame,
+            anchor=node,
+            options=VisualContainerOptions(
+                selection="marked",
+                max_depth=16,
+                min_width=200,
+                min_height=120,
+                marker_attribute=attr,
+                marker_class="vcGroupBody",
+                retry=True,
+                context=lambda: f"HosenStatusPage._mark_visual_host: read for node={redact_read_error(node)}, attr={redact_read_error(attr)}",
+                missing="none",
+            ),
+            retry_page=self,
+        )
 
     def _clear_mark(self, host: Locator, attr: str) -> None:
         try:
             host.evaluate("(el, attr) => el.removeAttribute(attr)", attr)
-        except Exception:
+        except (PlaywrightError, ReadError, LoadTimeoutError) as cleanup_error:
+            handle_cleanup_error(cleanup_error, f"HosenStatusPage._clear_mark: cleanup for host={redact_read_error(host)}, attr={redact_read_error(attr)}")
             return
 
     def _metrics_near_label(self, text: str) -> dict[str, str]:
@@ -1696,24 +1698,24 @@ class HosenStatusPage(ReportShell):
         frame = self._report_frame()
         for token in _SUMMARY_LABELS:
             nodes = frame.get_by_text(token, exact=False)
-            try:
-                count = min(nodes.count(), 4)
-            except Exception:
-                continue
+            count = self.retry_with_backoff(
+                lambda _retry_step: (min(nodes.count(), 4)),
+                description='HosenStatusPage._read_totals_sibling: read for nodes',
+                retry_on=(PlaywrightError,),
+            )
             for index in range(count):
                 node = nodes.nth(index)
-                try:
-                    if not node.is_visible():
-                        continue
-                except Exception:
+                if self.retry_with_backoff(lambda _retry_step: (not node.is_visible()), description='HosenStatusPage._read_totals_sibling: read for node', retry_on=(PlaywrightError,)):
                     continue
                 host = self._mark_visual_host(node, "data-hosen-totals")
                 if host is None:
                     continue
                 try:
-                    text = host.inner_text(timeout=self.timeout) or ""
-                except Exception:
-                    text = ""
+                    text = self.retry_with_backoff(
+                        lambda _retry_step: (host.inner_text(timeout=self.timeout) or ""),
+                        description='HosenStatusPage._read_totals_sibling: read for host',
+                        retry_on=(PlaywrightError,),
+                    )
                 finally:
                     self._clear_mark(host, "data-hosen-totals")
                 metrics = self._metrics_near_label(text)
@@ -1767,16 +1769,14 @@ class HosenStatusPage(ReportShell):
         frame = self._report_frame()
         for phrase in (_TRENDS_VISUAL_TITLE,):
             nodes = frame.get_by_text(phrase, exact=False)
-            try:
-                count = min(nodes.count(), 6)
-            except Exception:
-                continue
+            count = self.retry_with_backoff(
+                lambda _retry_step: (min(nodes.count(), 6)),
+                description='HosenStatusPage._trends_container: read for nodes',
+                retry_on=(PlaywrightError,),
+            )
             for index in range(count):
                 node = nodes.nth(index)
-                try:
-                    if not node.is_visible():
-                        continue
-                except Exception:
+                if self.retry_with_backoff(lambda _retry_step: (not node.is_visible()), description='HosenStatusPage._trends_container: read for node', retry_on=(PlaywrightError,)):
                     continue
                 host = self._mark_visual_host(node, "data-hosen-trend")
                 if host is not None:
@@ -1806,7 +1806,7 @@ class HosenStatusPage(ReportShell):
             raw_rows = VisualTable(
                 self.page,
                 self._report_frame(),
-                timeout_ms=self.timeout,
+                timeout_ms=self.timeout, retry_page=self,
             ).read_rows(container, name="trends_by_date")
         finally:
             self._clear_mark(container, "data-hosen-trend")
@@ -1865,8 +1865,13 @@ class HosenStatusPage(ReportShell):
         ).filter(visible=True)
         try:
             expect(loading).to_have_count(0, timeout=self.timeout)
-        except AssertionError:
-            return
+        except (ReadError, LoadTimeoutError):
+            raise
+        except (PlaywrightError, AssertionError) as read_error:
+            raise ReadError(
+                f"HosenStatusPage._wait_for_visuals: wait failed for loading visual placeholders: "
+                f"{type(read_error).__name__}: {redact_read_error(read_error)}"
+            ) from read_error
 
     def _screen_4_settle(self, kind: str = "after_select", **_kwargs) -> bool:
         """Hide a visible spinner, then require the export title."""
@@ -1923,18 +1928,16 @@ class HosenStatusPage(ReportShell):
         """Geographic date input. The live control is a textbox, not SlicerDate."""
         frame = self._report_frame()
         field = frame.locator(f"input[aria-label^='{label}']")
-        try:
-            if field.count() > 0 and field.first.is_visible():
-                return field.first
-        except Exception:
-            pass
+        if self.retry_with_backoff(lambda _retry_step: (field.count() > 0 and field.first.is_visible()), description=f"HosenStatusPage._date_textbox: read for label={redact_read_error(label)}", retry_on=(PlaywrightError,)):
+            return field.first
         box = frame.get_by_role("textbox", name=re.compile(rf"^{re.escape(label)}"))
-        try:
+        def _read_attempt_E460(_retry_step):
             visible = box.filter(visible=True)
             if visible.count() > 0:
-                return visible.first
-        except Exception:
-            return None
+                return ("return", (visible.first))
+        _read_signal_E460 = self.retry_with_backoff(_read_attempt_E460, description=f"HosenStatusPage._date_textbox: read for label={redact_read_error(label)}", retry_on=(PlaywrightError,))
+        if _read_signal_E460 is not None:
+            return _read_signal_E460[1]
         return None
 
     def _read_textbox_date(self, label: str) -> str:
@@ -1942,10 +1945,11 @@ class HosenStatusPage(ReportShell):
         field = self._date_textbox(label)
         if field is None:
             return ""
-        try:
-            return _plain(field.input_value(timeout=1000))
-        except Exception:
-            return ""
+        return self.retry_with_backoff(
+            lambda _retry_step: (_plain(field.input_value(timeout=1000))),
+            description=f"HosenStatusPage._read_textbox_date: read for label={redact_read_error(label)}",
+            retry_on=(PlaywrightError,),
+        )
 
     def _fill_date_textbox(self, label: str, value: str) -> None:
         """Type one geographic date and commit it with Enter.
@@ -1954,52 +1958,31 @@ class HosenStatusPage(ReportShell):
         and the value check each use a newly resolved node. The press stays
         on a short action timeout.
         """
-        shown = ""
-        cause: Exception | None = None
-        for _attempt in range(2):
-            field = self._date_textbox(label)
-            if field is None:
-                raise KeyError(f"Slicer 'date_range' has no textbox {label!r}.")
-            expect(field).to_be_visible(timeout=self.timeout)
-            field.click(force=True)
-            field.fill(value)
-            try:
-                field.press("Enter", timeout=3_000)
-            except (PlaywrightTimeoutError, Error) as exc:
-                cause = exc
-                fresh = self._date_textbox(label)
-                if fresh is None:
-                    continue
-                try:
-                    current = _plain(fresh.input_value(timeout=1000))
-                except Exception as read_exc:
-                    cause = read_exc
-                    continue
-                if value not in current:
-                    shown = current
-                    continue
-                try:
-                    fresh.press("Enter", timeout=3_000)
-                except (PlaywrightTimeoutError, Error) as press_exc:
-                    cause = press_exc
-                    self.page.keyboard.press("Enter")
-            self._screen_3_settle("after_select")
-            check = self._date_textbox(label)
-            if check is None:
-                continue
-            try:
-                expect(check).to_have_value(
-                    re.compile(re.escape(value)), timeout=8_000
-                )
-                return
-            except AssertionError as exc:
-                cause = exc
-                shown = self._read_textbox_date(label)
-                if value in shown:
-                    return
-        raise AssertionError(
-            f"Slicer 'date_range' textbox {label!r} shows {shown!r}, "
-            f"expected {value!r}; cause={cause}"
+        fill_input(
+            self.page,
+            lambda: self._date_textbox(label),
+            value,
+            options=InputOptions(
+                click="force",
+                require_visible=True,
+                timeout_ms=self.timeout,
+                commit=("Enter",),
+                commit_timeout_ms=3_000,
+                attempts=2,
+                missing=lambda: KeyError(f"Slicer 'date_range' has no textbox {label!r}."),
+                recovery=InputRecovery(
+                    settle=lambda: self._screen_3_settle("after_select"),
+                    normalize=_plain,
+                    read_displayed=lambda: self._read_textbox_date(label),
+                    read_context=lambda: f"HosenStatusPage._fill_date_textbox: read for label={redact_read_error(label)}, value={redact_read_error(value)}",
+                    failure=lambda shown, cause: AssertionError(
+                        f"Slicer 'date_range' textbox {label!r} shows {shown!r}, "
+                        f"expected {value!r}; cause={cause}"
+                    ),
+                    verify_timeout_ms=8_000,
+                ),
+            ),
+            retry_page=self,
         )
 
     def _read_date_range_labels(self) -> tuple[str, str]:
@@ -2028,18 +2011,15 @@ class HosenStatusPage(ReportShell):
             if "Sandbox" not in (frame.url or ""):
                 continue
             shells = frame.locator("ul.TokensContainer")
-            try:
-                count = shells.count()
-            except Exception:
-                continue
+            count = self.retry_with_backoff(
+                lambda _retry_step: (shells.count()),
+                description='HosenStatusPage._filter_shell_texts: read for shells',
+                retry_on=(PlaywrightError,),
+            )
             boxes: list[tuple[float, str]] = []
             for index in range(count):
                 item = shells.nth(index)
-                try:
-                    box = item.bounding_box()
-                    text = item.inner_text(timeout=2000)
-                except Exception:
-                    continue
+                box, text = self.retry_with_backoff(lambda _retry_step: ((item.bounding_box()), (item.inner_text(timeout=2000))), description='HosenStatusPage._filter_shell_texts: read for item', retry_on=(PlaywrightError,))
                 if box is None or box["width"] < 8 or box["width"] > 450:
                     continue
                 if box["height"] < 8 or box["height"] > 120:
@@ -2062,16 +2042,18 @@ class HosenStatusPage(ReportShell):
                 continue
             for hint in role_names:
                 candidate = frame.locator(f"input[placeholder*='{hint}']")
-                try:
-                    count = candidate.count()
-                except Exception:
-                    continue
+                count = self.retry_with_backoff(
+                    lambda _retry_step: (candidate.count()),
+                    description=f"HosenStatusPage._chip_for_role_names: read for role_names={redact_read_error(role_names)}",
+                    retry_on=(PlaywrightError,),
+                )
                 for index in range(count):
                     item = candidate.nth(index)
-                    try:
-                        box = item.bounding_box()
-                    except Exception:
-                        continue
+                    box = self.retry_with_backoff(
+                        lambda _retry_step: (item.bounding_box()),
+                        description=f"HosenStatusPage._chip_for_role_names: read for role_names={redact_read_error(role_names)}",
+                        retry_on=(PlaywrightError,),
+                    )
                     if box is None or box["width"] < 8 or box["height"] < 8:
                         continue
                     center_x = box["x"] + box["width"] / 2
@@ -2084,10 +2066,11 @@ class HosenStatusPage(ReportShell):
                     shell = item.locator(
                         "xpath=ancestor::ul[contains(@class, 'TokensContainer')][1]"
                     )
-                    try:
-                        text = shell.inner_text(timeout=2000)
-                    except Exception:
-                        return ""
+                    text = self.retry_with_backoff(
+                        lambda _retry_step: (shell.inner_text(timeout=2000)),
+                        description=f"HosenStatusPage._chip_for_role_names: read for role_names={redact_read_error(role_names)}",
+                        retry_on=(PlaywrightError,),
+                    )
                     cleaned = (
                         _plain(text).replace("×", "").replace("✕", "").replace("✖", "").strip()
                     )
@@ -2126,9 +2109,9 @@ class HosenStatusPage(ReportShell):
         frame = self._report_frame()
         for label in ("מחוז", "נפה", "רשות"):
             button = frame.get_by_role("button", name=label, exact=True).filter(visible=True)
-            try:
+            def _read_attempt_E468(_retry_step):
                 if button.count() == 0:
-                    continue
+                    return ("continue", None)
                 target = button.first
                 state = " ".join(
                     (
@@ -2138,9 +2121,13 @@ class HosenStatusPage(ReportShell):
                     )
                 ).lower()
                 if "true" in state:
-                    return label
-            except Exception:
-                continue
+                    return ("return", (label))
+            _read_signal_E468 = self.retry_with_backoff(_read_attempt_E468, description='HosenStatusPage._pressed_level: read for button', retry_on=(PlaywrightError,))
+            if _read_signal_E468 is not None:
+                if _read_signal_E468[0] == 'return':
+                    return _read_signal_E468[1]
+                elif _read_signal_E468[0] == 'continue':
+                    continue
         return ""
 
     def _read_filter_map(self, table: tuple) -> dict[str, str]:
@@ -2166,8 +2153,10 @@ class HosenStatusPage(ReportShell):
             pressed = (target.get_attribute("aria-pressed") or "").lower()
             if pressed != "true":
                 target.click(force=True)
-        except Exception:
-            return False
+        except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+            if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                raise
+            raise ReadError(f"HosenStatusPage._press_level_button: read for value={redact_read_error(value)}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
         self._screen_3_settle("after_select")
         return True
 
@@ -2218,18 +2207,22 @@ class HosenStatusPage(ReportShell):
         for segment in segments:
             locator = self._segment_locator(segment)
             text = ""
-            try:
-                count = min(locator.count(), 4)
-            except Exception:
-                return ""
+            count = self.retry_with_backoff(
+                lambda _retry_step: (min(locator.count(), 4)),
+                description=f"HosenStatusPage._read_split_title: read for title={redact_read_error(title)}",
+                retry_on=(PlaywrightError,),
+            )
             for index in range(count):
                 node = locator.nth(index)
-                try:
+                def _read_attempt_E471(_retry_step):
+                    nonlocal text
                     if not node.is_visible():
-                        continue
+                        return ("continue", None)
                     text = _plain(node.inner_text(timeout=1000)).split("\n")[0].strip()
-                except Exception:
-                    continue
+                _read_signal_E471 = self.retry_with_backoff(_read_attempt_E471, description=f"HosenStatusPage._read_split_title: read for title={redact_read_error(title)}", retry_on=(PlaywrightError,))
+                if _read_signal_E471 is not None:
+                    if _read_signal_E471[0] == 'continue':
+                        continue
                 if text:
                     break
             if not text:
@@ -2245,44 +2238,46 @@ class HosenStatusPage(ReportShell):
 
     def screen_3_section_visible(self, section: str) -> bool:
         """True when that Screen 3 block is on the geographic screen."""
-        try:
+        def _read_attempt_E472(_retry_step):
             if section == "title":
-                return bool(self._screen_3_title) and self._node_visible(self._screen_3_anchor())
+                return ("return", (bool(self._screen_3_title) and self._node_visible(self._screen_3_anchor())))
             if section == "date_range":
-                return (
-                    self._date_textbox("תאריך התחלה") is not None
+                return ("return", (self._date_textbox("תאריך התחלה") is not None
                     and self._date_textbox("תאריך סיום") is not None
-                )
+                ))
             if section == "filters":
-                return self._smart_filter_shell_present()
+                return ("return", (self._smart_filter_shell_present()))
             if section == "final_resilience_score":
-                return self._chart_present(_FINAL_SCORE_HINT, exact=False)
+                return ("return", (self._chart_present(_FINAL_SCORE_HINT, exact=False)))
             if section == "categories":
-                return any(
+                return ("return", (any(
                     self._chart_present(title, exact=True) for title in _CATEGORY_TITLES
                 )
-        except Exception:
-            return False
+                ))
+        _read_signal_E472 = self.retry_with_backoff(_read_attempt_E472, description=f"HosenStatusPage.screen_3_section_visible: read for section={redact_read_error(section)}", retry_on=(PlaywrightError,))
+        if _read_signal_E472 is not None:
+            return _read_signal_E472[1]
         return False
 
     def screen_4_section_visible(self, section: str) -> bool:
         """True when that Screen 4 block is on the export screen."""
         frame = self._report_frame()
-        try:
+        def _read_attempt_E473(_retry_step):
             if section == "title":
-                return bool(self._screen_4_title) and self._node_visible(self._screen_4_anchor())
+                return ("return", (bool(self._screen_4_title) and self._node_visible(self._screen_4_anchor())))
             if section == "date":
                 control, _names = self._filter_control(
                     "date", self._filter_role_names("date")
                 )
-                return control is not None and self._node_visible(control)
+                return ("return", (control is not None and self._node_visible(control)))
             if section == "filters":
-                return self._smart_filter_shell_present()
+                return ("return", (self._smart_filter_shell_present()))
             if section == "data_table":
                 header = frame.get_by_role("columnheader", name=re.compile("רשות"))
-                return self._node_visible(header)
-        except Exception:
-            return False
+                return ("return", (self._node_visible(header)))
+        _read_signal_E473 = self.retry_with_backoff(_read_attempt_E473, description=f"HosenStatusPage.screen_4_section_visible: read for section={redact_read_error(section)}", retry_on=(PlaywrightError,))
+        if _read_signal_E473 is not None:
+            return _read_signal_E473[1]
         return False
 
     def _host_has_plot(self, host: Locator) -> bool:
@@ -2291,24 +2286,29 @@ class HosenStatusPage(ReportShell):
         A page-level ``vcGroupBody`` is tall enough to pass the marker and its
         center is not the graph, so the context menu has no show-as-table item.
         """
-        try:
-            box = host.bounding_box()
-        except Exception:
-            return False
+        box = self.retry_with_backoff(
+            lambda _retry_step: (host.bounding_box()),
+            description=f"HosenStatusPage._host_has_plot: read for host={redact_read_error(host)}",
+            retry_on=(PlaywrightError,),
+        )
         if box is None or box["width"] < 200 or box["height"] < 120:
             return False
         if box["height"] > 720 or box["width"] > 1200:
             return False
-        try:
+        if False:  # Keep callback assignments local to the enclosing function.
+            count = None
+            plots = None
+        def _read_attempt_E475(_retry_step):
+            nonlocal count, plots
             plots = host.locator("svg, canvas")
             count = min(plots.count(), 8)
-        except Exception:
-            return False
+        self.retry_with_backoff(_read_attempt_E475, description=f"HosenStatusPage._host_has_plot: read for host={redact_read_error(host)}", retry_on=(PlaywrightError,))
         for index in range(count):
-            try:
-                plot_box = plots.nth(index).bounding_box()
-            except Exception:
-                continue
+            plot_box = self.retry_with_backoff(
+                lambda _retry_step: (plots.nth(index).bounding_box()),
+                description=f"HosenStatusPage._host_has_plot: read for host={redact_read_error(host)}",
+                retry_on=(PlaywrightError,),
+            )
             if plot_box and plot_box["width"] >= 120 and plot_box["height"] >= 80:
                 return True
         return False
@@ -2326,23 +2326,29 @@ class HosenStatusPage(ReportShell):
         """Visible title nodes for one phrase, chart titles before summary labels."""
         frame = self._report_frame()
         nodes = frame.get_by_text(phrase, exact=False)
-        try:
-            count = min(nodes.count(), 24)
-        except Exception:
-            return []
+        count = self.retry_with_backoff(
+            lambda _retry_step: (min(nodes.count(), 24)),
+            description=f"HosenStatusPage._ranked_chart_nodes: read for phrase={redact_read_error(phrase)}, exact={redact_read_error(exact)}",
+            retry_on=(PlaywrightError,),
+        )
         ranked: list[tuple[int, int, Locator]] = []
         for index in range(count):
             node = nodes.nth(index)
-            try:
+            if False:  # Keep callback assignments local to the enclosing function.
+                text = None
+            def _read_attempt_E478(_retry_step):
+                nonlocal text
                 if not node.is_visible():
-                    continue
+                    return ("continue", None)
                 if (node.get_attribute("role") or "") == "columnheader":
-                    continue
+                    return ("continue", None)
                 if node.evaluate("el => Boolean(el.closest('svg, canvas'))"):
-                    continue
+                    return ("continue", None)
                 text = _plain(node.inner_text(timeout=500))
-            except Exception:
-                continue
+            _read_signal_E478 = self.retry_with_backoff(_read_attempt_E478, description=f"HosenStatusPage._ranked_chart_nodes: read for phrase={redact_read_error(phrase)}, exact={redact_read_error(exact)}", retry_on=(PlaywrightError,))
+            if _read_signal_E478 is not None:
+                if _read_signal_E478[0] == 'continue':
+                    continue
             first_line = text.splitlines()[0].strip() if text else ""
             if exact and first_line != phrase:
                 continue
@@ -2353,20 +2359,22 @@ class HosenStatusPage(ReportShell):
                 score += 4
             if len(text) <= 90:
                 score += 2
-            try:
-                box = node.bounding_box()
-            except Exception:
-                box = None
+            box = self.retry_with_backoff(
+                lambda _retry_step: (node.bounding_box()),
+                description=f"HosenStatusPage._ranked_chart_nodes: read for phrase={redact_read_error(phrase)}, exact={redact_read_error(exact)}",
+                retry_on=(PlaywrightError,),
+            )
             if box is not None:
                 # The chart title sits lower than the same word in a summary strip.
                 score += int(box["y"] // 120)
             ranked.append((score, -index, node))
         if exact:
             labeled = frame.locator(f"[aria-label='{phrase}'], [title='{phrase}']")
-            try:
-                extra = min(labeled.count(), 4)
-            except Exception:
-                extra = 0
+            extra = self.retry_with_backoff(
+                lambda _retry_step: (min(labeled.count(), 4)),
+                description=f"HosenStatusPage._ranked_chart_nodes: read for phrase={redact_read_error(phrase)}, exact={redact_read_error(exact)}",
+                retry_on=(PlaywrightError,),
+            )
             for index in range(extra):
                 ranked.append((40, -100 - index, labeled.nth(index)))
         ranked.sort(reverse=True)
@@ -2375,41 +2383,25 @@ class HosenStatusPage(ReportShell):
     def _title_visual(self, node: Locator) -> Locator | None:
         """Smallest chart-sized ancestor of a title span. Not the page group."""
         frame = self._report_frame()
-        try:
-            marked = node.evaluate(
-                """el => {
-                  let current = el.parentElement;
-                  for (let depth = 0; depth < 14 && current; depth += 1) {
-                    const box = current.getBoundingClientRect();
-                    const plot = current.querySelector('svg, canvas');
-                    const sized = box.width >= 220 && box.width <= 1100
-                      && box.height >= 140 && box.height <= 480;
-                    if (!plot || !sized) {
-                      current = current.parentElement;
-                      continue;
-                    }
-                    const plotBox = plot.getBoundingClientRect();
-                    if (plotBox.width < 120 || plotBox.height < 80) {
-                      current = current.parentElement;
-                      continue;
-                    }
-                    current.setAttribute('data-hosen-chart', 'active');
-                    return true;
-                  }
-                  return false;
-                }"""
-            )
-        except Exception:
-            return None
-        if not marked:
-            return None
-        target = frame.locator("[data-hosen-chart='active']")
-        try:
-            if target.count() == 0:
-                return None
-        except Exception:
-            return None
-        return target.first
+        return find_visual_container(
+            frame,
+            anchor=node,
+            options=VisualContainerOptions(
+                selection="marked",
+                max_depth=14,
+                min_width=220,
+                max_width=1100,
+                min_height=140,
+                max_height=480,
+                plot_min_width=120,
+                plot_min_height=80,
+                marker_attribute="data-hosen-chart",
+                retry=True,
+                context=lambda: f"HosenStatusPage._title_visual: read for node={redact_read_error(node)}",
+                missing="none",
+            ),
+            retry_page=self,
+        )
 
     def _chart_host(
         self, phrase: str, *, exact: bool
@@ -2422,8 +2414,8 @@ class HosenStatusPage(ReportShell):
                 if stale.count() == 0:
                     break
                 self._clear_mark(stale.first, "data-hosen-chart")
-        except Exception:
-            pass
+        except (PlaywrightError, ReadError, LoadTimeoutError) as cleanup_error:
+            handle_cleanup_error(cleanup_error, f"HosenStatusPage._chart_host: cleanup for phrase={redact_read_error(phrase)}, exact={redact_read_error(exact)}")
         for node in self._ranked_chart_nodes(phrase, exact=exact):
             host = self._mark_visual_host(node, "data-hosen-chart")
             if host is None:
@@ -2435,10 +2427,11 @@ class HosenStatusPage(ReportShell):
 
     def _chart_title_text(self, node: Locator, phrase: str) -> str:
         """Visible title line that contains ``phrase``."""
-        try:
-            text = _plain(node.inner_text(timeout=1000))
-        except Exception:
-            return phrase
+        text = self.retry_with_backoff(
+            lambda _retry_step: (_plain(node.inner_text(timeout=1000))),
+            description=f"HosenStatusPage._chart_title_text: read for node={redact_read_error(node)}, phrase={redact_read_error(phrase)}",
+            retry_on=(PlaywrightError,),
+        )
         for line in text.splitlines():
             cleaned = line.strip()
             if phrase in cleaned and len(cleaned) <= 160:
@@ -2452,23 +2445,29 @@ class HosenStatusPage(ReportShell):
         """Text of visual sandboxes painted inside this graph body."""
         parts: list[str] = []
         for frame in self.page.frames:
-            try:
+            if frame == self.page.main_frame:
+                # The main frame has no containing frame element.
+                continue
+            if False:  # Keep callback assignments local to the enclosing function.
+                inside = None
+            def _read_attempt_E485(_retry_step):
+                nonlocal inside
                 element = frame.frame_element()
                 inside = host.evaluate("(host, node) => Boolean(node && host.contains(node))", element)
-            except Exception:
-                continue
+            self.retry_with_backoff(_read_attempt_E485, description=f"HosenStatusPage._sandbox_text: read for host={redact_read_error(host)}", retry_on=(PlaywrightError,))
             if not inside:
                 continue
-            try:
-                parts.append(frame.locator("body").inner_text(timeout=2_000))
-            except Exception:
-                continue
+            self.retry_with_backoff(
+                lambda _retry_step: (parts.append(frame.locator("body").inner_text(timeout=2_000))),
+                description=f"HosenStatusPage._sandbox_text: read for host={redact_read_error(host)}",
+                retry_on=(PlaywrightError,),
+            )
         return " ".join(parts)
 
     def _legend_near(self, node: Locator) -> str:
         """Geography name painted next to the chart title, before the page text."""
-        try:
-            chunks = node.evaluate(
+        chunks = self.retry_with_backoff(
+            lambda _retry_step: (node.evaluate(
                 """el => {
                   const chunks = [];
                   let current = el;
@@ -2478,9 +2477,10 @@ class HosenStatusPage(ReportShell):
                   }
                   return chunks;
                 }"""
-            )
-        except Exception:
-            return ""
+            )),
+            description=f"HosenStatusPage._legend_near: read for node={redact_read_error(node)}",
+            retry_on=(PlaywrightError,),
+        )
         if not isinstance(chunks, list):
             return ""
         for chunk in chunks:
@@ -2494,12 +2494,13 @@ class HosenStatusPage(ReportShell):
 
     def _legend_from_host(self, host: Locator, title: str) -> str:
         """Short Hebrew line inside the chart host that is not the title or a value."""
-        try:
-            text = host.inner_text(timeout=self.timeout) or ""
-        except Exception:
-            text = ""
-        try:
-            labels = host.evaluate(
+        text = self.retry_with_backoff(
+            lambda _retry_step: (host.inner_text(timeout=self.timeout) or ""),
+            description=f"HosenStatusPage._legend_from_host: read for title={redact_read_error(title)}",
+            retry_on=(PlaywrightError,),
+        )
+        labels = self.retry_with_backoff(
+            lambda _retry_step: (host.evaluate(
                 """el => {
                   const bits = [];
                   for (const node of el.querySelectorAll('[aria-label], [title]')) {
@@ -2509,9 +2510,10 @@ class HosenStatusPage(ReportShell):
                   }
                   return bits.join(' ');
                 }"""
-            ) or ""
-        except Exception:
-            labels = ""
+            ) or ""),
+            description=f"HosenStatusPage._legend_from_host: read for title={redact_read_error(title)}",
+            retry_on=(PlaywrightError,),
+        )
         collapsed = " ".join(
             _plain(f"{text} {labels} {self._sandbox_text(host)}").split()
         )
@@ -2560,7 +2562,7 @@ class HosenStatusPage(ReportShell):
         table = VisualTable(
             self.page,
             self._report_frame(),
-            timeout_ms=self.timeout,
+            timeout_ms=self.timeout, retry_page=self,
         )
         saw_title = False
         cause = "no in-bounds svg or canvas"
@@ -2582,11 +2584,10 @@ class HosenStatusPage(ReportShell):
                 continue
             legend = self._legend_from_host(host, phrase) or self._legend_near(node)
             title = self._chart_title_text(node, phrase)
-            try:
+            def _read_attempt_E490(_retry_step):
                 node.scroll_into_view_if_needed(timeout=self.timeout)
                 host.scroll_into_view_if_needed(timeout=self.timeout)
-            except Exception:
-                pass
+            self.retry_with_backoff(_read_attempt_E490, description=f"HosenStatusPage._read_chart: read for phrase={redact_read_error(phrase)}, exact={redact_read_error(exact)}", retry_on=(PlaywrightError,))
             try:
                 target = self._plot_click_target(host, node)
                 raw_rows = table.read_rows(target, name=name, bounds=host)
@@ -2684,25 +2685,20 @@ class HosenStatusPage(ReportShell):
         """Grid on this screen whose header contains the authority column."""
         frame = self._report_frame()
         header = frame.get_by_role("columnheader", name=re.compile("רשות"))
-        try:
-            count = header.count()
-        except Exception:
-            return None
+        count = self.retry_with_backoff(
+            lambda _retry_step: (header.count()),
+            description='HosenStatusPage._export_grid: read for header',
+            retry_on=(PlaywrightError,),
+        )
         for index in range(count):
             item = header.nth(index)
-            try:
-                if not item.is_visible():
-                    continue
-            except Exception:
+            if self.retry_with_backoff(lambda _retry_step: (not item.is_visible()), description='HosenStatusPage._export_grid: read for item', retry_on=(PlaywrightError,)):
                 continue
             grid = item.locator(
                 "xpath=ancestor::*[@role='grid' or @role='treegrid' or @role='table'][1]"
             )
-            try:
-                if grid.count() > 0:
-                    return grid
-            except Exception:
-                continue
+            if self.retry_with_backoff(lambda _retry_step: (grid.count() > 0), description='HosenStatusPage._export_grid: read for grid', retry_on=(PlaywrightError,)):
+                return grid
         return None
 
     def _plot_click_target(self, host: Locator, title_node: Locator) -> Locator:
@@ -2715,23 +2711,28 @@ class HosenStatusPage(ReportShell):
         """
         try:
             host_box = host.bounding_box()
-        except Exception as exc:
-            raise AssertionError(
+        except (PlaywrightError, AssertionError, ValueError, TypeError, KeyError) as exc:
+            if isinstance(exc, (ReadError, LoadTimeoutError)):
+                raise
+            raise ReadError(
                 f"chart host has no box; target={host}; cause={exc}"
             ) from exc
         if not target_within_bounds(host_box, host_box):
             raise AssertionError(
                 f"chart host has no box; target={host}; cause=box={host_box}"
             )
-        try:
-            title_box = title_node.bounding_box()
-        except Exception:
-            title_box = None
+        title_box = self.retry_with_backoff(
+            lambda _retry_step: (title_node.bounding_box()),
+            description=f"HosenStatusPage._plot_click_target: read for title_node={redact_read_error(title_node)}",
+            retry_on=(PlaywrightError,),
+        )
         plots = host.locator("svg, canvas")
         try:
             count = min(plots.count(), 12)
-        except Exception as exc:
-            raise AssertionError(
+        except (PlaywrightError, AssertionError, ValueError, TypeError, KeyError) as exc:
+            if isinstance(exc, (ReadError, LoadTimeoutError)):
+                raise
+            raise ReadError(
                 "chart plot is outside the host or missing; "
                 f"target={host}; cause={exc}"
             ) from exc
@@ -2739,12 +2740,17 @@ class HosenStatusPage(ReportShell):
         best_key: tuple[float, float] | None = None
         for index in range(count):
             plot = plots.nth(index)
-            try:
+            if False:  # Keep callback assignments local to the enclosing function.
+                box = None
+            def _read_attempt_E497(_retry_step):
+                nonlocal box
                 if not plot.is_visible():
-                    continue
+                    return ("continue", None)
                 box = plot.bounding_box()
-            except Exception:
-                continue
+            _read_signal_E497 = self.retry_with_backoff(_read_attempt_E497, description=f"HosenStatusPage._plot_click_target: read for title_node={redact_read_error(title_node)}", retry_on=(PlaywrightError,))
+            if _read_signal_E497 is not None:
+                if _read_signal_E497[0] == 'continue':
+                    continue
             if not box or not target_within_bounds(box, host_box):
                 continue
             if float(box["width"]) < 120 or float(box["height"]) < 80:
@@ -2770,10 +2776,11 @@ class HosenStatusPage(ReportShell):
                 best_key = key
         if best is not None:
             return best
-        try:
-            host_visible = host.is_visible()
-        except Exception:
-            host_visible = False
+        host_visible = self.retry_with_backoff(
+            lambda _retry_step: (host.is_visible()),
+            description=f"HosenStatusPage._plot_click_target: read for title_node={redact_read_error(title_node)}",
+            retry_on=(PlaywrightError,),
+        )
         if host_visible and self._host_has_plot(host):
             return host
         raise AssertionError(
@@ -2787,23 +2794,26 @@ class HosenStatusPage(ReportShell):
             if marked.count() == 0:
                 return
             self._clear_mark(marked.first, "data-hosen-plot")
-        except Exception:
+        except (PlaywrightError, ReadError, LoadTimeoutError) as cleanup_error:
+            handle_cleanup_error(cleanup_error, 'HosenStatusPage._clear_plot_mark: cleanup for marked')
             return
 
     def _export_header_label(self, header: Locator) -> str:
         """Header text plus its accessible name. A wrapped header still matches."""
         parts: list[str] = []
-        try:
-            text = _plain(header.inner_text(timeout=500) or "")
-        except Exception:
-            text = ""
+        text = self.retry_with_backoff(
+            lambda _retry_step: (_plain(header.inner_text(timeout=500) or "")),
+            description=f"HosenStatusPage._export_header_label: read for header={redact_read_error(header)}",
+            retry_on=(PlaywrightError,),
+        )
         if text:
             parts.append(text)
         for attr in ("aria-label", "title"):
-            try:
-                value = _plain(header.get_attribute(attr) or "")
-            except Exception:
-                value = ""
+            value = self.retry_with_backoff(
+                lambda _retry_step: (_plain(header.get_attribute(attr) or "")),
+                description=f"HosenStatusPage._export_header_label: read for header={redact_read_error(header)}",
+                retry_on=(PlaywrightError,),
+            )
             if value and value not in parts:
                 parts.append(value)
         return " ".join(parts)
@@ -2812,28 +2822,35 @@ class HosenStatusPage(ReportShell):
         """Authority rows currently painted. Metric cells stay percent text."""
         headers = grid.get_by_role("columnheader")
         fields: list[str] = []
-        try:
-            count = headers.count()
-        except Exception:
-            return []
+        count = self.retry_with_backoff(
+            lambda _retry_step: (headers.count()),
+            description=f"HosenStatusPage._visible_export_rows: read for grid={redact_read_error(grid)}",
+            retry_on=(PlaywrightError,),
+        )
         for index in range(count):
             fields.append(
                 _field_for_screen4_header(self._export_header_label(headers.nth(index)))
             )
         rows = grid.get_by_role("row")
         found: list[dict[str, str]] = []
-        try:
-            row_count = rows.count()
-        except Exception:
-            return found
+        row_count = self.retry_with_backoff(
+            lambda _retry_step: (rows.count()),
+            description=f"HosenStatusPage._visible_export_rows: read for grid={redact_read_error(grid)}",
+            retry_on=(PlaywrightError,),
+        )
         for index in range(row_count):
             row = rows.nth(index)
-            try:
+            if False:  # Keep callback assignments local to the enclosing function.
+                cells = None
+            def _read_attempt_E504(_retry_step):
+                nonlocal cells
                 if row.get_by_role("columnheader").count() > 0:
-                    continue
+                    return ("continue", None)
                 cells = row.evaluate(_ROW_TEXT_JS)
-            except Exception:
-                continue
+            _read_signal_E504 = self.retry_with_backoff(_read_attempt_E504, description=f"HosenStatusPage._visible_export_rows: read for grid={redact_read_error(grid)}", retry_on=(PlaywrightError,))
+            if _read_signal_E504 is not None:
+                if _read_signal_E504[0] == 'continue':
+                    continue
             if not isinstance(cells, list) or not cells:
                 continue
             record = self._blank_export_row()

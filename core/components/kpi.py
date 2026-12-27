@@ -9,9 +9,12 @@ when titles repeat under different sections, an optional opaque scope string.
 from __future__ import annotations
 
 import re
-from typing import Literal, TypedDict
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any, Literal, TypedDict
 
 from playwright.sync_api import FrameLocator, Locator, Page, expect
+from playwright.sync_api import Error as PlaywrightError
 
 from config.settings import settings
 from core.components.visual import classify_presence, count_data_marks, scope_host
@@ -201,6 +204,88 @@ def _to_number(clean: str) -> int | float:
     return number
 
 
+
+@dataclass(frozen=True)
+class KPIReadOptions:
+    """Generic sources and extraction rules for reading a KPI."""
+
+    source: str = "standard"
+    output: str = "raw"
+    visual_title: str | None = None
+    excluded_titles: Callable[[], set[str]] | tuple[str, ...] = ()
+    retry_page: Any = None
+    context: Callable[[str], str] | None = None
+    missing: Any = None
+    normalize: Callable[[Any], str] | None = None
+    parse_number: Callable[[str], Any] | None = None
+    extract_numbers: Callable[[str], list[str]] | None = None
+    remove_characters: tuple[str, ...] = ()
+    read_visible: Callable[[Locator], Any] | None = None
+    read_image: Callable[[Locator], Any] | None = None
+    read_rows: Callable[[Locator], str] | None = None
+    read_group: Callable[[], Any] | None = None
+    container_provider: Callable[[], Locator | None] | None = None
+    named_title: str | None = None
+    displayed: bool = True
+    extract_percentage: Callable[[str], str] | None = None
+    extract_display: Callable[[str], str] | None = None
+    ignored_snapshot_text: str = ""
+    fallback_container: Callable[[], Locator | None] | None = None
+    clear_fallback: Callable[[Locator], None] | None = None
+    signals_script: str = ""
+    interpret_signals: Callable[[list], Any] | None = None
+    kpi_provider: Callable[[], Any] | None = None
+    fold: Callable[[str], str] | None = None
+    line_pattern: Any = None
+    labels: tuple[str, ...] = ()
+    snapshot: dict | None = None
+    encloses: Callable[[dict, dict], bool] | None = None
+    snapshot_svg: Callable[[dict, str], Any] | None = None
+    snapshot_line: Callable[[dict, str], Any] | None = None
+
+
+def read_kpi_locator(locator: Locator, *, output: str = "integer") -> Any:
+    """Read the last paragraph of a KPI locator, preserving strict conversion."""
+    text = locator.locator("p").last.text_content() or ""
+    if output == "integer":
+        return int(text.strip().replace(",", ""))
+    if output == "raw":
+        return text
+    if output == "normalized":
+        return normalize_kpi_text(text)
+    raise ValueError(f"Unknown KPI output: {output}")
+
+
+def read_kpi_snapshot(title: str, options: KPIReadOptions) -> Any:
+    """Read a KPI from the smallest captured visual around its heading."""
+    snap = options.snapshot or {}
+    fold = options.fold or (lambda value: value)
+    wanted = fold(title)
+    headings = [
+        run
+        for run in snap.get("runs") or []
+        if run.get("tag") == "H3" and fold(run.get("text") or "") == wanted
+    ]
+    hosts = []
+    for heading in headings:
+        for visual in snap.get("visuals") or []:
+            if options.encloses(visual, heading) and options.snapshot_svg(visual, title) is not None:
+                hosts.append(visual)
+    if not hosts:
+        for visual in snap.get("visuals") or []:
+            lines = visual.get("lines") or []
+            if any(fold(line) == wanted for line in lines) and options.snapshot_svg(visual, title) is not None:
+                hosts.append(visual)
+    if not hosts:
+        return options.missing
+    host = min(hosts, key=lambda item: item["w"] * item["h"])
+    # The painted callout is the card's own text line.
+    line = options.snapshot_line(host, title)
+    if line is not None:
+        return line
+    return options.snapshot_svg(host, title)
+
+
 class KPI:
     """Composed by a caller with the report iframe. Titles and scopes are opaque to core."""
 
@@ -324,4 +409,338 @@ class KPI:
             "value": None,
             "minimum": parsed["minimum"],
             "maximum": parsed["maximum"],
+        }
+
+    def read(
+        self,
+        title: str | None = None,
+        *,
+        container: Locator | None = None,
+        scope: str | None = None,
+        options: KPIReadOptions | None = None,
+    ) -> Any:
+        """Read a KPI using generic source and output options."""
+        options = options or KPIReadOptions()
+
+        def retry(operation: Callable[[], Any], step: str = "read", retry_on=None) -> Any:
+            if options.retry_page is None:
+                return operation()
+            description = options.context(step) if options.context else f"KPI.read: {step}"
+            return options.retry_page.retry_with_backoff(
+                lambda _retry_step: operation(),
+                description=description,
+                retry_on=retry_on or (PlaywrightError,),
+            )
+
+        normalize = options.normalize or (lambda value: value)
+        source = options.source
+
+        if source == "standard":
+            if options.output == "number":
+                return retry(lambda: self.number(title, scope=scope))
+            if options.output == "normalized":
+                return self.value(title, scope=scope)
+            if options.output == "gauge":
+                return self.scale(title, scope=scope)
+            return self.read_text(title, scope=scope)
+
+        if source == "grouped_visual":
+            return self._read_grouped_visual(title, options, retry)
+
+        if source == "text_with_image":
+            def visible_or_image():
+                visible = options.read_visible(container)
+                image = options.read_image(container)
+                if visible and image and re.sub(r"\D", "", visible) != re.sub(r"\D", "", image):
+                    return visible
+                if visible:
+                    return visible
+                return image
+
+            return retry(visible_or_image)
+
+        if source == "svg_grade":
+            return self._read_svg_grade_card(title, options, retry)
+
+        if source == "metric_fallbacks":
+            if options.named_title:
+                kpi = options.kpi_provider() if options.kpi_provider else self
+                return retry(lambda: kpi.number(options.named_title), "named")
+            if not options.displayed:
+                return options.missing
+            node = options.container_provider() if options.container_provider else container
+            text = ""
+            if node is not None:
+                text = retry(lambda: normalize(node.inner_text(timeout=2000)))
+                if not text and options.read_rows is not None:
+                    text = options.read_rows(node)
+            numbers = options.extract_numbers(text) if text else []
+            if not numbers and node is not None:
+                def image_list():
+                    images = node.locator("img")
+                    return images, min(images.count(), 8)
+
+                images, count = retry(image_list)
+                for index in range(count):
+                    label = retry(
+                        lambda: normalize(images.nth(index).get_attribute("aria-label") or "")
+                    )
+                    numbers = options.extract_numbers(label)
+                    if numbers:
+                        break
+            if numbers:
+                return options.parse_number(numbers[0])
+            if options.read_group is not None:
+                return options.read_group()
+            return options.missing
+
+        if source == "single_card_group":
+            if container is None:
+                return options.missing
+            text = retry(lambda: container.evaluate(
+                """el => {
+                    let current = el.parentElement;
+                    while (current) {
+                        const cards = current.querySelectorAll('.visual-card');
+                        const body = current.innerText || '';
+                        if (cards.length === 1 && /\\d/.test(body)) {
+                            return body;
+                        }
+                        current = current.parentElement;
+                    }
+                    return '';
+                }"""
+            ))
+            numbers = options.extract_numbers(normalize(text))
+            if not numbers:
+                return options.missing
+            return options.parse_number(numbers[0])
+
+        if source == "container":
+            if container is None:
+                return options.missing
+
+            def read_container():
+                expect(container).to_be_visible(timeout=self._timeout)
+                return normalize(container.inner_text(timeout=self._timeout) or "")
+
+            raw = retry(read_container, retry_on=(PlaywrightError, AssertionError))
+            if options.output == "percent":
+                match = re.search(r"-?\d[\d,.\u00a0\u202f ]*%", raw)
+                return match.group(0) if match else ""
+            if options.output == "text_line":
+                fold = options.fold or (lambda value: value)
+                heading = fold(options.labels[0]) if options.labels else ""
+                for line in raw.splitlines():
+                    cleaned = normalize(line).strip("|").strip()
+                    if not cleaned or fold(cleaned) == heading:
+                        continue
+                    if re.search(r"\d", cleaned) or (
+                        options.line_pattern is not None and not options.line_pattern.search(cleaned)
+                    ):
+                        continue
+                    return cleaned
+                return ""
+            if options.output == "raw":
+                return raw
+            match = re.search(r"-?\d[\d,.\u00a0\u202f ]+", raw)
+            return match.group(0) if match else ""
+
+        if source == "gauge":
+            image = self._frame.locator(f"[aria-label^='{title}']")
+
+            def read_gauge():
+                if image.count() == 0:
+                    return ""
+                return image.first.get_attribute("aria-label") or ""
+
+            raw = retry(read_gauge)
+            if not raw:
+                return options.missing
+            scale = extract_gauge_scale(raw)
+            if options.output == "integer":
+                return None if scale["value"] is None else int(scale["value"])
+            return scale
+
+        if source == "snapshot":
+            return read_kpi_snapshot(title, options)
+
+        raise ValueError(f"Unknown KPI source: {source}")
+
+    def _read_grouped_visual(self, title, options, retry):
+        visual_title = options.visual_title if options.visual_title is not None else title
+        frame = self._frame
+        title_node = frame.get_by_text(visual_title, exact=False).filter(visible=True)
+        node = retry(lambda: title_node.first if title_node.count() > 0 else None, "visual")
+        raw = ""
+        if node is not None:
+            excluded = options.excluded_titles
+            others = excluded() if callable(excluded) else excluded
+            for _ in range(12):
+                text = retry(lambda: node.inner_text(timeout=500) or "", "visual")
+                has_value = bool(re.search(r"\d", text))
+                if (
+                    visual_title in text
+                    and has_value
+                    and not any(other in text for other in others)
+                ):
+                    raw = text
+                elif raw:
+                    break
+                parent = node.locator("xpath=..")
+                if retry(lambda: parent.count() == 0, "visual"):
+                    break
+                node = parent
+
+        if not raw:
+            if title == visual_title:
+                buttons = frame.get_by_role("button")
+            else:
+                buttons = frame.get_by_role("button", name=re.compile(re.escape(title)))
+            count = retry(lambda: buttons.count(), "buttons")
+            best = None
+            best_span = None
+            for index in range(count):
+                button = buttons.nth(index)
+
+                def button_text():
+                    if not button.is_visible():
+                        return None
+                    return " ".join(
+                        (
+                            button.get_attribute("aria-label") or "",
+                            button.inner_text(timeout=500) or "",
+                        )
+                    )
+
+                candidate = retry(button_text, "buttons")
+                if candidate is None:
+                    continue
+                if title != visual_title and title not in candidate:
+                    continue
+                if title == visual_title and options.parse_number(candidate) is None:
+                    continue
+                if options.output == "percent" and "%" not in candidate:
+                    continue
+                if options.output == "number" and "%" in candidate:
+                    continue
+                span = self._kpi_ancestor_span(button, visual_title, retry)
+                if span is None:
+                    continue
+                if best_span is None or span < best_span:
+                    best = button
+                    best_span = span
+            if best is None:
+                return options.missing
+            raw = retry(
+                lambda: " ".join(
+                    (
+                        best.get_attribute("aria-label") or "",
+                        best.inner_text(timeout=1_000) or "",
+                    )
+                ),
+                "card",
+            )
+
+        text = options.normalize(raw) if options.normalize else raw
+        for character in options.remove_characters:
+            text = text.replace(character, " ")
+        if title != visual_title:
+            marker = text.find(title)
+            if marker < 0:
+                return options.missing
+            text = text[marker : marker + 80]
+        if options.output == "percent":
+            match = re.search(r"-?\d+(?:\.\d+)?%", text.replace(",", ""))
+            return match.group(0) if match else options.missing
+        if options.output == "raw":
+            return text
+        return options.parse_number(text)
+
+    @staticmethod
+    def _kpi_ancestor_span(button, visual_title, retry):
+        node = button
+        for _ in range(14):
+            text = retry(lambda: node.inner_text(timeout=400) or "", "span")
+            if visual_title in text:
+                return len(text)
+            parent = node.locator("xpath=..")
+            if retry(lambda: parent.count() == 0, "span"):
+                return None
+            node = parent
+        return None
+
+    def _svg_grade(self, root: Locator, options: KPIReadOptions) -> str:
+        node = root.locator(".value tspan").first
+        if node.count() == 0:
+            node = root.locator(
+                "xpath=.//*[local-name()='text' and contains("
+                "concat(' ', normalize-space(@class), ' '), ' value ')]"
+                "/*[local-name()='tspan']"
+            ).first
+        if node.count() == 0:
+            return ""
+        raw = node.text_content(timeout=self._timeout) or ""
+        normalize = options.normalize or (lambda value: value)
+        grade = options.extract_percentage(normalize(raw))
+        return grade or normalize(raw)
+
+    def _read_svg_grade_card(self, title, options, retry):
+        normalize = options.normalize or (lambda value: value)
+        provider = options.kpi_provider or (lambda: self)
+
+        def primary():
+            card = provider().card(title)
+            if card.count() > 0 and card.is_visible():
+                percentage = self._svg_grade(card, options)
+                if not percentage:
+                    raw = retry(lambda: provider().read_text(title))
+                    percentage = options.extract_percentage(normalize(raw))
+                signals = retry(lambda: card.evaluate(options.signals_script))
+                return {
+                    "title": title,
+                    "percentage": percentage,
+                    "trend": options.interpret_signals(signals if isinstance(signals, list) else []),
+                }
+            return None
+
+        result = retry(primary)
+        if result is not None:
+            return result
+        host = options.fallback_container()
+        if host is None:
+            return options.missing
+        state = {"percentage": "", "snapshot": "", "signals": []}
+        try:
+            def fallback():
+                state["percentage"] = self._svg_grade(host, options)
+                state["snapshot"] = host.aria_snapshot() or ""
+
+                def read_signals():
+                    evaluated = host.evaluate(options.signals_script)
+                    state["signals"] = evaluated if isinstance(evaluated, list) else []
+
+                retry(read_signals)
+
+            retry(fallback)
+        finally:
+            options.clear_fallback(host)
+
+        percentage = state["percentage"]
+        snapshot = state["snapshot"]
+        if not percentage:
+            for name in re.findall(r'img "([^"]*)"', snapshot or ""):
+                if options.ignored_snapshot_text and options.ignored_snapshot_text in name.lower():
+                    continue
+                value = options.extract_display(name)
+                if value:
+                    percentage = value
+                    break
+        if not percentage:
+            percentage = options.extract_percentage(normalize(snapshot))
+        signals = state["signals"]
+        return {
+            "title": title,
+            "percentage": percentage,
+            "trend": options.interpret_signals(signals if isinstance(signals, list) else []),
         }
