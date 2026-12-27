@@ -428,13 +428,13 @@ Disabled runs (no `--reportportal`) compute nothing and are unchanged. See
 | `screen_1_nature_center_activities.filters` | קריאה לפני `אילת`, `apply_screen_filters`, המתנה, קריאה חוזרת | `test_mass_events_screen1_matches_golden` |
 | `screen_1_nature_center_activities.summary` | `read_screen` וסכום כרטיסי הסטטוס | `test_mass_events_screen1_matches_golden` |
 | `screen_1_nature_center_activities.activities_status` | `read_screen` (תווית, תיאור, ספירה חיה, שורות גלויות) | `test_mass_events_screen1_matches_golden` |
-| `screen_1_nature_center_activities.activities_status.*.activities` | `read_screen` לשורות הגלויות מול אילת והתאריך | `test_mass_events_screen1_matches_golden` |
+| `screen_1_nature_center_activities.activities_status.*.activities` | בחירת `rows_date`, ואז `read_screen`: השורות הרשומות חייבות להופיע, ושורות נוספות מותרות | `test_mass_events_screen1_matches_golden` |
 | `screen_2_mass_events.title` | `open_screen` | `test_mass_events_screen2_matches_golden` |
 | `screen_2_mass_events.date` | `settle_screen_date` ואז `read_screen` | `test_mass_events_screen2_matches_golden` |
 | `screen_2_mass_events.filters` | קריאה לפני `אילת`, `apply_screen_filters`, המתנה, קריאה חוזרת | `test_mass_events_screen2_matches_golden` |
 | `screen_2_mass_events.summary` | `read_screen` וסכום קבוצות הסטטוס | `test_mass_events_screen2_matches_golden` |
 | `screen_2_mass_events.events_status` | `read_screen` (תווית, תיאור, שלוש ספירות חיות) | `test_mass_events_screen2_matches_golden` |
-| `screen_2_mass_events.events_status.*.events` | `read_screen` לשורות הגלויות מול אילת | `test_mass_events_screen2_matches_golden` |
+| `screen_2_mass_events.events_status.*.events` | בחירת `rows_date`, ואז `read_screen`: השורות הרשומות חייבות להופיע, ושורות נוספות מותרות | `test_mass_events_screen2_matches_golden` |
 
 מיפוי בקוד:
 

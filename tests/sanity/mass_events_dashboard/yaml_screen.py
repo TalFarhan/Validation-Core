@@ -248,12 +248,16 @@ def assert_screen_matches(actual, golden: dict, path: str) -> None:
                         f"{path}.summary.{key}", actual_summary.get(key), expected
                     )
                 )
+    # Listed rows belong to rows_date. The default read stays on today, so
+    # existence is checked separately after that start date is selected.
+    include_rows = not golden.get("rows_date")
     if isinstance(golden.get("activities_status"), dict):
         _keep(
             lambda: _assert_activity_status(
                 f"{path}.activities_status",
                 actual.get("activities_status"),
                 golden["activities_status"],
+                include_rows=include_rows,
             )
         )
     if isinstance(golden.get("events_status"), dict):
@@ -262,13 +266,14 @@ def assert_screen_matches(actual, golden: dict, path: str) -> None:
                 f"{path}.events_status",
                 actual.get("events_status"),
                 golden["events_status"],
+                include_rows=include_rows,
             )
         )
     if errors:
         raise AssertionError("\n".join(errors))
 
 
-def _assert_activity_status(path: str, actual, golden: dict) -> None:
+def _assert_activity_status(path: str, actual, golden: dict, include_rows: bool = True) -> None:
     if not isinstance(actual, dict):
         raise _anchor(path)
     identity = ("institution", "activity", "activity_date", "participants")
@@ -299,7 +304,7 @@ def _assert_activity_status(path: str, actual, golden: dict) -> None:
         painted = got.get("activities") or []
         if group.get("count") == 0 and painted:
             field_errors.append(str(_mismatch(f"{group_path}.activities", painted, [])))
-        if rows:
+        if rows and include_rows:
             try:
                 _assert_rows(f"{group_path}.activities", painted, rows, identity)
             except AssertionError as exc:
@@ -309,7 +314,7 @@ def _assert_activity_status(path: str, actual, golden: dict) -> None:
         raise AssertionError("\n".join(group_errors))
 
 
-def _assert_event_status(path: str, actual, golden: dict) -> None:
+def _assert_event_status(path: str, actual, golden: dict, include_rows: bool = True) -> None:
     if not isinstance(actual, dict):
         raise _anchor(path)
     identity = ("name",)
@@ -344,7 +349,7 @@ def _assert_event_status(path: str, actual, golden: dict) -> None:
         painted = got.get("events") or []
         if group.get("planned_events") == 0 and painted:
             group_errors.append(str(_mismatch(f"{group_path}.events", painted, [])))
-        if rows:
+        if rows and include_rows:
             try:
                 _assert_rows(f"{group_path}.events", painted, rows, identity)
             except AssertionError as exc:
@@ -716,6 +721,62 @@ def assert_screen2_live_rules(actual: dict, golden: dict, path: str) -> None:
                 "Source Data Anomaly",
                 f"{path}.events.start_time",
                 f"start {row.get('start_time')!r} is after end {row.get('end_time')!r}",
+            )
+
+
+def _golden_listed_rows(golden: dict, status_key: str, rows_key: str) -> list[dict]:
+    status = golden.get(status_key) or {}
+    rows: list[dict] = []
+    if not isinstance(status, dict):
+        return rows
+    for group in status.values():
+        if not isinstance(group, dict):
+            continue
+        for row in group.get(rows_key) or []:
+            if isinstance(row, dict):
+                rows.append(row)
+    return rows
+
+
+def assert_listed_rows_exist(actual: dict, golden: dict, path: str, screen: str) -> None:
+    """Require the YAML sample rows, and allow any additional later rows."""
+    rows_date = golden.get("rows_date")
+    if not rows_date:
+        return
+    painted = parse_display_date(actual.get("date"))
+    wanted = parse_display_date(rows_date)
+    if painted is None or wanted is None or painted.date() != wanted.date():
+        raise AssertionError(
+            f"{path}.rows_date: ui={actual.get('date')!r} golden={rows_date!r}"
+        )
+    if screen == "screen1":
+        status_key, rows_key = "activities_status", "activities"
+        identity = ("institution", "activity", "activity_date", "participants")
+    else:
+        status_key, rows_key = "events_status", "events"
+        identity = ("name",)
+    listed = _golden_listed_rows(golden, status_key, rows_key)
+    if not listed:
+        return
+    painted_rows = visible_rows(actual, status_key, rows_key)
+    try:
+        _assert_rows(f"{path}.{rows_key}", painted_rows, listed, identity)
+    except AssertionError as exc:
+        dates = sorted(
+            {
+                _plain(row.get("activity_date") or row.get("start_time"))
+                for row in painted_rows
+            }
+        )
+        raise AssertionError(
+            f"{exc}\n{path}.{rows_key}: read={len(painted_rows)} dates={dates}"
+        ) from exc
+    if screen == "screen1":
+        total = screen_total(actual, screen)
+        if total <= len(listed):
+            raise AssertionError(
+                f"{path}.{rows_key}: ui_total={total!r} listed={len(listed)!r} "
+                "golden='additional rows beyond the listed sample'"
             )
 
 

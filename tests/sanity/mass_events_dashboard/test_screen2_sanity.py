@@ -22,6 +22,7 @@ from tests.sanity.mass_events_dashboard.conftest import dashboard
 from tests.sanity.mass_events_dashboard.yaml_screen import (
     assert_filter_effect,
     assert_guidance_area_applied,
+    assert_listed_rows_exist,
     assert_screen2_live_rules,
     assert_screen_matches,
     assert_wider_range,
@@ -87,6 +88,29 @@ def test_mass_events_screen2_matches_golden(dashboard):
             assert_screen2_live_rules(actual, block, path)
         except AssertionError as exc:
             mismatches.append(exc)
+    with validation_step("Check listed Screen 2 rows still exist on the sample start date"):
+        rows_date = block.get("rows_date")
+        if rows_date:
+            try:
+                dashboard.select_screen_date(rows_date)
+                dashboard.apply_screen_filters(block, include_date=False)
+                dashboard.wait_for_screen_idle(block["title"])
+                sampled = dashboard.read_screen(block)
+                listed = (
+                    ((block.get("events_status") or {}).get("full_activity") or {}).get("events")
+                    or []
+                )
+                print(
+                    "MASS_EVENTS_SCREEN2 rows_date="
+                    f"{sampled.get('date')!r} total="
+                    f"{(sampled.get('summary') or {}).get('planned_events')!r} "
+                    f"listed={len(listed)}"
+                )
+                assert_listed_rows_exist(sampled, block, path, "screen2")
+            except AssertionError as exc:
+                mismatches.append(exc)
+            dashboard.select_screen_date(painted_date)
+            dashboard.apply_screen_filters(block, include_date=False)
     with validation_step("Compare Screen 2 earlier start date"):
         earlier = earlier_start_date(painted_date)
         if earlier is None:

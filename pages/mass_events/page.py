@@ -1129,6 +1129,29 @@ class MassEventsPage(ReportShell):
                 visible += 1
         return visible
 
+    def _scroll_grid_to_top(self, grid: Locator) -> None:
+        """Return a virtualized grid to its first row before collecting."""
+        try:
+            grid.evaluate(
+                """el => {
+                    const nodes = [el, ...el.querySelectorAll('*')];
+                    for (const node of nodes) {
+                        if (node.scrollHeight > node.clientHeight + 5) {
+                            node.scrollTop = 0;
+                        }
+                    }
+                }"""
+            )
+        except Exception:
+            pass
+        try:
+            rows = grid.get_by_role("row")
+            if rows.count() > 0:
+                rows.first.scroll_into_view_if_needed(timeout=2000)
+        except Exception:
+            pass
+        self.page.wait_for_timeout(400)
+
     def _read_grid_rows(self) -> list[dict]:
         frame = self._report_frame()
         grids = frame.get_by_role("grid")
@@ -1148,6 +1171,7 @@ class MassEventsPage(ReportShell):
                 continue
         if grid is None:
             return []
+        self._scroll_grid_to_top(grid)
         headers = []
         header_cells = grid.get_by_role("columnheader")
         try:
