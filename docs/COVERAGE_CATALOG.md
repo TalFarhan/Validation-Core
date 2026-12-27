@@ -411,3 +411,36 @@ Disabled runs (no `--reportportal`) compute nothing and are unchanged. See
 - טסט: `tests/sanity/marsal_dashboard/test_dashboard_sanity.py`
 - רשומת זהב: `data/marsel/db_sanity.yaml`
 - עשן טריות (לא חלק מהרשומה): `tests/ui/marsal_dashboard/test_dashboard_smoke.py`
+
+---
+
+## 15. דשבורד אירועים המוניים — UI Sanity (רשומת זהב)
+
+בדיקות מול `data/mass_events/dashboard_mass_events.yaml` במפתח `dashboard`. אין לקוח מחסן. המקור הוא תצורה סטטית ב-YAML והמסך החי, לא SQL. הפתיחה היא `MassEventsPage.navigate`. `title` של מסך מאתר את הלשונית. תאריך ברירת המחדל הוא תאריך ההתחלה הנוכחי של הדשבורד. יום מפורש נבחר ביומן. אחרי `אילת` ממתינים לרענון ומשווים ספירות חיות. עשן הטריות נשאר `verify_freshness()`.
+
+| מפתח ב-YAML | שיטה בדף | טסט |
+|-------------|----------|------|
+| `title` | `read_title` | `test_mass_events_screen1_matches_golden` |
+| `notice` | `read_notice` | `test_mass_events_screen1_matches_golden` |
+| `map_legend` | `read_map_legend` | `test_mass_events_screen1_matches_golden` |
+| `screen_1_nature_center_activities.title` | `open_screen` | `test_mass_events_screen1_matches_golden` |
+| `screen_1_nature_center_activities.date` | `settle_screen_date` ואז `read_screen` | `test_mass_events_screen1_matches_golden` |
+| `screen_1_nature_center_activities.filters` | קריאה לפני `אילת`, `apply_screen_filters`, המתנה, קריאה חוזרת | `test_mass_events_screen1_matches_golden` |
+| `screen_1_nature_center_activities.summary` | `read_screen` וסכום כרטיסי הסטטוס | `test_mass_events_screen1_matches_golden` |
+| `screen_1_nature_center_activities.activities_status` | `read_screen` (תווית, תיאור, ספירה חיה, שורות גלויות) | `test_mass_events_screen1_matches_golden` |
+| `screen_1_nature_center_activities.activities_status.*.activities` | בחירת `rows_date`, ואז `read_screen`: השורות הרשומות חייבות להופיע, ושורות נוספות מותרות | `test_mass_events_screen1_matches_golden` |
+| `screen_2_mass_events.title` | `open_screen` | `test_mass_events_screen2_matches_golden` |
+| `screen_2_mass_events.date` | `settle_screen_date` ואז `read_screen` | `test_mass_events_screen2_matches_golden` |
+| `screen_2_mass_events.filters` | קריאה לפני `אילת`, `apply_screen_filters`, המתנה, קריאה חוזרת | `test_mass_events_screen2_matches_golden` |
+| `screen_2_mass_events.summary` | `read_screen` וסכום קבוצות הסטטוס | `test_mass_events_screen2_matches_golden` |
+| `screen_2_mass_events.events_status` | `read_screen` (תווית, תיאור, שלוש ספירות חיות) | `test_mass_events_screen2_matches_golden` |
+| `screen_2_mass_events.events_status.*.events` | בחירת `rows_date`, ואז `read_screen`: השורות הרשומות חייבות להופיע, ושורות נוספות מותרות | `test_mass_events_screen2_matches_golden` |
+
+מיפוי בקוד:
+
+- דף: `pages/mass_events/page.py` (`MassEventsPage`)
+- מתקן: `tests/sanity/mass_events_dashboard/conftest.py`
+- עוזר השוואה: `tests/sanity/mass_events_dashboard/yaml_screen.py`
+- טסטים: `tests/sanity/mass_events_dashboard/test_screen1_sanity.py`, `tests/sanity/mass_events_dashboard/test_screen2_sanity.py`
+- רשומת זהב: `data/mass_events/dashboard_mass_events.yaml`
+- עשן טריות (לא חלק מהרשומה): `tests/ui/mass_events_dashboard/test_dashboard_smoke.py`

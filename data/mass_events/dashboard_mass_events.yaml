@@ -1,0 +1,263 @@
+dashboard:
+  title: 'תמ"צ אירועים המוניים'
+  notice: "הנתונים בטיוב על ידי מחוזות פקע\"ר"
+
+  screen_1_nature_center_activities:
+    title: "פעילויות מוקד טבע"
+
+    filters:
+      guidance_area:
+        - "אילת"
+      district: "כלל המחוזות"
+      sub_district: "כלל הנפות"
+      authority: "כלל הרשויות"
+      participants_min: 0
+      participants_max: 100000
+      defense_policy: "כלל המדיניות"
+      event_status: "כלל הסטטוסים"
+      institution: "כלל המוסדות"
+    date: "today"
+    rows_date: "24.12.2026"
+
+    summary:
+      total_planned_activities: null
+
+    activities_status:
+      full_activity:
+        label: "פעילות מלאה"
+        description: "ניתן לקיים התקהלויות ללא הגבלות"
+        count: null
+        visible_rows_count: null
+        activities:
+          - institution: "ישיבת בנ\"ע תקוות יעקב"
+            activity: "נסיעה"
+            activity_date: "24/12/26"
+            participants: 48
+            alerts_last_48h: 0
+            guidance_area: "אילת"
+            district: "מחוז דרום"
+            sub_district: "נפת אילת"
+            authority: "אילת"
+            location: "נחל גשרון שביל ישראל 20570"
+            defense_policy: "פעילות מלאה"
+          - institution: "רבין- בי\"ס"
+            activity: "נסיעה"
+            activity_date: "24/12/26"
+            participants: 26
+            alerts_last_48h: 0
+            guidance_area: "אילת"
+            district: "מחוז דרום"
+            sub_district: "נפת אילת"
+            authority: "אילת"
+            location: "אילת"
+            defense_policy: "פעילות מלאה"
+          - institution: "מכינה - מלח הארץ"
+            activity: "נסיעה"
+            activity_date: "24/12/26"
+            participants: 6
+            alerts_last_48h: 0
+            guidance_area: "אילת"
+            district: "מחוז דרום"
+            sub_district: "נפת אילת"
+            authority: "אילת"
+            location: "אילת"
+            defense_policy: "פעילות מלאה"
+          - institution: "רבין- בי\"ס"
+            activity: "נסיעה"
+            activity_date: "24/12/26"
+            participants: 10
+            alerts_last_48h: 0
+            guidance_area: "אילת"
+            district: "מחוז דרום"
+            sub_district: "נפת אילת"
+            authority: "אילת"
+            location: "אילת"
+            defense_policy: "פעילות מלאה"
+          - institution: "אולפנא לבנות"
+            activity: "נסיעה"
+            activity_date: "24/12/26"
+            participants: 50
+            alerts_last_48h: 0
+            guidance_area: "אילת"
+            district: "מחוז דרום"
+            sub_district: "נפת אילת"
+            authority: "אילת"
+            location: "אילת - חוף החשמל"
+            defense_policy: "פעילות מלאה"
+          - institution: "אולפנא לבנות"
+            activity: "נסיעה"
+            activity_date: "24/12/26"
+            participants: 80
+            alerts_last_48h: 0
+            guidance_area: "אילת"
+            district: "מחוז דרום"
+            sub_district: "נפת אילת"
+            authority: "אילת"
+            location: "אילת - חוף קצ\"א (קצא)"
+            defense_policy: "פעילות מלאה"
+          - institution: "עירוני מסורתי"
+            activity: "נסיעה"
+            activity_date: "24/12/26"
+            participants: 76
+            alerts_last_48h: 0
+            guidance_area: "אילת"
+            district: "מחוז דרום"
+            sub_district: "נפת אילת"
+            authority: "אילת"
+            location: "אילת"
+            defense_policy: "פעילות מלאה"
+          - institution: "יעלים אילת"
+            activity: "נסיעה"
+            activity_date: "24/12/26"
+            participants: 58
+            alerts_last_48h: 0
+            guidance_area: "אילת"
+            district: "מחוז דרום"
+            sub_district: "נפת אילת"
+            authority: "אילת"
+            location: "אילת"
+            defense_policy: "פעילות מלאה"
+          - institution: "משרד הרווחה / כנפיים של קרמבו"
+            activity: "נסיעה"
+            activity_date: "24/12/26"
+            participants: 40
+            alerts_last_48h: 0
+            guidance_area: "אילת"
+            district: "מחוז דרום"
+            sub_district: "נפת אילת"
+            authority: "אילת"
+            location: "אילת"
+            defense_policy: "פעילות מלאה"
+          - institution: "חלה\"ט/ביס\"ש אילת (עצמאי)"
+            activity: "נסיעה"
+            activity_date: "24/12/26"
+            participants: 40
+            alerts_last_48h: 0
+            guidance_area: "אילת"
+            district: "מחוז דרום"
+            sub_district: "נפת אילת"
+            authority: "אילת"
+            location: "אילת"
+            defense_policy: "פעילות מלאה"
+          - institution: "תיכון ברנקו וייס אילת"
+            activity: "נסיעה"
+            activity_date: "24/12/26"
+            participants: 13
+            alerts_last_48h: 0
+            guidance_area: "אילת"
+            district: "מחוז דרום"
+            sub_district: "נפת אילת"
+            authority: "אילת"
+            location: "אילת"
+            defense_policy: "פעילות מלאה"
+          - institution: "משה ארנס"
+            activity: "נסיעה"
+            activity_date: "24/12/26"
+            participants: 180
+            alerts_last_48h: 0
+            guidance_area: "אילת"
+            district: "מחוז דרום"
+            sub_district: "נפת אילת"
+            authority: "אילת"
+            location: "אילת - ביס\"ש"
+            defense_policy: "פעילות מלאה"
+
+      partial_activity:
+        label: "פעילות חלקית"
+        description: "בשטח פתוח - עד 30 אנשים | במבנה - עד 300 אנשים"
+        count: null
+        activities: []
+
+      limited_activity:
+        label: "פעילות מצומצמת"
+        description: "בשטח פתוח - עד 10 אנשים | במבנה - עד 100 אנשים"
+        count: null
+        activities: []
+
+      essential_activity:
+        label: "פעילות הכרחית"
+        description: "אין לקיים התקהלויות בשטח פתוח ובמבנה"
+        count: null
+        activities: []
+
+  screen_2_mass_events:
+    title: "אירועים המוניים"
+
+    filters:
+      guidance_area:
+        - "אילת"
+      district: "כלל המחוזות"
+      sub_district: "כלל הנפות"
+      authority: "כלל הרשויות"
+      participants_min: 0
+      participants_max: 100000
+      defense_policy: "כלל המדיניות"
+      event_status: "כלל הסטטוסים"
+      institution: "כלל המוסדות"
+    date: "today"
+    rows_date: "23.12.2026"
+
+    summary:
+      planned_events: null
+      upcoming_events: null
+      cancelled_events: null
+
+    events_status:
+      full_activity:
+        label: "פעילות מלאה /שגרה"
+        description: "ניתן לקיים התקהלויות ללא הגבלות"
+        planned_events: null
+        upcoming_events: null
+        cancelled_events: null
+        events:
+          - name: "אירוע חברת מנרב"
+            status: "מתקיים"
+            participants: 1800
+            start_time: "23/12/26, 21:30"
+            end_time: "23/12/26, 21:00"
+            duration_days: 1
+            alerts_last_48h: 0
+            includes_overnight: "לא"
+            guidance_area: "אילת"
+            district: "מחוז דרום"
+            sub_district: "נפת אילת"
+            authority: "אילת"
+            settlement: "אילת"
+            location: "אילת- מלון קלאב הוטל"
+            defense_policy: "פעילות מלאה"
+
+      partial_activity:
+        label: "פעילות חלקית"
+        description: "בשטח פתוח - עד 30 אנשים | במבנה - עד 300 אנשים"
+        planned_events: null
+        upcoming_events: null
+        cancelled_events: null
+        events: []
+
+      limited_activity:
+        label: "פעילות מצומצמת"
+        description: "בשטח פתוח - עד 10 אנשים | במבנה - עד 100 אנשים"
+        planned_events: null
+        upcoming_events: null
+        cancelled_events: null
+        events: []
+
+      essential_activity:
+        label: "פעילות הכרחית"
+        description: "אין לקיים התקהלויות בשטח פתוח ובמבנה"
+        planned_events: null
+        upcoming_events: null
+        cancelled_events: null
+        events: []
+
+  map_legend:
+    mass_events:
+      - label: "מתקיים"
+    nature_center_reports:
+    current_defense_policy:
+      - "פעילות מלאה"
+      - "פעילות מלאה ב"
+      - "פעילות חלקית"
+      - "פעילות חלקית ב"
+      - "פעילות מצומצמת"
+      - "שגרה"
