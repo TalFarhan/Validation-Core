@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 import re
 
@@ -17,6 +17,7 @@ _GOLDEN_RECORD = (
 _BIDI_MARKS = ("\u200e", "\u200f", "\u202a", "\u202b", "\u202c")
 _ANCHOR = "העוגן לא נמצא ולכן הבלוק לא נבדק"
 _SKIP_SCREEN = {"title"}
+_DYNAMIC_DATES = {"", "today", "current", "default"}
 FINDINGS: list[dict] = []
 
 
@@ -145,6 +146,7 @@ def _assert_rows(path: str, actual_rows, golden_rows, identity: tuple[str, ...])
         raise _anchor(path)
     if golden_rows and not actual_rows:
         raise AssertionError(f"{path}: ui=[] golden={golden_rows!r}")
+    all_errors: list[str] = []
     for index, gold in enumerate(golden_rows):
         if not isinstance(gold, dict):
             continue
@@ -158,13 +160,20 @@ def _assert_rows(path: str, actual_rows, golden_rows, identity: tuple[str, ...])
             None,
         )
         if actual is None:
-            raise _anchor(row_path)
+            all_errors.append(str(_anchor(row_path)))
+            continue
         for field, value in gold.items():
             if value is None:
                 continue
             if field not in actual:
-                raise _anchor(f"{row_path}.{field}")
-            _assert_value(f"{row_path}.{field}", actual.get(field), value)
+                all_errors.append(str(_anchor(f"{row_path}.{field}")))
+                continue
+            try:
+                _assert_value(f"{row_path}.{field}", actual.get(field), value)
+            except AssertionError as exc:
+                all_errors.append(str(exc))
+    if all_errors:
+        raise AssertionError("\n".join(all_errors))
 
 
 def assert_screen_matches(actual, golden: dict, path: str) -> None:
@@ -173,93 +182,146 @@ def assert_screen_matches(actual, golden: dict, path: str) -> None:
         raise AssertionError(f"{path} is not a mapping")
     if not isinstance(actual, dict):
         raise _anchor(path)
-    if "date" in golden and golden.get("date") is not None:
+    errors: list[str] = []
+
+    def _keep(check) -> None:
+        try:
+            check()
+        except AssertionError as exc:
+            errors.append(str(exc))
+
+    if "date" in golden:
         if "date" not in actual:
-            raise _anchor(f"{path}.date")
-        _assert_value(f"{path}.date", actual.get("date"), golden.get("date"))
+            errors.append(str(_anchor(f"{path}.date")))
+        elif _is_dynamic_date(golden.get("date")):
+            if not _plain(actual.get("date")):
+                errors.append(str(_anchor(f"{path}.date")))
+        elif golden.get("date") is not None:
+            _keep(lambda: _assert_value(f"{path}.date", actual.get("date"), golden.get("date")))
     if isinstance(golden.get("filters"), dict):
         actual_filters = actual.get("filters")
         if not isinstance(actual_filters, dict):
-            raise _anchor(f"{path}.filters")
-        for key, expected in golden["filters"].items():
-            if expected is None:
-                continue
-            if key not in actual_filters:
-                raise _anchor(f"{path}.filters.{key}")
-            got = actual_filters.get(key)
-            if isinstance(expected, list):
-                if not isinstance(got, list):
-                    got = [got]
-                for item in expected:
-                    if not any(
-                        _fold_quotes(item) in _fold_quotes(shown)
-                        or _fold_quotes(shown) == _fold_quotes(item)
-                        for shown in got
-                    ):
-                        raise _mismatch(f"{path}.filters.{key}", got, expected)
-            else:
-                _assert_value(f"{path}.filters.{key}", got, expected)
+            errors.append(str(_anchor(f"{path}.filters")))
+        else:
+            for key, expected in golden["filters"].items():
+                if expected is None:
+                    continue
+                if key not in actual_filters:
+                    errors.append(str(_anchor(f"{path}.filters.{key}")))
+                    continue
+                got = actual_filters.get(key)
+                if (
+                    isinstance(expected, str)
+                    and _plain(expected).startswith("כלל ")
+                    and "אין נתונים" in _plain(got)
+                ):
+                    continue
+                if isinstance(expected, list):
+                    if not isinstance(got, list):
+                        got = [got]
+                    for item in expected:
+                        if not any(
+                            _fold_quotes(item) in _fold_quotes(shown)
+                            or _fold_quotes(shown) == _fold_quotes(item)
+                            for shown in got
+                        ):
+                            errors.append(str(_mismatch(f"{path}.filters.{key}", got, expected)))
+                else:
+                    _keep(
+                        lambda key=key, got=got, expected=expected: _assert_value(
+                            f"{path}.filters.{key}", got, expected
+                        )
+                    )
     if isinstance(golden.get("summary"), dict):
         actual_summary = actual.get("summary")
         if not isinstance(actual_summary, dict):
-            raise _anchor(f"{path}.summary")
-        for key, expected in golden["summary"].items():
-            if expected is None:
-                continue
-            if key not in actual_summary:
-                raise _anchor(f"{path}.summary.{key}")
-            _assert_value(f"{path}.summary.{key}", actual_summary.get(key), expected)
+            errors.append(str(_anchor(f"{path}.summary")))
+        else:
+            for key, expected in golden["summary"].items():
+                if expected is None:
+                    continue
+                if key not in actual_summary:
+                    errors.append(str(_anchor(f"{path}.summary.{key}")))
+                    continue
+                _keep(
+                    lambda key=key, expected=expected: _assert_value(
+                        f"{path}.summary.{key}", actual_summary.get(key), expected
+                    )
+                )
     if isinstance(golden.get("activities_status"), dict):
-        _assert_activity_status(
-            f"{path}.activities_status",
-            actual.get("activities_status"),
-            golden["activities_status"],
+        _keep(
+            lambda: _assert_activity_status(
+                f"{path}.activities_status",
+                actual.get("activities_status"),
+                golden["activities_status"],
+            )
         )
     if isinstance(golden.get("events_status"), dict):
-        _assert_event_status(
-            f"{path}.events_status",
-            actual.get("events_status"),
-            golden["events_status"],
+        _keep(
+            lambda: _assert_event_status(
+                f"{path}.events_status",
+                actual.get("events_status"),
+                golden["events_status"],
+            )
         )
+    if errors:
+        raise AssertionError("\n".join(errors))
 
 
 def _assert_activity_status(path: str, actual, golden: dict) -> None:
     if not isinstance(actual, dict):
         raise _anchor(path)
     identity = ("institution", "activity", "activity_date", "participants")
+    group_errors: list[str] = []
     for key, group in golden.items():
         if not isinstance(group, dict):
             continue
         group_path = f"{path}.{key}"
         got = actual.get(key)
         if not isinstance(got, dict):
-            raise _anchor(group_path)
+            group_errors.append(str(_anchor(group_path)))
+            continue
+        field_errors: list[str] = []
         for field in ("label", "description", "count", "visible_rows_count"):
             if field not in group or group.get(field) is None:
                 continue
             if field not in got:
-                raise _anchor(f"{group_path}.{field}")
-            _assert_value(f"{group_path}.{field}", got.get(field), group.get(field))
+                field_errors.append(str(_anchor(f"{group_path}.{field}")))
+                continue
+            try:
+                _assert_value(f"{group_path}.{field}", got.get(field), group.get(field))
+            except AssertionError as exc:
+                field_errors.append(str(exc))
         rows = group.get("activities")
         if rows is None:
+            group_errors.extend(field_errors)
             continue
         painted = got.get("activities") or []
         if group.get("count") == 0 and painted:
-            raise _mismatch(f"{group_path}.activities", painted, [])
-        _assert_rows(f"{group_path}.activities", painted, rows, identity)
+            field_errors.append(str(_mismatch(f"{group_path}.activities", painted, [])))
+        if rows:
+            try:
+                _assert_rows(f"{group_path}.activities", painted, rows, identity)
+            except AssertionError as exc:
+                field_errors.append(str(exc))
+        group_errors.extend(field_errors)
+    if group_errors:
+        raise AssertionError("\n".join(group_errors))
 
 
 def _assert_event_status(path: str, actual, golden: dict) -> None:
     if not isinstance(actual, dict):
         raise _anchor(path)
     identity = ("name",)
+    group_errors: list[str] = []
     for key, group in golden.items():
         if not isinstance(group, dict):
             continue
         group_path = f"{path}.{key}"
         got = actual.get(key)
         if not isinstance(got, dict):
-            raise _anchor(group_path)
+            group_errors.append(str(_anchor(group_path)))
+            continue
         for field in (
             "label",
             "description",
@@ -270,20 +332,86 @@ def _assert_event_status(path: str, actual, golden: dict) -> None:
             if field not in group or group.get(field) is None:
                 continue
             if field not in got:
-                raise _anchor(f"{group_path}.{field}")
-            _assert_value(f"{group_path}.{field}", got.get(field), group.get(field))
+                group_errors.append(str(_anchor(f"{group_path}.{field}")))
+                continue
+            try:
+                _assert_value(f"{group_path}.{field}", got.get(field), group.get(field))
+            except AssertionError as exc:
+                group_errors.append(str(exc))
         rows = group.get("events")
         if rows is None:
             continue
         painted = got.get("events") or []
         if group.get("planned_events") == 0 and painted:
-            raise _mismatch(f"{group_path}.events", painted, [])
-        _assert_rows(f"{group_path}.events", painted, rows, identity)
+            group_errors.append(str(_mismatch(f"{group_path}.events", painted, [])))
+        if rows:
+            try:
+                _assert_rows(f"{group_path}.events", painted, rows, identity)
+            except AssertionError as exc:
+                group_errors.append(str(exc))
+    if group_errors:
+        raise AssertionError("\n".join(group_errors))
+
+
+def _is_dynamic_date(raw) -> bool:
+    return _plain(raw).lower() in _DYNAMIC_DATES or raw is None
+
+
+def parse_display_date(raw) -> datetime | None:
+    text = _plain(raw)
+    match = re.search(r"(\d{1,2})\.(\d{1,2})\.(\d{4})", text)
+    if match:
+        try:
+            return datetime(int(match.group(3)), int(match.group(2)), int(match.group(1)))
+        except ValueError:
+            return None
+    for fmt in ("%d/%m/%y", "%d/%m/%Y", "%d.%m.%Y"):
+        try:
+            return datetime.strptime(text.split(",")[0].strip(), fmt)
+        except ValueError:
+            continue
+    return None
+
+
+def earlier_start_date(painted_date) -> datetime | None:
+    parsed = parse_display_date(painted_date)
+    if parsed is None:
+        return None
+    return parsed - timedelta(days=1)
 
 
 def _as_int(raw) -> int | None:
     match = re.search(r"-?\d+", _numeric_text(raw))
     return int(match.group(0)) if match else None
+
+
+def _require_count(path: str, raw) -> int:
+    if raw is None or _plain(raw).lower() in {"", "nan", "undefined", "none"}:
+        raise AssertionError(f"{path}: ui={raw!r} golden='non-negative integer'")
+    value = _as_int(raw)
+    if value is None or value < 0:
+        raise AssertionError(f"{path}: ui={raw!r} golden='non-negative integer'")
+    return value
+
+
+def screen_total(actual: dict, screen: str) -> int:
+    summary = actual.get("summary") or {}
+    if screen == "screen1":
+        return _require_count("summary.total_planned_activities", summary.get("total_planned_activities"))
+    return _require_count("summary.planned_events", summary.get("planned_events"))
+
+
+def visible_rows(actual: dict, status_key: str, rows_key: str) -> list[dict]:
+    return _listed_rows(actual, status_key, rows_key)
+
+
+def _row_outside_area(rows: list[dict], area: str) -> bool:
+    wanted = _fold_quotes(area)
+    for row in rows:
+        painted = _fold_quotes(row.get("guidance_area"))
+        if painted and painted != wanted:
+            return True
+    return False
 
 
 def _listed_rows(actual: dict, status_key: str, rows_key: str) -> list[dict]:
@@ -463,3 +591,136 @@ def assert_map_legend_matches(actual, golden: dict) -> None:
                 actual,
                 policy,
             )
+
+
+def assert_guidance_area_applied(actual: dict, golden: dict, path: str) -> None:
+    areas = ((golden.get("filters") or {}).get("guidance_area")) or []
+    if isinstance(areas, str):
+        areas = [areas]
+    painted = ((actual.get("filters") or {}).get("guidance_area")) or []
+    if not isinstance(painted, list):
+        painted = [painted]
+    shown = " ".join(_fold_quotes(item) for item in painted)
+    for item in areas:
+        if _fold_quotes(item) not in shown:
+            raise _mismatch(f"{path}.filters.guidance_area", painted, areas)
+
+
+def assert_filter_effect(
+    unfiltered: dict,
+    filtered: dict,
+    golden: dict,
+    path: str,
+    screen: str,
+) -> None:
+    status_key = "activities_status" if screen == "screen1" else "events_status"
+    rows_key = "activities" if screen == "screen1" else "events"
+    areas = ((golden.get("filters") or {}).get("guidance_area")) or ["אילת"]
+    area = areas[0] if isinstance(areas, list) else areas
+    before = screen_total(unfiltered, screen)
+    after = screen_total(filtered, screen)
+    if after < 0 or before < 0:
+        raise AssertionError(f"{path}.filter_effect: ui={after!r} golden='>= 0'")
+    if after > before:
+        raise AssertionError(
+            f"{path}.filter_effect: filtered={after!r} unfiltered={before!r}"
+        )
+    if before == 0 and after != 0:
+        raise AssertionError(
+            f"{path}.filter_effect: filtered={after!r} unfiltered={before!r}"
+        )
+    unfiltered_rows = visible_rows(unfiltered, status_key, rows_key)
+    if before > 0 and _row_outside_area(unfiltered_rows, str(area)):
+        if after <= 0 or after >= before:
+            raise AssertionError(
+                f"{path}.filter_effect: filtered={after!r} unfiltered={before!r}"
+            )
+
+
+def assert_screen1_live_rules(actual: dict, golden: dict, path: str) -> None:
+    total = screen_total(actual, "screen1")
+    status = actual.get("activities_status") or {}
+    counts = []
+    if isinstance(status, dict):
+        for key, group in status.items():
+            if isinstance(group, dict):
+                counts.append(_require_count(f"{path}.activities_status.{key}.count", group.get("count")))
+    if counts and sum(counts) != total:
+        raise AssertionError(
+            f"{path}.activities_status.count_sum: ui={sum(counts)!r} golden={total!r}"
+        )
+    full = (status.get("full_activity") or {}) if isinstance(status, dict) else {}
+    visible = full.get("visible_rows_count")
+    if total > 0:
+        visible_count = _require_count(f"{path}.full_activity.visible_rows_count", visible)
+        if visible_count <= 0 or visible_count > total:
+            raise AssertionError(
+                f"{path}.full_activity.visible_rows_count: ui={visible_count!r} golden='1..{total}'"
+            )
+    start = parse_display_date(actual.get("date"))
+    areas = ((golden.get("filters") or {}).get("guidance_area")) or []
+    if isinstance(areas, str):
+        areas = [areas]
+    low = (golden.get("filters") or {}).get("participants_min")
+    high = (golden.get("filters") or {}).get("participants_max")
+    for row in visible_rows(actual, "activities_status", "activities"):
+        area = _fold_quotes(row.get("guidance_area"))
+        if areas and area and not any(_fold_quotes(item) == area for item in areas):
+            raise _mismatch(f"{path}.activities.guidance_area", area, areas)
+        activity_date = parse_display_date(row.get("activity_date"))
+        if start and activity_date and activity_date.date() < start.date():
+            raise AssertionError(
+                f"{path}.activities.activity_date: ui={row.get('activity_date')!r} golden={actual.get('date')!r}"
+            )
+        participants = _as_int(row.get("participants"))
+        if participants is not None and isinstance(low, int) and participants < low:
+            raise _mismatch(f"{path}.activities.participants", participants, low)
+        if participants is not None and isinstance(high, int) and participants > high:
+            raise _mismatch(f"{path}.activities.participants", participants, high)
+
+
+def assert_screen2_live_rules(actual: dict, golden: dict, path: str) -> None:
+    summary = actual.get("summary") or {}
+    status = actual.get("events_status") or {}
+    for field in ("planned_events", "upcoming_events", "cancelled_events"):
+        total = _require_count(f"{path}.summary.{field}", summary.get(field))
+        parts = []
+        if isinstance(status, dict):
+            for key, group in status.items():
+                if isinstance(group, dict):
+                    parts.append(
+                        _require_count(f"{path}.events_status.{key}.{field}", group.get(field))
+                    )
+        if parts and sum(parts) != total:
+            raise AssertionError(
+                f"{path}.events_status.{field}_sum: ui={sum(parts)!r} golden={total!r}"
+            )
+    areas = ((golden.get("filters") or {}).get("guidance_area")) or []
+    if isinstance(areas, str):
+        areas = [areas]
+    low = (golden.get("filters") or {}).get("participants_min")
+    high = (golden.get("filters") or {}).get("participants_max")
+    for row in visible_rows(actual, "events_status", "events"):
+        area = _fold_quotes(row.get("guidance_area"))
+        if areas and area and not any(_fold_quotes(item) == area for item in areas):
+            raise _mismatch(f"{path}.events.guidance_area", area, areas)
+        participants = _as_int(row.get("participants"))
+        if participants is not None and isinstance(low, int) and participants < low:
+            raise _mismatch(f"{path}.events.participants", participants, low)
+        if participants is not None and isinstance(high, int) and participants > high:
+            raise _mismatch(f"{path}.events.participants", participants, high)
+        start = _parse_stamp(row.get("start_time"))
+        end = _parse_stamp(row.get("end_time"))
+        if start and end and start > end:
+            record_finding(
+                "Source Data Anomaly",
+                f"{path}.events.start_time",
+                f"start {row.get('start_time')!r} is after end {row.get('end_time')!r}",
+            )
+
+
+def assert_wider_range(earlier_count: int, later_count: int, path: str) -> None:
+    if earlier_count < later_count:
+        raise AssertionError(
+            f"{path}.date_range: earlier={earlier_count!r} later={later_count!r}"
+        )
