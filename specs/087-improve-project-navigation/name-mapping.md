@@ -58,6 +58,12 @@ This is the complete proposed mapping for the current working tree. No project f
 | `data/rescue/db_sanity.yaml` | `data/rescue_capabilities/db_sanity.yaml` | `git mv` |  |
 | `data/reshuyot/db_sanity.yaml` | `data/authorities_status/db_sanity.yaml` | `git mv` |  |
 
+## Database Clients
+
+| Old path | New path | Operation | Notes |
+| --- | --- | --- | --- |
+| `db/clients/alerts.py` | `db/clients/alerts_analysis.py` | `git mv` | Use the canonical dashboard identifier required by FR-001. |
+
 ## Tests
 
 | Old path | New path | Operation | Notes |
@@ -205,13 +211,21 @@ The following existing files remain at their current paths:
 - `data/raw/[FACT].[VehicleFlow].xlsx`
 - `db/__init__.py`
 - `db/clients/__init__.py`
-- `db/clients/alerts.py`
 - `db/clients/fleet.py`
 - `db/connection.py`
 - `db/queries/__init__.py`
 - `pages/alerts_analysis/page.py`
 - `pages/alerts_analysis/population_page.py`
+- `pages/authorities_status/common.py`
+- `pages/authorities_status/js/` (all 72 JavaScript assets, listed individually in `name-mapping.json`)
 - `pages/authorities_status/page.py`
+- `pages/authorities_status/screen1.py`
+- `pages/authorities_status/screen2.py`
+- `pages/authorities_status/screen3.py`
+- `pages/authorities_status/screen4.py`
+- `pages/authorities_status/screen5.py`
+- `pages/authorities_status/screen6.py`
+- `pages/authorities_status/screen7.py`
 - `pages/hosen_status/page.py`
 - `pages/life_saving_guidelines/page.py`
 - `pages/marsal/page.py`
@@ -233,6 +247,8 @@ The following existing files remain at their current paths:
 - `tests/helpers/sanity_yaml/plugin.py`
 - `tests/helpers/sanity_yaml/schema.py`
 - `tests/sanity/__init__.py`
+- `tests/unit/data/sanity_comparison_cases.json`
+- `tests/unit/test_authorities_fallback_readers.py`
 - `tests/unit/test_chart_shape.py`
 - `tests/unit/test_core_public_imports.py`
 - `tests/unit/test_db_parity_engine.py`
@@ -247,6 +263,7 @@ The following existing files remain at their current paths:
 - `tests/unit/test_public_inquiries_grid_wait.py`
 - `tests/unit/test_report_descriptions.py`
 - `tests/unit/test_run_report_timing.py`
+- `tests/unit/test_sanity_comparison_unification.py`
 - `tests/unit/test_scope_host.py`
 - `tests/unit/test_shared_powerbi_actions.py`
 - `tests/unit/test_validation_step.py`
@@ -259,4 +276,4 @@ The following existing files remain at their current paths:
 
 `browser_session.py`, `core/`, `reports/`, `config/`, shared secondary authentication, raw data, generated results, historical specifications, and specification-tooling scripts also remain in place. Class names, fixture names, test function names, environment variables, portal search terms, and YAML keys and values are preserved.
 
-If feature 086 is implemented before this feature, refresh this mapping to include any new Authorities Status files. Its `pages/authorities_status/common.py`, `screen1.py` through `screen7.py`, and `js/` assets already conform to the proposed convention.
+This mapping was refreshed against commit `967239e`. The Authorities Status files added by feature 086 already conform to the proposed convention and remain in place. The proposed rename of `db/clients/alerts.py` to `db/clients/alerts_analysis.py` was added to satisfy FR-001.
