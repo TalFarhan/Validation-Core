@@ -87,7 +87,7 @@
 
 - UI: `MainDashboardPage` → `_CHART_TITLES`, `hover_chart` / `get_tooltip_text` / `parse_tooltip_entries`
 - DB: `tests/ui/fleet/dashboard_validation.py` → `CHART_DB_BREAKDOWNS`, `assert_chart_tooltips_match_db_sample`, `assert_chart_labels_match_db_sample`
-- טסטים: `tests/e2e/fleet/test_chart_tooltips.py`, `tests/e2e/fleet/test_chart_validation.py`
+- טסטים: `tests/e2e/fleet/test_chart_tooltips.py`, `tests/e2e/fleet/test_chart_validation.py`, `tests/ui/fleet/test_chart_tooltips_ui.py`, `tests/ui/fleet/test_chart_ui.py`
 - הסתעפות: `expand_chart_hierarchy` / `expand_via_tooltip_drilldown` / `drill_up_chart` / `count_by_sub_unit` → `tests/e2e/fleet/test_chart_drilldown.py`
 
 > **הסתעפות / כינוס (זוג הפוך):**  
@@ -102,7 +102,7 @@
 
 | כלל | היכן נבדק |
 |-----|-----------|
-| `in_use ≤ total` (שניהם מ-DIM) | UI + DB — `test_data_invariants.py` |
+| `in_use ≤ total` (שניהם מ-DIM) | UI + DB — `test_data_invariants_ui.py`, `test_data_invariants.py` |
 | `withdrawn` = ספירה מ-`FACT.SigningReturnVehicle` | DB — `test_db_withdrawn_comes_from_fact_table` |
 | `allocated` = ספירה מ-`FACT.VehicleFlow` | DB — `test_db_allocated_comes_from_fact_table` |
 | סכום פילוח מקור = `in_use` | DB — `test_db_source_breakdown_sums_to_in_use` |
@@ -125,11 +125,11 @@
 | UX פילטרים | `tests/ui/fleet/test_dashboard_filters.py` | `sanity` | צמצום מונים, cascading SubUnit, clear |
 | KPI vs DB | `tests/e2e/fleet/test_kpi_validation.py` | `data`, `regression` | baseline + מחוז + פילטר משולב |
 | מטריצת פילטרים | `tests/e2e/fleet/test_filter_matrix.py` | `data`, `regression` | single/combined מתוך JSON |
-| טאבים / טבלה / חיפוש | `tests/e2e/fleet/test_table_validation.py` | `data`, `regression` | KPI↔DB, שורות↔KPI, search, **לחיצת שורה→cross-filter** |
-| גרפים | `tests/e2e/fleet/test_chart_validation.py` | `data`, `regression` | נראות + תוויות↔DB (source/unit); category/withdrawal = נראות + distinct |
-| טולטיפ גרפים | `tests/e2e/fleet/test_chart_tooltips.py` | `sanity`, `data`, `regression` | הופעה/סגירה + ערך מול DB (source/unit/withdrawal) |
+| טאבים / טבלה / חיפוש | `tests/e2e/fleet/test_table_validation.py`, `tests/ui/fleet/test_table_ui.py` | `data`, `regression` | KPI↔DB, שורות↔KPI, search, **לחיצת שורה→cross-filter** |
+| גרפים | `tests/e2e/fleet/test_chart_validation.py`, `tests/ui/fleet/test_chart_ui.py` | `data`, `regression` | נראות + תוויות↔DB (source/unit); category/withdrawal = נראות + distinct |
+| טולטיפ גרפים | `tests/e2e/fleet/test_chart_tooltips.py`, `tests/ui/fleet/test_chart_tooltips_ui.py` | `sanity`, `data`, `regression` | הופעה/סגירה + ערך מול DB (source/unit/withdrawal) |
 | הסתעפות גרפים | `tests/e2e/fleet/test_chart_drilldown.py` | `sanity`, `data`, `regression` | הדר + **טולטיפ הסתעפות**; Unit→SubUnit מול DB; פילטרים |
-| אינווריאנטים | `tests/e2e/fleet/test_data_invariants.py` | `data`, `regression` | כללי עקביות |
+| אינווריאנטים | `tests/e2e/fleet/test_data_invariants.py`, `tests/ui/fleet/test_data_invariants_ui.py` | `data`, `regression` | כללי עקביות |
 | קצוות | `tests/e2e/fleet/test_edge_cases.py` | `data`, `regression` | zero-count, clear, refresh, FACT KPIs |
 
 ---
@@ -204,7 +204,7 @@ UI נקרא דרך Layer 2 (`KPI.number` / `KPI.read_text` / `KPI.scale` / `Char
 - דף: `pages/credit_consumption/page.py` (`CreditConsumptionPage`)
 - ייצוא לעשן: `pages/credit_consumption/page.py`
 - מתקן: `tests/sanity/credit_consumption/conftest.py`
-- טסטים: `tests/sanity/credit_consumption/test_data_validation.py`
+- טסטים: `tests/sanity/credit_consumption/test_data_validation.py`, `tests/ui/credit_consumption/test_export_navigation.py`
 - Layer 2 מורכב: `KPI`, `Slicer` (כותרות ו-role names נשארות בדף)
 
 ---

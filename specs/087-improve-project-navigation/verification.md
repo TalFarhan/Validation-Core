@@ -60,3 +60,7 @@ fleet, alerts_analysis, credit_consumption, authorities_status, hosen_status, ma
 - Offline tests: 556 passed and 3 failed, identical to the baseline (`result/087-navigation/moves-offline.xml`).
 - `scripts/import_excel_to_sql.py` resolves `data/raw/` in both direct and module execution with the database mocked. The local probe remains ignored and writes to `result/_probe_credit_titles.json`.
 - `docs/diagrams/hasbara-sanity-flow.png` is an unreferenced image that still shows two old paths.
+
+## Split tests
+
+The 12 approved test functions were transferred unchanged, including decorators, markers, and docstrings. Collection after each transfer found 743 tests, and the final check placed every test at its approved destination. Offline tests: 560 passed and 3 failed, with no changes from the baseline (`result/087-navigation/split-offline.xml`).
