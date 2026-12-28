@@ -119,13 +119,13 @@ The working tree was rescanned before implementation. The named implementations 
 
 | Entries | Status |
 | --- | --- |
-| P01 | Verified offline; public functions replace both private imports. |
-| O01–O10 | Verified offline; all callers use ReportShell overlay dismissal. |
+| P01 | Verified offline and live; public functions replace both private imports. |
+| O01–O10 | Verified offline and live; all callers use ReportShell overlay dismissal. |
 | O11 | Retained; specialized popup controls. |
-| I01–I10 | Verified offline; all callers use core/components/input.py. |
+| I01–I10 | Verified offline and live; all callers use core/components/input.py. |
 | I11 | Retained; specialized portal and authentication inputs. |
-| V01–V08, V10–V14 | Verified offline; callers use find_visual_container. |
+| V01–V08, V10–V14 | Verified offline and live; callers use find_visual_container. |
 | V09 | Retained specialized chart selection; delegates generic lookups to find_visual_container. |
-| V15 | Verified offline; generic authorities, credit, and fleet lookups migrated. Specialized grid, chip, dropdown, SVG, and membership checks retained as recorded in section 7. |
-| K01–K10 | Verified offline; generic readers use core/components/kpi.py, and existing shared KPI calls remain unchanged. |
-| A01–A05 | Verified offline; four gated dashboards register the existing flow, and other dashboards retain the default no-op. |
+| V15 | Verified offline and live; generic authorities, credit, and fleet lookups migrated. Specialized grid, chip, dropdown, SVG, and membership checks retained as recorded in section 7. |
+| K01–K10 | Verified offline and live; generic readers use core/components/kpi.py, and existing shared KPI calls remain unchanged. |
+| A01–A05 | Verified offline and live; the four gated dashboards keep their pre-existing setup errors. Four gated dashboards register the existing flow, and other dashboards retain the default no-op. |

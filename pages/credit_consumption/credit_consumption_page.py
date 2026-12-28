@@ -1758,7 +1758,7 @@ class CreditConsumptionPage(ReportShell):
     def _click_overlay_close_visual(self, marker) -> bool:
         """Force-click the small X visual in the overlay header (RTL, top-left)."""
         try:
-            title_box = marker.bounding_box(timeout=400)
+            title_box = marker.bounding_box(timeout=2000)
         except (PlaywrightError, ReadError, LoadTimeoutError) as cleanup_error:
             handle_cleanup_error(cleanup_error, f"CreditConsumptionPage._click_overlay_close_visual: read for marker={redact_read_error(marker)}")
             title_box = None
@@ -1814,7 +1814,7 @@ class CreditConsumptionPage(ReportShell):
         """Smallest modal-sized container that still contains the overlay title."""
         viewport = self.page.viewport_size or {"width": 1920, "height": 1080}
         title_box = self.retry_with_backoff(
-            lambda _retry_step: (marker.bounding_box(timeout=400)),
+            lambda _retry_step: (marker.bounding_box(timeout=max(_retry_step, 2000))),
             description=f"CreditConsumptionPage._overlay_box_from_marker: read for marker={redact_read_error(marker)}",
             retry_on=(PlaywrightError,),
         )
@@ -1848,7 +1848,7 @@ class CreditConsumptionPage(ReportShell):
         box = self._overlay_box_from_marker(marker)
         if box is None:
             try:
-                title = marker.bounding_box(timeout=400)
+                title = marker.bounding_box(timeout=2000)
             except (PlaywrightError, ReadError, LoadTimeoutError) as cleanup_error:
                 handle_cleanup_error(cleanup_error, f"CreditConsumptionPage._click_info_overlay_close_shape: read for marker={redact_read_error(marker)}")
                 return
@@ -1876,9 +1876,16 @@ class CreditConsumptionPage(ReportShell):
                 return
         print("\n[popup] mouse-clicked modal top-left; overlay still open\n")
 
+    def _dashboard_document(self):
+        """Playwright Frame for the hosted report. FrameLocator has no evaluate."""
+        handle = self._dashboard_iframe().element_handle()
+        if handle is None:
+            return None
+        return handle.content_frame()
+
     def _click_topmost_at(self, viewport_x: float, viewport_y: float) -> None:
         """Click whichever iframe node is painted at the modal X (not a covered host)."""
-        iframe_box, frame = self.retry_with_backoff(lambda _retry_step: ((self._dashboard_iframe().bounding_box()), (self._dashboard_iframe().content_frame)), description=f"CreditConsumptionPage._click_topmost_at: read for viewport_x={redact_read_error(viewport_x)}, viewport_y={redact_read_error(viewport_y)}", retry_on=(PlaywrightError,))
+        iframe_box, frame = self.retry_with_backoff(lambda _retry_step: ((self._dashboard_iframe().bounding_box()), (self._dashboard_document())), description=f"CreditConsumptionPage._click_topmost_at: read for viewport_x={redact_read_error(viewport_x)}, viewport_y={redact_read_error(viewport_y)}", retry_on=(PlaywrightError,))
         if iframe_box is None or frame is None:
             return
         rel_x = viewport_x - iframe_box["x"]

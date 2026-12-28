@@ -8,7 +8,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from core.base_page import BasePage
 from core.components.virtual_grid import collect_virtualized_rows
-from core.errors import LoadTimeoutError
+from core.errors import LoadTimeoutError, ReadError
 
 
 class FakePage:
@@ -318,7 +318,7 @@ Expected Result: Successful values are preserved and failed reads raise contextu
     page.wait_for_screen_1_idle = lambda: None
     page.wait_for_screen_1_filter_labels = lambda: None
     page.read_screen_1_metrics = lambda: {}
-    monkeypatch.setattr(screen, 'load_sanity_data', lambda: {screen._BLOCK: {'facilities': {'count': '1'}}})
+    monkeypatch.setattr(screen, 'load_sanity_data', lambda: {screen.BLOCK: {'facilities': {'count': '1'}}})
     monkeypatch.setattr(screen, 'validation_step', lambda *a, **k: nullcontext())
     if fail:
         with pytest.raises(AssertionError, match='section unreadable'):
@@ -753,6 +753,115 @@ Expected Result: Successful values are preserved and failed reads raise contextu
         assert page._sandbox_text(host) == 'legend'
     main.frame_element.assert_not_called()
 
+@pytest.mark.parametrize(
+    "scenario",
+    ["different_document", "same_document", "unknown_owner", "unreadable", "closed", "unreadable_content"],
+)
+def test_hosen_sandbox_text_checks_frame_document(scenario):
+    """Objective: Verify sandbox searches across frames in different documents.
+
+    Preconditions / Active Filters: Offline fake frames and a chart host.
+    Test Steps:
+    1. Read sandbox text when the first frame cannot be compared with the chart host.
+    Expected Result: Only a frame confirmed to belong to another document is skipped; other read errors fail.
+    """
+    from pages.hosen_status.page import HosenStatusPage
+
+    page = HosenStatusPage(FakePage(closed=scenario == "closed"))
+    page._timeout_steps = lambda total_ms=None: [1, 1]
+    main, owner, other = object(), object(), object()
+    first_element, second_element = object(), object()
+    message = (
+        "frame unreadable"
+        if scenario == "unreadable"
+        else "Unable to adopt element handle from a different document"
+    )
+    error = PlaywrightError(message)
+
+    def evaluate(script, element):
+        if element is first_element:
+            raise error
+        return True
+
+    def unreadable(**kwargs):
+        raise PlaywrightError("sandbox content unreadable")
+
+    first = SimpleNamespace(
+        parent_frame=owner if scenario == "same_document" else other,
+        frame_element=lambda: first_element,
+        locator=Mock(side_effect=AssertionError("outside frame must not be read")),
+    )
+    second = SimpleNamespace(
+        parent_frame=owner,
+        frame_element=lambda: second_element,
+        locator=lambda selector: SimpleNamespace(
+            inner_text=unreadable if scenario == "unreadable_content" else lambda **k: "legend"
+        ),
+    )
+    page.page.main_frame = main
+    page.page.frames = [main, first, second]
+    host = SimpleNamespace(
+        evaluate=evaluate,
+        element_handle=lambda: SimpleNamespace(
+            owner_frame=lambda: None if scenario == "unknown_owner" else owner
+        ),
+    )
+    if scenario == "different_document":
+        assert page._sandbox_text(host) == "legend"
+        first.locator.assert_not_called()
+    elif scenario == "unreadable_content":
+        with pytest.raises(AssertionError, match="sandbox content unreadable"):
+            page._sandbox_text(host)
+    else:
+        with pytest.raises(AssertionError, match=message):
+            page._sandbox_text(host)
+
+
+@pytest.mark.parametrize("operation", ["count", "visible"])
+@pytest.mark.parametrize(
+    "mode",
+    ["success", "detached", "detaches_during_read", "unconfirmed_detachment", "unreadable", "closed"],
+)
+def test_hosen_named_option_detached_frame(operation, mode):
+    """Objective: Verify date option searches across detached and active frames.
+
+    Preconditions / Active Filters: Offline fake frames and browser objects.
+    Test Steps:
+    1. Search for a date option while counting options or checking their visibility.
+    Expected Result: Only a confirmed detached frame on an open page is skipped; other read errors fail.
+    """
+    from pages.hosen_status.page import HosenStatusPage
+
+    page = HosenStatusPage(FakePage(closed=mode == "closed"))
+    page._timeout_steps = lambda total_ms=None: [1, 1]
+    frame = Mock()
+    frame.is_detached.return_value = mode == "detached"
+    options = frame.get_by_role.return_value
+    options.count.return_value = 1
+    item = options.nth.return_value
+    item.is_visible.return_value = True
+
+    def fail_read():
+        if mode in ("detaches_during_read", "closed"):
+            frame.is_detached.return_value = True
+            raise PlaywrightError("Frame was detached")
+        if mode == "unconfirmed_detachment":
+            raise PlaywrightError("Frame was detached")
+        raise PlaywrightError("option unreadable")
+
+    if mode != "success":
+        target = options.count if operation == "count" else item.is_visible
+        target.side_effect = fail_read
+
+    if mode == "success":
+        assert page._visible_named_option(frame, "08/06/2026") is item
+    elif mode in ("detached", "detaches_during_read"):
+        assert page._visible_named_option(frame, "08/06/2026") is None
+    else:
+        with pytest.raises(AssertionError):
+            page._visible_named_option(frame, "08/06/2026")
+
+
 def test_hosen_chart_cleanup():
     """Objective: Verify hosen chart cleanup.
 
@@ -826,7 +935,7 @@ Expected Result: Successful values are preserved and failed reads raise contextu
     section = SimpleNamespace(locator=lambda *a: titles, get_by_text=lambda *a, **k: SimpleNamespace(count=lambda: 1))
     dashboard = SimpleNamespace(chart_section=lambda key: section, dismiss_tooltip=Mock())
     monkeypatch.setattr(validation, 'get_chart_breakdown', lambda *a, **k: {'segment': 1})
-    monkeypatch.setattr(validation, '_top_segments', lambda *a: [('segment', 1)])
+    monkeypatch.setattr(validation, 'top_segments', lambda *a: [('segment', 1)])
     monkeypatch.setattr(validation, 'assert_chart_tooltip_segment_matches_db', Mock(side_effect=error))
     monkeypatch.setattr(validation.time, 'sleep', lambda seconds: None)
     with pytest.raises(AssertionError, match='unreadable'):
@@ -868,7 +977,7 @@ Expected Result: Successful values are preserved and failed reads raise contextu
     page.dismiss_tooltip = Mock()
     page._segment_label_target = Mock(return_value=SimpleNamespace(click=Mock()))
     with pytest.raises(AssertionError, match='drilldown unreadable'):
-        drilldown._expand_or_skip(page, segment_label='segment', expected_value=1, expected_children={})
+        drilldown.expand_or_skip(page, segment_label='segment', expected_value=1, expected_children={})
 
 def test_fleet_dismiss_tooltip_cleanup():
     """Objective: Verify fleet dismiss tooltip cleanup.
@@ -1366,16 +1475,16 @@ Expected Result: Successful values are preserved and failed reads raise contextu
     locator = SimpleNamespace(page=page)
     locator.first = locator
     locator.wait_for = Mock(side_effect=PlaywrightTimeoutError('absent'))
-    assert module._visible(locator, 10) is False
+    assert module.visible(locator, 10) is False
     locator.wait_for = Mock()
-    assert module._visible(locator, 10) is True
+    assert module.visible(locator, 10) is True
     locator.wait_for = Mock(side_effect=PlaywrightError('dialog unreadable'))
     with pytest.raises(AssertionError, match='dialog unreadable'):
-        module._visible(locator, 10)
+        module.visible(locator, 10)
     locator.wait_for = Mock(side_effect=PlaywrightTimeoutError('closed'))
     page.closed = True
     with pytest.raises(AssertionError):
-        module._visible(locator, 10)
+        module.visible(locator, 10)
     page.closed = False
     detached = SimpleNamespace(is_detached=lambda: True)
     page.frames = [detached]
@@ -1406,13 +1515,13 @@ Expected Result: Successful values are preserved and failed reads raise contextu
     root = Mock()
     root.get_by_role.return_value = root
     root.get_by_role.side_effect = lambda role, **k: root if role == 'dialog' else confirm
-    monkeypatch.setattr(module, '_visible', lambda *a, **k: True)
-    assert module._confirm_arcgis_dialog(page, root) is None
+    monkeypatch.setattr(module, 'visible', lambda *a, **k: True)
+    assert module.confirm_arcgis_dialog(page, root) is None
     assert confirm.click.call_count == 1
     confirm.click.reset_mock()
     confirm.click.side_effect = PlaywrightError('confirmation unreadable')
     with pytest.raises(AssertionError, match='confirmation unreadable'):
-        module._confirm_arcgis_dialog(page, root)
+        module.confirm_arcgis_dialog(page, root)
     assert confirm.click.call_count == 1
 
 def test_secondary_auth_cleanup(monkeypatch):
@@ -1427,10 +1536,10 @@ Expected Result: Successful values are preserved and failed reads raise contextu
     from pages import secondary_auth as module
     page = FakePage()
     page.context = SimpleNamespace(pages=[])
-    monkeypatch.setattr(module, '_arcgis_root', lambda *a, **k: page)
-    monkeypatch.setattr(module, '_confirm_arcgis_dialog', lambda *a, **k: None)
-    monkeypatch.setattr(module, '_agamim_auth_tab', lambda *a, **k: page)
-    for name in ('_choose_account_type', '_choose_account', '_enter_password', '_choose_sms_verification', '_complete_otp', 'ensure_single_tab'):
+    monkeypatch.setattr(module, 'arcgis_root', lambda *a, **k: page)
+    monkeypatch.setattr(module, 'confirm_arcgis_dialog', lambda *a, **k: None)
+    monkeypatch.setattr(module, 'agamim_auth_tab', lambda *a, **k: page)
+    for name in ('choose_account_type', 'choose_account', 'enter_password', 'choose_sms_verification', 'complete_otp', 'ensure_single_tab'):
         monkeypatch.setattr(module, name, Mock())
     page.bring_to_front = Mock(side_effect=[None, PlaywrightError('simulated cleanup failure')] * 2)
     check_cleanup_scenarios(lambda: module.bypass_secondary_auth(page))
@@ -1507,12 +1616,12 @@ Test Steps:
 Expected Result: Successful values are preserved and failed reads raise contextual failures."""
     from contextlib import nullcontext
     from tests.sanity.status_picture_dashboard import test_status_picture_validation as module
-    monkeypatch.setattr(module, '_apply_golden_range', lambda page: {})
+    monkeypatch.setattr(module, 'apply_golden_range', lambda page: {})
     monkeypatch.setattr(module, 'validation_step', lambda *a: nullcontext())
     dashboard = SimpleNamespace(read_alerts_by_category=lambda: {}, read_top_10_settlements=lambda: {})
     with pytest.raises(AssertionError):
         if kind == 'card':
-            module._require_card({}, 'total_warning_zones')
+            module.require_card({}, 'total_warning_zones')
         elif kind == 'category':
             module.test_screen_1_alerts_by_category(dashboard)
         else:
@@ -1768,12 +1877,12 @@ Expected Result: Valid coordinates return the same band; invalid coordinates rai
     from core.errors import ReadError
     from pages.public_inquiries import page as inquiries
 
-    assert inquiries._content_band(8, 8) == 2
+    assert inquiries.content_band(8, 8) == 2
     calls = (
-        lambda: inquiries._content_band("invalid", 0),
-        lambda: inquiries._header_index_at_x([], "invalid"),
-        lambda: inquiries._header_index_at_x([("a", {"left": "invalid", "right": 1})], 0),
-        lambda: inquiries._bind_viewport({"scrollTop": "invalid"}, None),
+        lambda: inquiries.content_band("invalid", 0),
+        lambda: inquiries.header_index_at_x([], "invalid"),
+        lambda: inquiries.header_index_at_x([("a", {"left": "invalid", "right": 1})], 0),
+        lambda: inquiries.bind_viewport({"scrollTop": "invalid"}, None),
     )
     for call in calls:
         with pytest.raises(ReadError, match="parse failed for grid coordinates") as caught:
@@ -1797,13 +1906,13 @@ Expected Result: Successful values are preserved and persistent browser errors r
     container = Mock()
     container.page = FakePage()
     container.text_content.return_value = "0"
-    assert db_parity_engine._map_number(container) == 0
+    assert db_parity_engine.map_number(container) == 0
     container.text_content.return_value = ""
-    assert db_parity_engine._map_number(container) is None
+    assert db_parity_engine.map_number(container) is None
     error = PlaywrightError("map unreadable")
     container.text_content.side_effect = error
     with pytest.raises(LoadTimeoutError, match="map unreadable") as caught:
-        db_parity_engine._map_number(container)
+        db_parity_engine.map_number(container)
     assert caught.value.__cause__ is error
 
     monkeypatch.setattr(db_parity_engine, "scope_host", lambda frame, scope: frame)
@@ -1811,10 +1920,10 @@ Expected Result: Successful values are preserved and persistent browser errors r
     named = host.get_by_role.return_value
     named.page = FakePage()
     named.count.return_value = 1
-    assert db_parity_engine._map_container(host, "map", None) is named.first
+    assert db_parity_engine.map_container(host, "map", None) is named.first
     named.count.side_effect = error
     with pytest.raises(LoadTimeoutError, match="map unreadable"):
-        db_parity_engine._map_container(host, "map", None)
+        db_parity_engine.map_container(host, "map", None)
 
 @pytest.mark.parametrize("mode", ["html", "svg", "error", "svg_error"])
 def test_refresh_caption_reads_html_and_svg(mode):
@@ -1976,3 +2085,200 @@ Expected Result: Only a confirmed detached frame on an open page is skipped; oth
     else:
         with pytest.raises(AssertionError):
             page._visible_listbox([first, second])
+
+
+def test_marsal_svg_group_text_uses_text_content():
+    """Objective: Marsal group scans read SVG text.
+
+    Preconditions / Active Filters: Offline fake group node.
+
+    Test Steps:
+    1. Read a group whose inner_text fails because the node is not HTML.
+
+    Expected Result: The SVG text is returned. Other read errors still fail.
+    """
+    from pages.marsal.page import node_text
+
+    node = Mock()
+    node.inner_text.side_effect = PlaywrightError("Node is not an HTMLElement")
+    node.text_content.return_value = "שינוע 12"
+    assert node_text(node, 800) == "שינוע 12"
+
+    node.inner_text.side_effect = PlaywrightError("group unreadable")
+    with pytest.raises(PlaywrightError, match="group unreadable"):
+        node_text(node, 800)
+
+
+def test_alerts_svg_tooltip_uses_text_content():
+    """Objective: Population tooltips rendered as SVG still return their text.
+
+    Preconditions / Active Filters: Offline fake report frame.
+
+    Test Steps:
+    1. Read a visible tooltip whose inner_text fails because the node is not HTML.
+
+    Expected Result: The SVG tooltip text is returned. Other read errors still fail.
+    """
+    from pages.alerts_analysis.population_page import AlertsPopulationPage
+
+    page = AlertsPopulationPage.__new__(AlertsPopulationPage)
+    BasePage.__init__(page, FakePage())
+    page.timeout = 100
+    page._timeout_steps = lambda total_ms=None: [1, 1]
+    target = Mock()
+    target.is_visible.return_value = True
+    target.inner_text.side_effect = PlaywrightError("Node is not an HTMLElement")
+    target.text_content.return_value = "מחוז דרום 12"
+    node = Mock()
+    node.count.return_value = 1
+    node.first = target
+    frame = Mock()
+    frame.locator.return_value.filter.return_value = node
+    page._report_frame = lambda: frame
+    assert page._tooltip_text() == "מחוז דרום 12"
+
+    target.inner_text.side_effect = PlaywrightError("tooltip unreadable")
+    with pytest.raises(LoadTimeoutError, match="tooltip unreadable"):
+        page._tooltip_text()
+
+
+def test_alerts_unhoverable_mark_is_skipped():
+    """Objective: A chart mark whose hover times out is skipped while later marks are read.
+
+    Preconditions / Active Filters: Offline fake chart marks.
+
+    Test Steps:
+    1. Hover two visible marks where the first hover times out and the second opens a tooltip.
+    2. Repeat with the page closed.
+
+    Expected Result: The readable mark is kept. A closed page still fails.
+    """
+    from pages.alerts_analysis.population_page import AlertsPopulationPage
+
+    page = AlertsPopulationPage.__new__(AlertsPopulationPage)
+    BasePage.__init__(page, FakePage())
+    page.timeout = 100
+    page._timeout_steps = lambda total_ms=None: [1, 1]
+    page._dismiss_overlay = lambda: None
+    page._tooltip_text = lambda: "מחוז צפון\n12"
+
+    blocked = Mock()
+    blocked.is_visible.return_value = True
+    blocked.hover.side_effect = PlaywrightTimeoutError("hover blocked")
+    readable = Mock()
+    readable.is_visible.return_value = True
+    marks = Mock()
+    marks.count.return_value = 2
+    marks.nth.side_effect = lambda index: blocked if index == 0 else readable
+    container = Mock()
+    container.locator.return_value = marks
+
+    found = page._hover_mark_values(container, lambda raw: ("מחוז צפון", 12) if "12" in raw else None)
+    assert found == {"מחוז צפון": 12}
+
+    page.page = FakePage(closed=True)
+    with pytest.raises(ReadError, match="hover blocked"):
+        page._hover_mark_values(container, lambda raw: ("מחוז צפון", 12))
+
+
+def test_fleet_optional_hierarchy_focus_tolerates_missing_tooltip():
+    """Objective: An optional hierarchy focus hover does not block the control probe.
+
+    Preconditions / Active Filters: Offline fake fleet page.
+
+    Test Steps:
+    1. Probe expansion when the segment tooltip does not appear.
+    2. Probe again when the hover raises another read failure.
+
+    Expected Result: The control is still probed. Other read failures still fail.
+    """
+    page = fleet_page()
+    page.hover_chart_segment = Mock(
+        side_effect=LoadTimeoutError("chart tooltip for segment 'x' on 'unit'", steps_ms=[1])
+    )
+    page.dismiss_tooltip = Mock()
+    page._segment_label_target = Mock(return_value=SimpleNamespace(click=Mock()))
+    page._find_expand_hierarchy_button = Mock(return_value=SimpleNamespace(is_visible=lambda **k: True))
+    assert page.probe_expand_hierarchy("unit", segment_label="x") == "enabled"
+
+    page.hover_chart_segment.side_effect = LoadTimeoutError("tooltip unreadable", steps_ms=[1])
+    with pytest.raises(LoadTimeoutError, match="tooltip unreadable"):
+        page.probe_expand_hierarchy("unit", segment_label="x")
+
+
+def test_credit_overlay_click_uses_report_frame():
+    """Objective: Overlay dismissal evaluates the report document, not a FrameLocator.
+
+    Preconditions / Active Filters: Offline fake iframe.
+
+    Test Steps:
+    1. Click the topmost overlay node at a viewport coordinate.
+
+    Expected Result: The report Frame receives the click script.
+    """
+    from pages.credit_consumption.credit_consumption_page import CreditConsumptionPage
+
+    page = CreditConsumptionPage.__new__(CreditConsumptionPage)
+    BasePage.__init__(page, FakePage())
+    page.timeout = 100
+    page._timeout_steps = lambda total_ms=None: [1, 1]
+    frame = Mock()
+    frame.evaluate.return_value = "BUTTON close"
+    handle = Mock()
+    handle.content_frame.return_value = frame
+    iframe = Mock()
+    iframe.bounding_box.return_value = {"x": 10, "y": 20, "width": 800, "height": 600}
+    iframe.element_handle.return_value = handle
+    iframe.content_frame = object()
+    page._dashboard_iframe = lambda: iframe
+    page._click_topmost_at(40, 50)
+    frame.evaluate.assert_called_once()
+    assert frame.evaluate.call_args.args[1] == [30, 30]
+
+
+def test_fleet_unmeasurable_shape_is_skipped():
+    """Objective: Chart scans skip glyphs whose short geometry probe times out.
+
+    Preconditions / Active Filters: Offline fake page.
+
+    Test Steps:
+    1. Measure a chart glyph whose bounding box times out.
+
+    Expected Result: An open page skips the glyph. A closed page fails.
+    """
+    from pages.fleet_dashboard.main_dashboard_page import MainDashboardPage
+    from core.errors import ReadError
+
+    page = MainDashboardPage.__new__(MainDashboardPage)
+    page.page = FakePage()
+    shape = Mock()
+    shape.bounding_box.side_effect = PlaywrightTimeoutError("Timeout 300ms exceeded")
+    assert page._scan_shape_box(shape, 300) is None
+
+    page.page = FakePage(closed=True)
+    with pytest.raises(ReadError, match="page is closed"):
+        page._scan_shape_box(shape, 300)
+
+
+def test_portal_environment_combobox_opens_from_selection_label():
+    """Objective: The environment list opens when the selected label covers the combobox.
+
+    Preconditions / Active Filters: Offline fake combobox.
+
+    Test Steps:
+    1. Open a combobox whose input click is intercepted by the selected label.
+
+    Expected Result: The visible selection label is clicked.
+    """
+    from pages.portal.portal_page import PortalPage
+
+    page = PortalPage.__new__(PortalPage)
+    combo = Mock()
+    combo.click.side_effect = PlaywrightTimeoutError("intercepted")
+    selection = Mock()
+    selection.count.return_value = 1
+    selection.first.is_visible.return_value = True
+    page.page = Mock()
+    page.page.locator.return_value.filter.return_value = selection
+    page._open_environment_combobox(combo)
+    selection.first.click.assert_called_once_with(timeout=5000)

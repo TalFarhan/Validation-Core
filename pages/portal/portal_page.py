@@ -397,7 +397,7 @@ class PortalPage(ReportShell):
             try:
                 if not combo.is_visible():
                     continue
-                combo.click()
+                self._open_environment_combobox(combo)
                 labels = self._visible_option_labels()
             except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
                 if isinstance(read_error, (ReadError, LoadTimeoutError)):
@@ -408,6 +408,21 @@ class PortalPage(ReportShell):
             if labels:
                 return labels
         return []
+
+    def _open_environment_combobox(self, combo: Locator) -> None:
+        """Open the environment list. The selected label can cover the combobox input."""
+        try:
+            combo.click(timeout=5000)
+            return
+        except PlaywrightTimeoutError:
+            # The selected environment label covers the combobox input.
+            selection = self.page.locator("span.ant-select-selection-item").filter(
+                has_text="סביבה מבצעית"
+            )
+            if selection.count() > 0 and selection.first.is_visible():
+                selection.first.click(timeout=5000)
+                return
+            combo.click(force=True, timeout=5000)
 
     def _exposes_option_list(self, control: Locator) -> bool:
         role, popup, tag = self.retry_with_backoff(lambda _retry_step: (((control.get_attribute("role") or "").lower()), ((control.get_attribute("aria-haspopup") or "").lower()), ((control.evaluate("el => el.tagName") or "").lower())), description=f"PortalPage._exposes_option_list: read for control={redact_read_error(control)}", retry_on=(PlaywrightError,))

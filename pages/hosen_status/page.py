@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import time
+from functools import partial
 
 from playwright.sync_api import Locator, Page, expect
 
@@ -13,6 +14,7 @@ from core.components.slicer import Slicer, SlicerDefinition
 from core.components.virtual_grid import collect_virtualized_rows
 from core.components.visual_table import VisualTable, target_within_bounds
 from core.portal.page import ReportShell
+from core.text import TRIM_TEXT, TextRules, normalize_text
 from playwright.sync_api import Error as PlaywrightError
 from core.errors import LoadTimeoutError, ReadError, redact_read_error, restore_read_state, save_read_state, handle_cleanup_error
 from core.portal.page import ESCAPE_OVERLAY
@@ -20,7 +22,10 @@ from core.components.input import InputOptions, InputRecovery, fill_input
 from core.components.visual import VisualContainerOptions, find_visual_container
 from core.components.kpi import KPIReadOptions
 
-_BIDI = ("\u200f", "\u200e", "\u202a", "\u202b", "\u202c")
+_PAGE_QUOTED_TEXT = TextRules(
+    quotes=("hebrew_double", "hebrew_single", "curly_double"),
+    collapse_whitespace=False,
+)
 _PERCENT = re.compile(r"\d+(?:[.,]\d+)?\s*%")
 _HEBREW = re.compile(r"[\u0590-\u05FF]")
 _NUMBER = re.compile(r"\d")
@@ -138,28 +143,9 @@ _ROW_COLORS_JS = """
 """
 
 
-def _plain(raw) -> str:
-    """Drop Power BI bidi marks and trim."""
-    text = "" if raw is None else str(raw)
-    for mark in _BIDI:
-        text = text.replace(mark, "")
-    return text.strip()
-
-
-def _fold_quotes(text: str) -> str:
-    """Treat ASCII quotes and Hebrew gershayim as the same character."""
-    return (
-        _plain(text)
-        .replace("״", '"')
-        .replace("׳", "'")
-        .replace("“", '"')
-        .replace("”", '"')
-    )
-
-
-def _quote_variants(label: str) -> tuple[str, ...]:
+def quote_variants(label: str) -> tuple[str, ...]:
     """Spellings of one label with either quote character."""
-    folded = _fold_quotes(label)
+    folded = normalize_text(label, rules=_PAGE_QUOTED_TEXT)
     gershayim = folded.replace('"', "״")
     seen: list[str] = []
     for item in (label, folded, gershayim):
@@ -170,7 +156,7 @@ def _quote_variants(label: str) -> tuple[str, ...]:
 
 def _percent_token(raw: str) -> str:
     """Compact percent display text. An empty or non-percent cell is ''."""
-    match = _PERCENT.search(_plain(raw))
+    match = _PERCENT.search(normalize_text(raw, rules=TRIM_TEXT))
     if match is None:
         return ""
     return match.group(0).replace(" ", "")
@@ -178,21 +164,21 @@ def _percent_token(raw: str) -> str:
 
 def _is_summary_label(label: str) -> bool:
     """True when the cell is the summary/average row, not an authority name."""
-    folded = _fold_quotes(label)
+    folded = normalize_text(label, rules=_PAGE_QUOTED_TEXT)
     if not folded:
         return False
-    return any(folded == _fold_quotes(token) for token in _SUMMARY_LABELS)
+    return any(folded == normalize_text(token, rules=_PAGE_QUOTED_TEXT) for token in _SUMMARY_LABELS)
 
 
 def _field_for_screen4_header(label: str) -> str:
     """YAML field for an export-grid header. Empty when the header is unknown."""
-    folded = " ".join(_fold_quotes(label).split())
+    folded = " ".join(normalize_text(label, rules=_PAGE_QUOTED_TEXT).split())
     if not folded:
         return ""
     best = ""
     best_len = 0
     for field, header in _SCREEN4_HEADERS:
-        needle = _fold_quotes(header)
+        needle = normalize_text(header, rules=_PAGE_QUOTED_TEXT)
         if needle and needle in folded and len(needle) > best_len:
             best = field
             best_len = len(needle)
@@ -201,13 +187,13 @@ def _field_for_screen4_header(label: str) -> str:
 
 def _field_for_header(label: str) -> str:
     """YAML field for a Hebrew column header. Empty when the header is unknown."""
-    folded = _fold_quotes(label)
+    folded = normalize_text(label, rules=_PAGE_QUOTED_TEXT)
     if not folded:
         return ""
     best = ""
     best_len = 0
     for field, header in _SCREEN2_HEADERS:
-        needle = _fold_quotes(header)
+        needle = normalize_text(header, rules=_PAGE_QUOTED_TEXT)
         if needle and needle in folded and len(needle) > best_len:
             best = field
             best_len = len(needle)
@@ -265,7 +251,7 @@ def _paint_word(css: str, *, green: str, yellow: str) -> str:
 def _trend_word(signals: list[dict]) -> str:
     """Arrow direction first, then green, red, or yellow on a non-canvas glyph."""
     for signal in signals:
-        label = _plain(signal.get("label") or "")
+        label = normalize_text(signal.get("label") or "", rules=TRIM_TEXT)
         if label in {"תמונה", "image", ""}:
             continue
         if _UP.search(label):
@@ -275,7 +261,7 @@ def _trend_word(signals: list[dict]) -> str:
         if _FLAT.search(label):
             return "flat"
     for signal in signals:
-        label = _plain(signal.get("label") or "")
+        label = normalize_text(signal.get("label") or "", rules=TRIM_TEXT)
         if "ממוצע" in label or "Grade" in label or "%" in label or "ריק" in label:
             continue
         for paint in (signal.get("fill") or "", signal.get("color") or ""):
@@ -317,7 +303,7 @@ def _main_percentage(text: str) -> str:
 
 def _display_value(label: str) -> str:
     """Visible grade token from an image label. Empty grades stay '(ריק)'."""
-    text = _plain(label).rstrip(".")
+    text = normalize_text(label, rules=TRIM_TEXT).rstrip(".")
     if "ריק" in text:
         return "(ריק)"
     match = _PERCENT.search(text)
@@ -603,7 +589,7 @@ class HosenStatusPage(ReportShell):
                     retry_on=(PlaywrightError,),
                 )
                 cleaned = (
-                    _plain(text).replace("×", "").replace("✕", "").replace("✖", "").strip()
+                    normalize_text(text, rules=TRIM_TEXT).replace("×", "").replace("✕", "").replace("✖", "").strip()
                 )
                 if not cleaned or cleaned.startswith("בחר"):
                     continue
@@ -651,7 +637,7 @@ class HosenStatusPage(ReportShell):
             self.retry_with_backoff(_read_attempt_E413, description='HosenStatusPage._unnamed_comboboxes: read for combos', retry_on=(PlaywrightError,))
             for index in range(count):
                 combo = combos.nth(index)
-                label = _plain(combo.get_attribute("aria-label") or "")
+                label = normalize_text(combo.get_attribute("aria-label") or "", rules=TRIM_TEXT)
                 if label:
                     continue
                 if self.retry_with_backoff(lambda _retry_step: (not combo.is_visible()), description='HosenStatusPage._unnamed_comboboxes: read for combo', retry_on=(PlaywrightError,)):
@@ -772,7 +758,7 @@ class HosenStatusPage(ReportShell):
                         box = boxes.nth(index)
                         if not box.is_visible():
                             continue
-                        label = _plain(box.get_attribute("aria-label") or "")
+                        label = normalize_text(box.get_attribute("aria-label") or "", rules=TRIM_TEXT)
                         if label == "SlicerDate":
                             return box, True
                         if frame_fallback is None:
@@ -829,7 +815,7 @@ class HosenStatusPage(ReportShell):
         frames, listbox, listbox_frame = self._wait_for_date_popup(host, value)
         listbox_name = ""
         if listbox is not None:
-            listbox_name = _plain(listbox.get_attribute("aria-label") or "")
+            listbox_name = normalize_text(listbox.get_attribute("aria-label") or "", rules=TRIM_TEXT)
         if (
             listbox_name == "SlicerDate"
             and listbox_frame is not None
@@ -837,9 +823,9 @@ class HosenStatusPage(ReportShell):
         ):
             self._select_slicer_date(listbox_frame, value, settle=hook)
         else:
-            self._click_open_date_option(frames, listbox, value)
+            self._click_open_date_option(frames, listbox, value, listbox_frame=listbox_frame)
         hook("after_select")
-        shown = _plain(control.inner_text(timeout=self.timeout))
+        shown = normalize_text(control.inner_text(timeout=self.timeout), rules=TRIM_TEXT)
         if value not in shown:
             raise AssertionError(
                 f"Slicer 'date' combobox {shown!r} does not contain {value!r}"
@@ -855,8 +841,8 @@ class HosenStatusPage(ReportShell):
             frames = self._frames_under(host)
             listbox, listbox_frame = self._visible_listbox(frames)
             if listbox is not None:
-                label = _plain(listbox.get_attribute("aria-label") or "")
-                if label == "SlicerDate" or self._visible_named_option(listbox, value) is not None:
+                label = normalize_text(listbox.get_attribute("aria-label") or "", rules=TRIM_TEXT)
+                if label == "SlicerDate" or self._visible_named_option(listbox, value, owner_frame=listbox_frame) is not None:
                     return frames, listbox, listbox_frame
             for frame in frames:
                 if self._visible_named_option(frame, value) is not None:
@@ -881,11 +867,11 @@ class HosenStatusPage(ReportShell):
             timeout_ms=self.timeout, retry_page=self,
         ).select("date", value)
 
-    def _click_open_date_option(self, frames, listbox: Locator | None, value: str) -> None:
+    def _click_open_date_option(self, frames, listbox: Locator | None, value: str, *, listbox_frame=None) -> None:
         """Click the already-open option. Do not click the combobox again."""
         option = None
         if listbox is not None:
-            option = self._visible_named_option(listbox, value)
+            option = self._visible_named_option(listbox, value, owner_frame=listbox_frame)
         if option is None:
             for frame in frames:
                 option = self._visible_named_option(frame, value)
@@ -895,17 +881,51 @@ class HosenStatusPage(ReportShell):
             raise AssertionError(f"Open date option {value!r} was not visible")
         option.click(force=True)
 
-    def _visible_named_option(self, scope, value: str) -> Locator | None:
+    def _visible_named_option(self, scope, value: str, *, owner_frame=None) -> Locator | None:
         """A visible option named ``value`` inside a listbox or a frame."""
+        frame = owner_frame if owner_frame is not None else scope
+        is_detached = getattr(frame, "is_detached", None)
+
+        def detached() -> bool:
+            return (
+                self.page.is_closed() is not True
+                and callable(is_detached)
+                and is_detached() is True
+            )
+
+        # Optional UI: a detached frame cannot display a date option.
+        if detached():
+            return None
+
         options = scope.get_by_role("option", name=value, exact=True)
+
+        def read_count(_retry_step):
+            try:
+                return options.count()
+            except PlaywrightError as exc:
+                # Optional UI: skip only a confirmed detached frame.
+                if "Frame was detached" in str(exc) and detached():
+                    return 0
+                raise
+
         count = self.retry_with_backoff(
-            lambda _retry_step: (options.count()),
+            read_count,
             description=f"HosenStatusPage._visible_named_option: read for value={redact_read_error(value)}",
             retry_on=(PlaywrightError,),
         )
         for index in range(min(count, 8)):
             item = options.nth(index)
-            if self.retry_with_backoff(lambda _retry_step: (item.is_visible()), description=f"HosenStatusPage._visible_named_option: read for value={redact_read_error(value)}", retry_on=(PlaywrightError,)):
+
+            def read_visible(_retry_step):
+                try:
+                    return item.is_visible()
+                except PlaywrightError as exc:
+                    # Optional UI: skip only a confirmed detached frame.
+                    if "Frame was detached" in str(exc) and detached():
+                        return False
+                    raise
+
+            if self.retry_with_backoff(read_visible, description=f"HosenStatusPage._visible_named_option: read for value={redact_read_error(value)}", retry_on=(PlaywrightError,)):
                 return item
         return None
 
@@ -968,10 +988,10 @@ class HosenStatusPage(ReportShell):
         combos = frame.get_by_role("combobox")
         for index in range(combos.count()):
             combo = combos.nth(index)
-            label = _plain(
+            label = normalize_text(
                 combo.get_attribute("aria-label")
                 or combo.inner_text(timeout=1000)
-                or ""
+                or "", rules=TRIM_TEXT
             )
             if not any(role_name in label for role_name in role_names):
                 continue
@@ -982,7 +1002,7 @@ class HosenStatusPage(ReportShell):
             return combo, (exact, *role_names)
         titled = self._locate_titled_dropdown(role_names)
         if titled is not None:
-            label = _plain(titled.get_attribute("aria-label") or "")
+            label = normalize_text(titled.get_attribute("aria-label") or "", rules=TRIM_TEXT)
             if label:
                 return titled, (label, *role_names)
             return titled, role_names
@@ -1076,10 +1096,10 @@ class HosenStatusPage(ReportShell):
 
     def _selected_label(self, control: Locator, role_names: tuple[str, ...]) -> str:
         expect(control).to_be_visible(timeout=self.timeout)
-        text = _plain(control.inner_text(timeout=self.timeout))
-        banned = {_plain(name) for name in role_names}
+        text = normalize_text(control.inner_text(timeout=self.timeout), rules=TRIM_TEXT)
+        banned = {normalize_text(name, rules=TRIM_TEXT) for name in role_names}
         lines = [line.strip(" ") for line in text.splitlines() if line.strip()]
-        values = [line for line in lines if _plain(line) not in banned and line]
+        values = [line for line in lines if normalize_text(line, rules=TRIM_TEXT) not in banned and line]
         if values:
             return values[-1]
         return text
@@ -1160,7 +1180,7 @@ class HosenStatusPage(ReportShell):
                 retry_page=self,
                 context=lambda step: f"HosenStatusPage._read_card: read for title={redact_read_error(title)}",
                 kpi_provider=self._kpi,
-                normalize=_plain,
+                normalize=partial(normalize_text, rules=TRIM_TEXT),
                 extract_percentage=_main_percentage,
                 extract_display=_display_value,
                 ignored_snapshot_text="yesterday",
@@ -1201,7 +1221,7 @@ class HosenStatusPage(ReportShell):
         button = frame.get_by_role("button", name=name_pattern).first
         expect(button).to_be_visible(timeout=self.timeout)
         paragraph = button.locator("p").last
-        return _plain(paragraph.inner_text(timeout=self.timeout))
+        return normalize_text(paragraph.inner_text(timeout=self.timeout), rules=TRIM_TEXT)
 
     def _missing_grid(self) -> Locator | None:
         frame = self._report_frame()
@@ -1231,7 +1251,7 @@ class HosenStatusPage(ReportShell):
                 cells = row.get_by_role("gridcell")
                 authority = ""
                 for cell_index in range(cells.count()):
-                    text = _plain(cells.nth(cell_index).inner_text(timeout=500) or "")
+                    text = normalize_text(cells.nth(cell_index).inner_text(timeout=500) or "", rules=TRIM_TEXT)
                     if text and text not in {"בחר שורה", "בחירת שורה"} and _HEBREW.search(text):
                         authority = text
                 if authority:
@@ -1273,7 +1293,7 @@ class HosenStatusPage(ReportShell):
     def _column_index(self, grid: Locator, name: str) -> int:
         headers = grid.get_by_role("columnheader")
         for index in range(headers.count()):
-            label = _plain(headers.nth(index).inner_text(timeout=500) or "")
+            label = normalize_text(headers.nth(index).inner_text(timeout=500) or "", rules=TRIM_TEXT)
             if name in label:
                 return index
         return -1
@@ -1299,12 +1319,12 @@ class HosenStatusPage(ReportShell):
                 if authority_index < 0 or authority_index >= cells.count():
                     return ("continue", None)
                 extracted_text = cells.nth(authority_index).inner_text(timeout=500) or ""
-                authority = _plain(extracted_text.split("\n")[0])
+                authority = normalize_text(extracted_text.split("\n")[0], rules=TRIM_TEXT)
                 if not authority or not _HEBREW.search(authority):
                     return ("continue", None)
                 score = ""
                 if 0 <= score_index < cells.count():
-                    score = _plain(cells.nth(score_index).inner_text(timeout=500) or "")
+                    score = normalize_text(cells.nth(score_index).inner_text(timeout=500) or "", rules=TRIM_TEXT)
                     colors = cells.nth(score_index).evaluate(_ROW_COLORS_JS)
                 else:
                     colors = []
@@ -1341,7 +1361,7 @@ class HosenStatusPage(ReportShell):
         """Exact text of one title segment, with either quote spelling."""
         frame = self._report_frame()
         locator: Locator | None = None
-        for variant in _quote_variants(segment):
+        for variant in quote_variants(segment):
             piece = frame.get_by_text(variant, exact=True)
             locator = piece if locator is None else locator.or_(piece)
         if locator is None:
@@ -1382,14 +1402,14 @@ class HosenStatusPage(ReportShell):
 
     def _control_name_matches(self, actual: str, labels: list[str]) -> bool:
         """True when a page button's name is the title or ends with its page segment."""
-        folded = " ".join(_fold_quotes(actual).replace(".", " ").split())
+        folded = " ".join(normalize_text(actual, rules=_PAGE_QUOTED_TEXT).replace(".", " ").split())
         page_part = folded
         for prefix in ("ניווט בין עמודים", "Page navigation"):
             if prefix in folded:
                 page_part = folded.split(prefix, 1)[-1].strip()
                 break
         for label in labels:
-            needle = " ".join(_fold_quotes(label).split())
+            needle = " ".join(normalize_text(label, rules=_PAGE_QUOTED_TEXT).split())
             if not needle:
                 continue
             if folded == needle or folded.endswith(needle):
@@ -1420,9 +1440,9 @@ class HosenStatusPage(ReportShell):
                     label = None
                 def _read_attempt_E437(_retry_step):
                     nonlocal label
-                    label = _plain(node.get_attribute("aria-label") or "")
+                    label = normalize_text(node.get_attribute("aria-label") or "", rules=TRIM_TEXT)
                     if not label:
-                        label = _plain(node.inner_text(timeout=1000) or "")
+                        label = normalize_text(node.inner_text(timeout=1000) or "", rules=TRIM_TEXT)
                 self.retry_with_backoff(_read_attempt_E437, description=f"HosenStatusPage._click_named_control: read for labels={redact_read_error(labels)}", retry_on=(PlaywrightError,))
                 if not self._control_name_matches(label, labels):
                     continue
@@ -1558,7 +1578,7 @@ class HosenStatusPage(ReportShell):
                     nonlocal text
                     if not node.is_visible():
                         return ("continue", None)
-                    text = _plain(node.inner_text(timeout=1000)).split("\n")[0].strip()
+                    text = normalize_text(node.inner_text(timeout=1000), rules=TRIM_TEXT).split("\n")[0].strip()
                 _read_signal_E443 = self.retry_with_backoff(_read_attempt_E443, description='HosenStatusPage._read_screen_2_title: read for node', retry_on=(PlaywrightError,))
                 if _read_signal_E443 is not None:
                     if _read_signal_E443[0] == 'continue':
@@ -1580,7 +1600,7 @@ class HosenStatusPage(ReportShell):
         )
         for index in range(count):
             label = self.retry_with_backoff(
-                lambda _retry_step: (_plain(headers.nth(index).inner_text(timeout=500) or "")),
+                lambda _retry_step: (normalize_text(headers.nth(index).inner_text(timeout=500) or "", rules=TRIM_TEXT)),
                 description=f"HosenStatusPage._header_fields: read for grid={redact_read_error(grid)}",
                 retry_on=(PlaywrightError,),
             )
@@ -1636,7 +1656,7 @@ class HosenStatusPage(ReportShell):
                     continue
                 raw = str(cells[col])
                 if field == "authority":
-                    record[field] = _plain(raw.split("\n")[0])
+                    record[field] = normalize_text(raw.split("\n")[0], rules=TRIM_TEXT)
                 else:
                     record[field] = _percent_token(raw)
             if not record.get("authority") and not any(
@@ -1681,7 +1701,7 @@ class HosenStatusPage(ReportShell):
     def _metrics_near_label(self, text: str) -> dict[str, str]:
         """Percent that follows each Hebrew header inside one visual's text."""
         metrics = {field: "" for field, _header in _SCREEN2_HEADERS if field != "authority"}
-        plain = _plain(text)
+        plain = normalize_text(text, rules=TRIM_TEXT)
         for field, header in _SCREEN2_HEADERS:
             if field == "authority":
                 continue
@@ -1787,7 +1807,7 @@ class HosenStatusPage(ReportShell):
         metrics = {field: "" for field, _header in _SCREEN2_HEADERS if field != "authority"}
         creation = ""
         for header, value in raw.items():
-            plain_value = _plain(str(value))
+            plain_value = normalize_text(str(value), rules=TRIM_TEXT)
             date_match = _DATE_CELL.search(plain_value)
             if date_match and not creation:
                 creation = date_match.group(0)
@@ -1946,7 +1966,7 @@ class HosenStatusPage(ReportShell):
         if field is None:
             return ""
         return self.retry_with_backoff(
-            lambda _retry_step: (_plain(field.input_value(timeout=1000))),
+            lambda _retry_step: (normalize_text(field.input_value(timeout=1000), rules=TRIM_TEXT)),
             description=f"HosenStatusPage._read_textbox_date: read for label={redact_read_error(label)}",
             retry_on=(PlaywrightError,),
         )
@@ -1972,7 +1992,7 @@ class HosenStatusPage(ReportShell):
                 missing=lambda: KeyError(f"Slicer 'date_range' has no textbox {label!r}."),
                 recovery=InputRecovery(
                     settle=lambda: self._screen_3_settle("after_select"),
-                    normalize=_plain,
+                    normalize=partial(normalize_text, rules=TRIM_TEXT),
                     read_displayed=lambda: self._read_textbox_date(label),
                     read_context=lambda: f"HosenStatusPage._fill_date_textbox: read for label={redact_read_error(label)}, value={redact_read_error(value)}",
                     failure=lambda shown, cause: AssertionError(
@@ -2025,7 +2045,7 @@ class HosenStatusPage(ReportShell):
                 if box["height"] < 8 or box["height"] > 120:
                     continue
                 cleaned = (
-                    _plain(text).replace("×", "").replace("✕", "").replace("✖", "").strip()
+                    normalize_text(text, rules=TRIM_TEXT).replace("×", "").replace("✕", "").replace("✖", "").strip()
                 )
                 boxes.append((box["y"], cleaned))
             if boxes:
@@ -2036,7 +2056,7 @@ class HosenStatusPage(ReportShell):
     def _chip_for_role_names(self, role_names: tuple[str, ...]) -> str | None:
         """Chip whose search placeholder matches. None when that input is absent."""
         viewport = self.page.viewport_size or {"width": 1600, "height": 900}
-        hints = {_plain(name) for name in role_names}
+        hints = {normalize_text(name, rules=TRIM_TEXT) for name in role_names}
         for frame in self.page.frames:
             if "Sandbox" not in (frame.url or ""):
                 continue
@@ -2072,9 +2092,9 @@ class HosenStatusPage(ReportShell):
                         retry_on=(PlaywrightError,),
                     )
                     cleaned = (
-                        _plain(text).replace("×", "").replace("✕", "").replace("✖", "").strip()
+                        normalize_text(text, rules=TRIM_TEXT).replace("×", "").replace("✕", "").replace("✖", "").strip()
                     )
-                    if not cleaned or cleaned.startswith("בחר") or _plain(cleaned) in hints:
+                    if not cleaned or cleaned.startswith("בחר") or normalize_text(cleaned, rules=TRIM_TEXT) in hints:
                         return ""
                     return cleaned
         return None
@@ -2099,8 +2119,8 @@ class HosenStatusPage(ReportShell):
         if index >= len(shells):
             return ""
         text = shells[index]
-        hints = {_plain(name) for name in role_names}
-        if not text or text.startswith("בחר") or _plain(text) in hints:
+        hints = {normalize_text(name, rules=TRIM_TEXT) for name in role_names}
+        if not text or text.startswith("בחר") or normalize_text(text, rules=TRIM_TEXT) in hints:
             return ""
         return text
 
@@ -2218,7 +2238,7 @@ class HosenStatusPage(ReportShell):
                     nonlocal text
                     if not node.is_visible():
                         return ("continue", None)
-                    text = _plain(node.inner_text(timeout=1000)).split("\n")[0].strip()
+                    text = normalize_text(node.inner_text(timeout=1000), rules=TRIM_TEXT).split("\n")[0].strip()
                 _read_signal_E471 = self.retry_with_backoff(_read_attempt_E471, description=f"HosenStatusPage._read_split_title: read for title={redact_read_error(title)}", retry_on=(PlaywrightError,))
                 if _read_signal_E471 is not None:
                     if _read_signal_E471[0] == 'continue':
@@ -2344,7 +2364,7 @@ class HosenStatusPage(ReportShell):
                     return ("continue", None)
                 if node.evaluate("el => Boolean(el.closest('svg, canvas'))"):
                     return ("continue", None)
-                text = _plain(node.inner_text(timeout=500))
+                text = normalize_text(node.inner_text(timeout=500), rules=TRIM_TEXT)
             _read_signal_E478 = self.retry_with_backoff(_read_attempt_E478, description=f"HosenStatusPage._ranked_chart_nodes: read for phrase={redact_read_error(phrase)}, exact={redact_read_error(exact)}", retry_on=(PlaywrightError,))
             if _read_signal_E478 is not None:
                 if _read_signal_E478[0] == 'continue':
@@ -2428,7 +2448,7 @@ class HosenStatusPage(ReportShell):
     def _chart_title_text(self, node: Locator, phrase: str) -> str:
         """Visible title line that contains ``phrase``."""
         text = self.retry_with_backoff(
-            lambda _retry_step: (_plain(node.inner_text(timeout=1000))),
+            lambda _retry_step: (normalize_text(node.inner_text(timeout=1000), rules=TRIM_TEXT)),
             description=f"HosenStatusPage._chart_title_text: read for node={redact_read_error(node)}, phrase={redact_read_error(phrase)}",
             retry_on=(PlaywrightError,),
         )
@@ -2453,7 +2473,22 @@ class HosenStatusPage(ReportShell):
             def _read_attempt_E485(_retry_step):
                 nonlocal inside
                 element = frame.frame_element()
-                inside = host.evaluate("(host, node) => Boolean(node && host.contains(node))", element)
+                try:
+                    inside = host.evaluate("(host, node) => Boolean(node && host.contains(node))", element)
+                except PlaywrightError as exc:
+                    if (
+                        "Unable to adopt element handle from a different document" not in str(exc)
+                        or self.page.is_closed() is True
+                    ):
+                        raise
+                    host_element = host.element_handle()
+                    owner = host_element.owner_frame()
+                    parent = getattr(frame, "parent_frame", None)
+                    if owner is None or parent is None or owner == parent:
+                        raise
+                    # Optional UI: an iframe element in another document cannot be
+                    # contained by this host, so it does not contribute to its text.
+                    inside = False
             self.retry_with_backoff(_read_attempt_E485, description=f"HosenStatusPage._sandbox_text: read for host={redact_read_error(host)}", retry_on=(PlaywrightError,))
             if not inside:
                 continue
@@ -2484,7 +2519,7 @@ class HosenStatusPage(ReportShell):
         if not isinstance(chunks, list):
             return ""
         for chunk in chunks:
-            collapsed = " ".join(_plain(chunk).split())
+            collapsed = " ".join(normalize_text(chunk, rules=TRIM_TEXT).split())
             if len(collapsed) > 400:
                 continue
             match = re.search(r"מחוז\s+\S+|נפת\s+\S+", collapsed)
@@ -2515,7 +2550,7 @@ class HosenStatusPage(ReportShell):
             retry_on=(PlaywrightError,),
         )
         collapsed = " ".join(
-            _plain(f"{text} {labels} {self._sandbox_text(host)}").split()
+            normalize_text(f"{text} {labels} {self._sandbox_text(host)}", rules=TRIM_TEXT).split()
         )
         geography = re.search(r"מחוז\s+\S+|נפת\s+\S+", collapsed)
         if geography:
@@ -2524,7 +2559,7 @@ class HosenStatusPage(ReportShell):
         skipped.update({_FINAL_SCORE_HINT, "מחוז", "נפה", "רשות"})
         candidates: list[str] = []
         for line in text.splitlines():
-            plain = _plain(line)
+            plain = normalize_text(line, rules=TRIM_TEXT)
             if not plain or plain in title or title in plain or plain in skipped:
                 continue
             if plain.startswith("בחר"):
@@ -2543,7 +2578,7 @@ class HosenStatusPage(ReportShell):
         found_date = ""
         score = ""
         for _header, value in raw.items():
-            plain_value = _plain(str(value))
+            plain_value = normalize_text(str(value), rules=TRIM_TEXT)
             date_match = _DATE_CELL.search(plain_value)
             if date_match and not found_date:
                 found_date = date_match.group(0)
@@ -2619,7 +2654,7 @@ class HosenStatusPage(ReportShell):
     def _legend_from_headers(self, raw: dict) -> str:
         """Series name exposed as a show-as-table column."""
         for header in raw:
-            collapsed = " ".join(_plain(str(header)).split())
+            collapsed = " ".join(normalize_text(str(header), rules=TRIM_TEXT).split())
             match = re.search(r"מחוז\s+\S+|נפת\s+\S+", collapsed)
             if match:
                 return match.group(0).strip(" ,.;")
@@ -2802,7 +2837,7 @@ class HosenStatusPage(ReportShell):
         """Header text plus its accessible name. A wrapped header still matches."""
         parts: list[str] = []
         text = self.retry_with_backoff(
-            lambda _retry_step: (_plain(header.inner_text(timeout=500) or "")),
+            lambda _retry_step: (normalize_text(header.inner_text(timeout=500) or "", rules=TRIM_TEXT)),
             description=f"HosenStatusPage._export_header_label: read for header={redact_read_error(header)}",
             retry_on=(PlaywrightError,),
         )
@@ -2810,7 +2845,7 @@ class HosenStatusPage(ReportShell):
             parts.append(text)
         for attr in ("aria-label", "title"):
             value = self.retry_with_backoff(
-                lambda _retry_step: (_plain(header.get_attribute(attr) or "")),
+                lambda _retry_step: (normalize_text(header.get_attribute(attr) or "", rules=TRIM_TEXT)),
                 description=f"HosenStatusPage._export_header_label: read for header={redact_read_error(header)}",
                 retry_on=(PlaywrightError,),
             )
@@ -2859,7 +2894,7 @@ class HosenStatusPage(ReportShell):
                     continue
                 raw = str(cells[col])
                 if field == "authority":
-                    record[field] = _plain(raw.split("\n")[0])
+                    record[field] = normalize_text(raw.split("\n")[0], rules=TRIM_TEXT)
                 else:
                     record[field] = _percent_token(raw)
             label = record.get("authority", "")

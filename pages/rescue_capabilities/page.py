@@ -254,7 +254,7 @@ def _line_integer(visual: dict, label: str = ""):
     return None
 
 
-def _card_value(snap: dict, title: str):
+def card_value(snap: dict, title: str):
     """SVG metric inside the tightest visible visual around the card heading."""
     return read_kpi_snapshot(
         title,
@@ -1273,7 +1273,7 @@ class RescueCapabilitiesPage(ReportShell):
         found = {}
         for key in cards:
             title = str(titles.get(key) or "")
-            found[key] = _card_value(snap, title) if title else None
+            found[key] = card_value(snap, title) if title else None
         return found
 
     def _read_tab(self, tab: dict) -> dict:

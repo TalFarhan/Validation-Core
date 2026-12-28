@@ -13,7 +13,7 @@ The final offline run (`result/084-final-offline.xml`) had 289 passed and 3 fail
 
 The final audit found and fixed five public inquiries parsing handlers that referenced an undefined exception variable. Regression tests cover those handlers.
 
-The fleet smoke suite and the rescue capabilities suite passed after the fixes below. The remaining live dashboard suites have not been run against the completed implementation.
+The fleet smoke suite and the rescue capabilities suite passed after the fixes below. The remaining live dashboard suites were later run in the combined live verification described at the end of this file.
 
 ## Live findings
 
@@ -98,3 +98,31 @@ The current code before the fixes failed all seven tests (`result/stage2/current
 | 7 | A summary field whose label differs by quote marks no longer used the parent text. | Use the parent text only when it contains the normalized label. |
 
 After the fixes, screens 1–6 passed (`result/stage2/current-after.xml`; screen 4 passed on rerun in `result/stage2/current-rerun.xml` after the browser closed during the first run). Screen 7 (`result/stage2/current-screen7.xml`) now fails with exactly the same data mismatch as the original code. That mismatch remains open.
+
+## Combined live verification findings
+
+### Resolved regressions
+
+| Test | Step | Previous and current result | Reader and target | Original error | Classification and fix | Evidence | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `tests/sanity/credit_consumption_dashboard/test_data_validation.py::test_kpi_metrics_match_golden` and credit UI smoke | 10 | Baseline error; error; rerun passed | `CreditConsumptionPage` overlay dismissal, report iframe | `AttributeError: 'FrameLocator' object has no attribute 'evaluate'` | Regression. Evaluate the iframe's document frame and give overlay marker geometry a longer probe. | `result/stage4/credit.xml`; `result/stage4/credit-rerun2.xml` | resolved |
+| `tests/sanity/marsal_dashboard/test_dashboard_sanity.py::test_marsal_dashboard_matches_golden` | 11 | Baseline error; failed; rerun passed | `MarsalPage._needle_scope`, SVG group | `Node is not an HTMLElement` | Regression. Read SVG text with `text_content()`; missing text still fails. | `result/stage4/marsal.xml`; `result/stage4/marsal-rerun.xml` | resolved |
+| `tests/sanity/test_portal_navigation.py::test_portal_login_and_shell_navigation` | 12 | Baseline failed; failed; rerun passed | `PortalPage.operational_environment_options`, environment combobox | Click timeout because the selection label intercepts pointer events | Regression. Open the combobox through its visible selection label. | `result/stage4/portal.xml`; `result/stage4/portal-rerun2.xml` | resolved |
+| Alerts hierarchy tests in `tests/sanity/alerts_analysis_dashboard/test_data_validation.py` | 17 | Baseline error; failed; rerun passed | `AlertsPopulationPage.before_report_ready_check`, `_hover_mark_values`, `_tooltip_text` | Navigation click timeout, intercepted hover, SVG tooltip, and a tooltip that closed before it was read | Regression. Retry navigation within its loop, force hover, skip unavailable marks, and treat a closed tooltip as absent. Other read failures still fail. | `result/stage4/alerts.xml`; `result/stage4/alerts-sanity-rerun4.xml` | resolved |
+| `tests/e2e/test_chart_drilldown.py` and `tests/e2e/test_chart_tooltips.py` | 8–9 | Baseline passed; failed; rerun passed | `MainDashboardPage._count_interactive_bars`, `_hover_chart_shapes`, `hover_chart_segment` | Short geometry-probe timeouts and `Hover target has no bounding box` | Regression. Skip unmeasurable glyphs during a scan; the scan still fails if nothing is found. | `result/stage4/e2e.xml`; `result/stage4/e2e-rerun2.xml` | resolved |
+| `tests/e2e/test_chart_drilldown.py::test_drill_up_returns_to_unit_level` | 9 | Baseline passed; failed; rerun passed | `MainDashboardPage.probe_expand_hierarchy`, `expand_chart_hierarchy`, unit chart segment | `chart tooltip for segment 'מחוז דן' on 'unit'` | Regression. The optional focus hover no longer blocks the hierarchy control probe. | `result/runs/20261228_101607/`; `result/stage4/e2e-rerun2.xml` | resolved |
+| `tests/e2e/test_chart_tooltips.py::test_chart_tooltip_segment_matches_db[withdrawal]` and `test_chart_tooltip_matches_db_after_filter` | 8 | Baseline passed; failed; rerun passed | `dashboard_validation` tooltip sample and withdrawal scan | `chart tooltip` timeout and a tooltip that closed before parsing | Regression. Continue the scan after a missed hover and use the tooltip text captured while hovering. Value mismatches and a fully failed scan still fail. | `result/stage4/e2e-rerun2.xml`; `result/stage4/e2e-tooltips-rerun.xml` | resolved |
+
+### Open failures
+
+| Test | Step | Previous and current result | Reader and target | Original error | Classification | Evidence | Status |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `tests/e2e/test_chart_drilldown.py::test_tooltip_expand_shows_sub_unit_children` | 9 | skipped; failed | `MainDashboardPage.expand_via_tooltip_drilldown`, unit chart tooltip הסתעפות | `tooltip הסתעפות click had no effect (labels still ['מחוז דן'])` | Exposed failure. The original test skipped when the click had no effect. | `result/runs/20261228_105658/_other/chart_drilldown/test_tooltip_expand_shows_sub_unit_children/` | open |
+| `tests/sanity/authorities_status_dashboard/test_screen7_sanity.py::test_authorities_screen7_matches_golden` | 4 | error; failed | Screen 7 alerts table, מטה יהודה | UI `4,700`, golden `4770` | Pre-existing data mismatch, reproduced with the original code. | `result/runs/20261227_204852/` | open |
+| `tests/sanity/status_picture_dashboard/test_status_picture_validation.py::test_screen_1_top_settlements` | 16 | error; failed | Status picture top settlements ranking | Tied names differ from golden data | Pre-existing data mismatch; the same test failed before the refactor in `result/runs/20261224_092449/`. | `result/runs/20261228_085218/` | open |
+| `tests/ui/life_saving_guidelines_dashboard/test_dashboard_smoke.py::test_dashboard_updated_within_24_hours` | 15 | not run; error | `ReportShell.navigate`, report ready | `report ready` timeout with the ArcGIS dialog open | Pre-existing; the 083 baseline had the same error. | `result/runs/20261228_083617/` | open |
+| `tests/ui/mass_events_dashboard/test_dashboard_smoke.py::test_dashboard_updated_within_24_hours` | 15 | not run; error | `ReportShell.navigate`, catalog search | Catalog shows `אין מוצרים להצגה` | Pre-existing; the 083 baseline had the same error. | `result/runs/20261228_083617/` | open |
+| `tests/ui/maya_system_dashboard/test_dashboard_smoke.py::test_dashboard_updated_within_24_hours` | 15 | not run; error | `ReportShell.navigate`, catalog search | Catalog shows `אין מוצרים להצגה` | Pre-existing; the 083 baseline had the same error. | `result/runs/20261228_083617/` | open |
+| `tests/ui/public_shelters_dashboard/test_dashboard_smoke.py::test_dashboard_updated_within_24_hours` | 15 | not run; error | `ReportShell.navigate`, report ready | `report ready` timeout while the report is loading | Pre-existing; the 083 baseline had the same error. | `result/runs/20261228_083617/` | open |
+
+The remaining failures match the baseline: `test_clear_restores_population_snapshot`, `test_unit_drilldown_respects_active_filters`, `test_chart_tooltip_appears_on_hover[unit]`, and the three offline unit tests.

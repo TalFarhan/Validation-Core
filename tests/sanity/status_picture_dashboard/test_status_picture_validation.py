@@ -35,7 +35,7 @@ def _screen_record() -> dict:
     return data["dashboard_sanity_checks"]["screen_1_status_picture"]
 
 
-def _apply_golden_range(page) -> dict:
+def apply_golden_range(page) -> dict:
     """Select the Screen 1 golden operation by name and return that screen block."""
     screen = _screen_record()
     # Select the named operation directly on the slicer instead of passing dates.
@@ -43,7 +43,7 @@ def _apply_golden_range(page) -> dict:
     return screen
 
 
-def _require_card(cards: dict, key: str):
+def require_card(cards: dict, key: str):
     """Return one card, or fail when the page did not expose that title."""
     if key not in cards:
         raise AssertionError(f"StatusPicturePage.read_cards: read failed for card {key!r}: value is missing")
@@ -98,10 +98,10 @@ def test_screen_1_global_metrics(status_picture_dashboard):
     with validation_step(
         "Compare global warning-zone and population cards to the golden record"
     ):
-        assert _require_card(cards, "total_warning_zones") == (
+        assert require_card(cards, "total_warning_zones") == (
             metrics["total_warning_zones_all_time"]["expected_value"]
         )
-        assert _require_card(cards, "total_alerted_population") == (
+        assert require_card(cards, "total_alerted_population") == (
             metrics["total_alerted_population_all_time"]["expected_value"]
         )
 
@@ -121,16 +121,16 @@ def test_screen_1_filtered_metrics(status_picture_dashboard):
     a Page Object reader is missing for a card key.
     """
     with validation_step("Select the golden operation on the status picture screen"):
-        screen = _apply_golden_range(status_picture_dashboard)
+        screen = apply_golden_range(status_picture_dashboard)
     with validation_step(
         "Compare filtered warning-zone and population cards to the golden record"
     ):
         metrics = screen["metrics"]
         cards = status_picture_dashboard.read_cards()
-        assert _require_card(cards, "warning_zones_under_fire") == (
+        assert require_card(cards, "warning_zones_under_fire") == (
             metrics["warning_zones_under_fire"]["expected_value"]
         )
-        assert _require_card(cards, "alerted_population") == (
+        assert require_card(cards, "alerted_population") == (
             metrics["alerted_population_selected_range"]["expected_value"]
         )
 
@@ -150,7 +150,7 @@ def test_screen_1_alerts_by_category(status_picture_dashboard):
     the alerts_by_category reader is missing.
     """
     with validation_step("Select the golden operation on the status picture screen"):
-        screen = _apply_golden_range(status_picture_dashboard)
+        screen = apply_golden_range(status_picture_dashboard)
     with validation_step(
         "Read alerts by category and compare to the golden record"
     ):
@@ -176,7 +176,7 @@ def test_screen_1_top_settlements(status_picture_dashboard):
     the golden tie set, or pytest.skip when the top_10_settlements reader is missing.
     """
     with validation_step("Select the golden operation on the status picture screen"):
-        screen = _apply_golden_range(status_picture_dashboard)
+        screen = apply_golden_range(status_picture_dashboard)
     with validation_step(
         "Compare top settlements stable ranks and tie slots to the golden record"
     ):

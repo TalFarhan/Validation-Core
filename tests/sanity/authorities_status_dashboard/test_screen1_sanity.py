@@ -16,7 +16,7 @@ _GOLDEN_RECORD = (
 )
 _BIDI_MARKS = ("\u200f", "\u200e", "\u202a", "\u202b", "\u202c")
 _ROOT = "dashboard"
-_BLOCK = "screen_1_national_status"
+BLOCK = "screen_1_national_status"
 
 
 def load_sanity_data() -> dict:
@@ -138,7 +138,7 @@ def test_authorities_screen1_matches_golden(authorities_status_dashboard):
     is missing, pytest.skip with the Screen 1 anchors are not rendered message.
     """
     page = authorities_status_dashboard
-    expected = load_sanity_data().get(_BLOCK) or {}
+    expected = load_sanity_data().get(BLOCK) or {}
     filters = expected.get("filters") or {}
     district = filters.get("district") if isinstance(filters, dict) else None
     if district:
@@ -171,7 +171,7 @@ def test_authorities_screen1_matches_golden(authorities_status_dashboard):
         skipped: list[str] = []
         checked: list[str] = []
         for key, value in expected.items():
-            path = f"{_ROOT}.{_BLOCK}.{key}"
+            path = f"{_ROOT}.{BLOCK}.{key}"
             if not page.section_anchor_visible(key):
                 skipped.append(key)
                 continue

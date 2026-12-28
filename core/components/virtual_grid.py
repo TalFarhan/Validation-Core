@@ -119,7 +119,7 @@ def scroll_grid(grid: Locator, mode: str) -> bool:
         ) from exc
 
 
-def _store(
+def store_grid_rows(
     found: dict[str, dict[str, str]],
     rows: Sequence[Mapping[str, str]],
     row_id: Callable[[Mapping[str, str]], str],
@@ -186,7 +186,7 @@ def collect_virtualized_rows(
                 f"collect_virtualized_rows: read visible rows failed for {grid}: "
                 f"{type(exc).__name__}: {redact_read_error(exc)}"
             ) from exc
-        return _store(found, rows, row_id)
+        return store_grid_rows(found, rows, row_id)
 
     def sweep_horizontal() -> int:
         """Read every horizontal page. Stop only when scrollLeft stops moving."""

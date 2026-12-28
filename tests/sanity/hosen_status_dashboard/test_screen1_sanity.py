@@ -1,115 +1,43 @@
 """Hosen Screen 1 checks against data/hosen/db_sanity.yaml."""
 
+from dataclasses import replace
 from pathlib import Path
-import re
 
 import pytest
-import yaml
 
+from core.text import TRIM_TEXT
 from reports.test_run_report import validation_step
+from tests.helpers.sanity_yaml.compare import ComparisonRules, RowRules, assert_matches
+from tests.helpers.sanity_yaml.loader import load_yaml
 from tests.sanity.hosen_status_dashboard.conftest import hosen_status_dashboard
 
 _GOLDEN_RECORD = (
     Path(__file__).resolve().parents[3] / "data" / "hosen" / "db_sanity.yaml"
 )
-_BIDI_MARKS = ("\u200f", "\u200e", "\u202a", "\u202b", "\u202c")
 _ROOT = "hosen_dashboard"
 _BLOCKS = ("survey_status", "kpis", "resilience_scores", "filters")
-_ROW_KEY = {
-    "categories": "title",
-    "resilience_scores": "authority",
-}
+
+
+_TEXT = TRIM_TEXT
+COMPARISON_RULES = ComparisonRules(
+    text=_TEXT,
+    value_mode="exact_numbers",
+    mapping_access="membership",
+    rows=RowRules(
+        fields=("title",),
+        path_rules=(("categories", "title"), ("resilience_scores", "authority")),
+        key_text=_TEXT,
+        text=_TEXT,
+        nested=False,
+        string_lists="first_string",
+        require_golden_key=True,
+    ),
+)
 
 
 def load_sanity_data() -> dict:
     """Load the hosen_dashboard block from the golden file."""
-    with _GOLDEN_RECORD.open(encoding="utf-8") as handle:
-        return yaml.safe_load(handle)["hosen_dashboard"]
-
-
-def _plain(raw) -> str:
-    """Trim display text and drop Power BI bidi marks."""
-    text = "" if raw is None else str(raw)
-    for mark in _BIDI_MARKS:
-        text = text.replace(mark, "")
-    return text.strip()
-
-
-def assert_value(yaml_path: str, actual, expected) -> None:
-    """Integers parse grouped digits. Strings stay display text."""
-    if isinstance(expected, bool):
-        assert actual is expected, f"{yaml_path}: ui={actual!r} golden={expected!r}"
-        return
-    if isinstance(expected, int):
-        digits = (
-            _plain(actual)
-            .replace(",", "")
-            .replace(" ", "")
-            .replace("\u00a0", "")
-            .replace("\u202f", "")
-        )
-        match = re.search(r"-?\d+", digits)
-        parsed = int(match.group(0)) if match else actual
-        assert parsed == expected, f"{yaml_path}: ui={actual!r} golden={expected!r}"
-        return
-    if isinstance(expected, float):
-        digits = _plain(actual).replace(",", "").replace(" ", "")
-        assert float(digits) == expected, f"{yaml_path}: ui={actual!r} golden={expected!r}"
-        return
-    assert _plain(actual) == _plain(expected), (
-        f"{yaml_path}: ui={actual!r} golden={expected!r}"
-    )
-
-
-def _assert_rows(yaml_path: str, actual_rows: list, golden_rows: list) -> None:
-    """Every golden row matches. Extra UI rows are ignored."""
-    if golden_rows and not actual_rows:
-        raise AssertionError(f"{yaml_path}: ui=[] golden={golden_rows!r}")
-    if golden_rows and isinstance(golden_rows[0], str):
-        present = {_plain(item) for item in actual_rows}
-        for name in golden_rows:
-            assert _plain(name) in present, (
-                f"{yaml_path}: ui={sorted(present)!r} golden={name!r}"
-            )
-        return
-    key = "title"
-    for suffix, field in _ROW_KEY.items():
-        if yaml_path.endswith(suffix):
-            key = field
-            break
-    indexed: dict[str, dict] = {}
-    for row in actual_rows:
-        if isinstance(row, dict):
-            indexed[_plain(row.get(key, ""))] = row
-    for gold in golden_rows:
-        row_key = _plain(gold[key])
-        assert row_key in indexed, (
-            f"{yaml_path}[{key}={row_key}]: ui={sorted(indexed)!r} golden={row_key!r}"
-        )
-        actual = indexed[row_key]
-        for field, value in gold.items():
-            assert_value(
-                f"{yaml_path}[{key}={row_key}].{field}",
-                actual.get(field, ""),
-                value,
-            )
-
-
-def _assert_tree(yaml_path: str, actual, expected) -> None:
-    """Walk a golden mapping. An empty actual value fails when expected has data."""
-    if isinstance(expected, dict):
-        if expected and not actual:
-            raise AssertionError(f"{yaml_path}: ui={actual!r} golden={expected!r}")
-        for key, value in expected.items():
-            assert key in (actual or {}), (
-                f"{yaml_path}.{key}: ui='missing' golden={value!r}"
-            )
-            _assert_tree(f"{yaml_path}.{key}", actual[key], value)
-        return
-    if isinstance(expected, list):
-        _assert_rows(yaml_path, actual or [], expected)
-        return
-    assert_value(yaml_path, actual, expected)
+    return load_yaml(_GOLDEN_RECORD)["hosen_dashboard"]
 
 
 @pytest.mark.sanity
@@ -152,7 +80,12 @@ def test_hosen_screen1_matches_golden(hosen_status_dashboard):
                 skipped.append(key)
                 continue
             checked.append(key)
-            _assert_tree(path, actual.get(key), value)
+            assert_matches(
+                actual.get(key),
+                value,
+                {"screen": "screen_1_landing"},
+                rules=replace(COMPARISON_RULES, path=path),
+            )
         if expected and skipped and not checked:
             pytest.skip(
                 "Screen 1 anchors are not rendered: " + ", ".join(skipped)

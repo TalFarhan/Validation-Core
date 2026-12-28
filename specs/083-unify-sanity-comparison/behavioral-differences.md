@@ -1,6 +1,6 @@
 # Behavioral Differences: Local Helpers and the Shared Engine
 
-**Status**: Initial source analysis from planning. Implementation MUST recheck and complete this inventory after recording the baseline and before replacing any local helper.
+**Status**: Rechecked against the current source before the Hosen pilot (T006). Each later dashboard is rechecked before its migration.
 
 ## Shared Reference Behavior
 
@@ -67,6 +67,20 @@
 | Credit page | `_plain_cell` trims before removing BiDi marks and collapses doubled labels. `_fold_label` treats falsy input as empty. | Preserve operation order and doubled-label handling. |
 | Public inquiries page | `_plain` converts any falsy value to empty text and collapses some doubled labels. | Preserve input conversion and doubled-label handling. |
 | Core KPI, chart, visual, visual table, DB parity engine | Use BiDi lists and reader-specific numeric parsing. | Share character removal and common text operations; retain reader-specific parsing where behavior differs. |
+
+## Additional Differences Found During Recheck
+
+| Location | Current behavior | Required preservation |
+|---|---|---|
+| Hosen screen 1 | A list is a membership check when its first expected item is a string. A golden row without its identity field raises `KeyError`. A nonempty actual list or string is checked for dictionary-key membership. | Preserve membership selection, exceptions, and malformed-input behavior. |
+| Hosen screens 2–4 | A golden row without its identity field uses an empty identity. A nonempty actual value that is not a dictionary fails with `AssertionError`. | Preserve these differences from screen 1. |
+| Hosen screens 3–4 | Outside rows, `title` and `authority` subtrees fold Hebrew quotes. Entering rows resets folding: screen 3 folds `title` and `authority` row fields and recurses; screen 4 folds only the `authority` row field. | Preserve the reset at row boundaries. |
+| Hosen all screens | Non-dictionary actual rows are ignored. Missing row fields are compared as `""`. Falsy actual lists become empty lists. | Preserve row indexing and missing-field substitution. |
+| Authorities page | `pages/authorities_status/common.py` contains `plain`, `fold_quotes`, `_BIDI`, and `_FORMAT_CHARS`; browser scripts are in `pages/authorities_status/js/`. `_fold_header` removes quotes and replaces whitespace with underscores. | Preserve each browser character set and the header-specific processing. |
+| Status picture | `_require_card` fails when a card is missing, following feature 084. The original code skipped the missing card. | Preserve the current failure. |
+| Core chart, KPI, visual, and visual table | Falsy input becomes empty text. Chart, KPI, and visual remove BiDi marks without trimming; visual table also trims. | Preserve falsy-input handling and trimming differences. |
+| Alerts analysis and status picture pages | `_plain_cell` trims falsy-safe input and collapses doubled labels without removing BiDi marks. | Preserve this variant. |
+| Public inquiries page | Feedback comments fold Hebrew quotes and remove one trailing period. `_normalize_cell` treats nonbreaking spaces and literal `&nbsp;` specially. | Preserve comment and cell processing. |
 
 ## Verification Required Before Replacement
 

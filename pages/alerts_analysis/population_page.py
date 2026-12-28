@@ -231,8 +231,14 @@ class AlertsPopulationPage(AlertsAnalysisPage):
             if target is not None:
                 try:
                     # A short click timeout keeps a missing node from using
-                    # the page's 120s budget.
+                    # the page's 120s budget. The loop retries until the deadline.
                     target.click(force=True, timeout=2_000)
+                except PlaywrightTimeoutError:
+                    if self.page.is_closed():
+                        raise ReadError(
+                            "AlertsPopulationPage.before_report_ready_check: click failed because the page is closed"
+                        )
+                    continue
                 except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
                     if isinstance(read_error, (ReadError, LoadTimeoutError)):
                         raise
@@ -631,7 +637,31 @@ class AlertsPopulationPage(AlertsAnalysisPage):
         for selector in ("[role='tooltip']", "[class*='tooltip']"):
             node = frame.locator(selector).filter(visible=True)
             if self.retry_with_backoff(lambda _retry_step: (node.count() > 0), description='AlertsPopulationPage._tooltip_text: read for node', retry_on=(PlaywrightError,)):
-                return node.first.inner_text(timeout=500) or ""
+                def _read_tooltip(_retry_step):
+                    target = node.first
+                    timeout = max(_retry_step, 2000)
+                    if not target.is_visible():
+                        # The tooltip closed between the presence check and the text read.
+                        return ""
+                    try:
+                        return target.inner_text(timeout=timeout) or ""
+                    except PlaywrightError as exc:
+                        if "Node is not an HTMLElement" not in str(exc):
+                            if isinstance(exc, PlaywrightTimeoutError) and not target.is_visible():
+                                return ""
+                            raise
+                        # SVG tooltips do not support inner_text; read the same element's text.
+                        text = target.text_content(timeout=timeout)
+                        if text is None:
+                            raise ReadError(
+                                "AlertsPopulationPage._tooltip_text: SVG tooltip text is missing"
+                            ) from exc
+                        return text
+                return self.retry_with_backoff(
+                    _read_tooltip,
+                    description="AlertsPopulationPage._tooltip_text: read for node",
+                    retry_on=(PlaywrightError,),
+                )
         return ""
 
     def _hover_mark_values(self, container: Locator, parse) -> dict[str, int]:
@@ -652,11 +682,17 @@ class AlertsPopulationPage(AlertsAnalysisPage):
             try:
                 if not mark.is_visible():
                     continue
-                mark.hover(timeout=1000)
-            except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
-                if isinstance(read_error, (ReadError, LoadTimeoutError)):
-                    raise
-                raise ReadError(f"AlertsPopulationPage._hover_mark_values: read for container={redact_read_error(container)}, parse={redact_read_error(parse)}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
+                mark.hover(force=True, timeout=1000)
+            except PlaywrightError as read_error:
+                unavailable = isinstance(read_error, PlaywrightTimeoutError) or (
+                    "outside of the viewport" in str(read_error)
+                )
+                if self.page.is_closed() or not unavailable:
+                    raise ReadError(
+                        f"AlertsPopulationPage._hover_mark_values: read for container={redact_read_error(container)}, parse={redact_read_error(parse)}: {type(read_error).__name__}: {redact_read_error(read_error)}"
+                    ) from read_error
+                # A mark that cannot be hovered is skipped; later marks still contribute.
+                continue
             parsed = parse(self._tooltip_text())
             if parsed is None:
                 continue

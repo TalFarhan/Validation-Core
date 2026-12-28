@@ -25,6 +25,21 @@ _MEASURES = ("value", "total", "percentage")
 _ECHO = ("id", "title", "label", "chart_type", "type", "theme")
 _SKIP_WALK = {"title", "direction", "theme", "table_columns", "chart_type", "type"}
 _NUMBER = re.compile(r"-?\d[\d,.\u00a0\u202f]*\d%?|-?\d%?")
+
+
+def node_text(node, timeout: int) -> str:
+    """Read element text. SVG nodes reject inner_text and use text_content."""
+    try:
+        return node.inner_text(timeout=timeout) or ""
+    except PlaywrightError as exc:
+        if "Node is not an HTMLElement" not in str(exc):
+            raise
+        text = node.text_content(timeout=timeout)
+        if text is None:
+            raise ReadError(
+                "MarsalPage text read failed: SVG text content is missing"
+            ) from exc
+        return text
 _DATE_VALUE = re.compile(r"\d{1,2}/\d{1,2}/\d{4}")
 _BIDI = ("\u200e", "\u200f", "\u202a", "\u202b", "\u202c")
 _ROW_JS = """(root, needle) => {
@@ -245,7 +260,7 @@ class _Omit:
     """Marker: the anchor was not on screen, so the key stays out of the reading."""
 
 
-_OMIT = _Omit()
+OMIT = _Omit()
 
 
 def _plain(raw) -> str:
@@ -663,7 +678,7 @@ class MarsalPage(ReportShell):
                 nonlocal text
                 if not group.is_visible():
                     return ("continue", None)
-                text = _fold(group.inner_text(timeout=800))
+                text = _fold(node_text(group, 800))
             _read_signal_E623 = self.retry_with_backoff(_read_attempt_E623, description=f"MarsalPage._items_scope: read for node={redact_read_error(node)}", retry_on=(PlaywrightError,))
             if _read_signal_E623 is not None:
                 if _read_signal_E623[0] == 'continue':
@@ -695,7 +710,7 @@ class MarsalPage(ReportShell):
                 nonlocal text
                 if not group.is_visible():
                     return ("continue", None)
-                text = _plain(group.inner_text(timeout=800))
+                text = _plain(node_text(group, 800))
             _read_signal_E625 = self.retry_with_backoff(_read_attempt_E625, description=f"MarsalPage._needle_scope: read for needle={redact_read_error(needle)}", retry_on=(PlaywrightError,))
             if _read_signal_E625 is not None:
                 if _read_signal_E625[0] == 'continue':
@@ -727,7 +742,7 @@ class MarsalPage(ReportShell):
         for index in range(count):
             group = groups.nth(index)
             text = self.retry_with_backoff(
-                lambda _retry_step: (_plain(group.inner_text(timeout=1000))),
+                lambda _retry_step: (_plain(node_text(group, 1000))),
                 description=f"MarsalPage._paired_scope: read for title={redact_read_error(title)}",
                 retry_on=(PlaywrightError,),
             )
@@ -750,7 +765,7 @@ class MarsalPage(ReportShell):
         if scope is None:
             return None
         text = self.retry_with_backoff(
-            lambda _retry_step: (_plain(scope.inner_text(timeout=1000))),
+            lambda _retry_step: (_plain(node_text(scope, 1000))),
             description=f"MarsalPage._percent_scope: read for title={redact_read_error(title)}",
             retry_on=(PlaywrightError,),
         )
@@ -770,7 +785,7 @@ class MarsalPage(ReportShell):
         for index in range(count):
             group = parents.nth(index)
             parent_text = self.retry_with_backoff(
-                lambda _retry_step: (_plain(group.inner_text(timeout=1000))),
+                lambda _retry_step: (_plain(node_text(group, 1000))),
                 description=f"MarsalPage._percent_scope: read for title={redact_read_error(title)}",
                 retry_on=(PlaywrightError,),
             )
@@ -994,7 +1009,7 @@ class MarsalPage(ReportShell):
     def _read_button(self, node: dict):
         label = str(node.get("label") or "")
         if not label or not self._control_visible(label):
-            return _OMIT
+            return OMIT
         echoed = self._echo(node)
         echoed["label"] = node.get("label")
         return echoed
@@ -1367,7 +1382,7 @@ class MarsalPage(ReportShell):
         shown = self._matching_text(title)
         named = self._named_kpi_variant(title)
         if shown is None and named is None:
-            return _OMIT
+            return OMIT
         if named:
             kpi = self._kpi()
             return kpi.read(
@@ -1488,11 +1503,11 @@ class MarsalPage(ReportShell):
     def _read_measure_row(self, gold: dict, scope: Locator | None):
         pairs = self._identity_pairs(gold)
         if not pairs:
-            return _OMIT
+            return OMIT
         needle = str(pairs[0][1])
         text = self._row_text(needle, scope)
         if not text:
-            return _OMIT
+            return OMIT
         result = self._echo(gold)
         for key, value in pairs:
             if key in _ECHO:
@@ -1597,7 +1612,7 @@ class MarsalPage(ReportShell):
             if not isinstance(gold, dict):
                 return None
             read = self._read_measure_row(gold, container)
-            if read is _OMIT:
+            if read is OMIT:
                 return None
             measures = self._measure_keys(gold)
             if any(read.get(key) in ("", None) for key in measures):
@@ -1663,11 +1678,11 @@ class MarsalPage(ReportShell):
         ):
             if title and self._nonempty_visual(title):
                 return self._echo(node)
-            return _OMIT
+            return OMIT
         if chart_type == "metric_card" and has_value:
             value = self._kpi_value(title)
-            if value is _OMIT:
-                return _OMIT
+            if value is OMIT:
+                return OMIT
             result = self._echo(node)
             result["value"] = value
             if node.get("has_info_icon") is True:
@@ -1675,7 +1690,7 @@ class MarsalPage(ReportShell):
             return result
         if has_data:
             if title and self._visual_container(title) is None:
-                return _OMIT
+                return OMIT
             return self._read_data_visual(node)
         if has_items or has_value or "total" in node or "percentage" in node:
             return self._read_card(node)
@@ -1686,7 +1701,7 @@ class MarsalPage(ReportShell):
         title = str(node.get("title") or "")
         scope = self._paired_scope(title) if title else None
         if title and scope is None:
-            return _OMIT
+            return OMIT
         measure_keys = self._measure_keys(node)
         if title and "percentage" in measure_keys:
             scope = self._percent_scope(title, scope)
@@ -1694,7 +1709,7 @@ class MarsalPage(ReportShell):
         if measure_keys and title:
             text = ""
             text = self.retry_with_backoff(
-                lambda _retry_step: (_plain(scope.inner_text(timeout=2000)) if scope is not None else ""),
+                lambda _retry_step: (_plain(node_text(scope, 2000)) if scope is not None else ""),
                 description=f"MarsalPage._read_card: read for node={redact_read_error(node)}",
                 retry_on=(PlaywrightError,),
             )
@@ -1705,7 +1720,7 @@ class MarsalPage(ReportShell):
                     numbers = [str(paired)]
             if not numbers and measure_keys == ["value"]:
                 value = self._kpi_value(title)
-                if value is not _OMIT and value != "":
+                if value is not OMIT and value != "":
                     numbers = [str(value)]
             result.update(self._assign_measures(numbers, measure_keys))
         elif measure_keys:
@@ -1723,7 +1738,7 @@ class MarsalPage(ReportShell):
                     if pairs:
                         child_scope = self._needle_scope(str(pairs[0][1]))
                 read = self._read_measure_row(child, child_scope)
-                if read is not _OMIT:
+                if read is not OMIT:
                     children.append(read)
             result[key] = children
         if node.get("has_info_icon") is True:
@@ -1735,7 +1750,7 @@ class MarsalPage(ReportShell):
         for item in items:
             if isinstance(item, dict):
                 read = self._read_shape(item)
-                if read is _OMIT:
+                if read is OMIT:
                     continue
                 rows.append(read)
             else:
@@ -1755,7 +1770,7 @@ class MarsalPage(ReportShell):
                     for item in value
                     if isinstance(item, dict)
                     for button in [self._read_button(item)]
-                    if button is not _OMIT
+                    if button is not OMIT
                 ]
             elif key == "brand" and isinstance(value, dict):
                 read = self._read_brand(value)
@@ -1769,7 +1784,7 @@ class MarsalPage(ReportShell):
                 read = self._read_shape(value)
             else:
                 continue
-            if read is _OMIT:
+            if read is OMIT:
                 continue
             result[key] = read
         return result

@@ -1,16 +1,18 @@
 """Hosen Screen 4 checks against data/hosen/db_sanity.yaml."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
-import yaml
 
+from core.text import TRIM_QUOTED_TEXT, TRIM_TEXT
 from reports.test_run_report import validation_step
+from tests.helpers.sanity_yaml.compare import ComparisonRules, RowRules, assert_matches, has_data, is_empty, lookup
+from tests.helpers.sanity_yaml.loader import load_yaml
 
 _GOLDEN_RECORD = (
     Path(__file__).resolve().parents[3] / "data" / "hosen" / "db_sanity.yaml"
 )
-_BIDI_MARKS = ("\u200f", "\u200e", "\u202a", "\u202b", "\u202c")
 _ROOT = "hosen_dashboard.screen_4_excel_export"
 _BLOCKS = (
     ("title", "title"),
@@ -20,110 +22,26 @@ _BLOCKS = (
 )
 
 
+_TEXT = TRIM_TEXT
+_QUOTED_TEXT = TRIM_QUOTED_TEXT
+COMPARISON_RULES = ComparisonRules(
+    text=_TEXT,
+    field_text=(("title", _QUOTED_TEXT), ("authority", _QUOTED_TEXT)),
+    null_mode="empty",
+    rows=RowRules(
+        fields=("authority",),
+        key_text=_TEXT,
+        key_text_by_field=(("authority", _QUOTED_TEXT),),
+        text=_TEXT,
+        field_text=(("authority", _QUOTED_TEXT),),
+        nested=False,
+    ),
+)
+
+
 def load_sanity_data() -> dict:
     """Load the hosen_dashboard block from the golden file."""
-    with _GOLDEN_RECORD.open(encoding="utf-8") as handle:
-        return yaml.safe_load(handle)["hosen_dashboard"]
-
-
-def _plain(raw) -> str:
-    """Trim display text and drop Power BI bidi marks."""
-    text = "" if raw is None else str(raw)
-    for mark in _BIDI_MARKS:
-        text = text.replace(mark, "")
-    return text.strip()
-
-
-def _fold_quotes(text: str) -> str:
-    """Treat ASCII quotes and Hebrew gershayim as the same character."""
-    return _plain(text).replace("״", '"').replace("׳", "'")
-
-
-def _lookup(node, path: str):
-    """Walk a dotted path. Missing keys return None."""
-    current = node
-    for part in path.split("."):
-        if not isinstance(current, dict) or part not in current:
-            return None
-        current = current[part]
-    return current
-
-
-def _has_data(value) -> bool:
-    """True when the golden node is a value the reader must return."""
-    if value is None:
-        return False
-    if isinstance(value, (dict, list, str)):
-        return len(value) > 0
-    return True
-
-
-def _empty(value) -> bool:
-    """True when the reader returned nothing for a block."""
-    if value is None:
-        return True
-    if isinstance(value, (dict, list, str)):
-        return len(value) == 0
-    return False
-
-
-def assert_value(yaml_path: str, actual, expected, *, fold_quotes: bool = False) -> None:
-    """Display text matches. YAML null matches an empty cell, not 0%."""
-    if expected is None:
-        assert _plain(actual) == "", f"{yaml_path}: ui={actual!r} golden=null"
-        return
-    left = _plain(actual)
-    right = _plain(expected)
-    if fold_quotes:
-        left = _fold_quotes(left)
-        right = _fold_quotes(right)
-    assert left == right, f"{yaml_path}: ui={actual!r} golden={expected!r}"
-
-
-def _assert_rows(yaml_path: str, actual_rows: list, golden_rows: list) -> None:
-    """Every golden authority matches. Extra UI rows are ignored."""
-    if golden_rows and not actual_rows:
-        raise AssertionError(f"{yaml_path}: ui=[] golden={golden_rows!r}")
-    indexed: dict[str, dict] = {}
-    for row in actual_rows:
-        if isinstance(row, dict):
-            indexed[_fold_quotes(row.get("authority", ""))] = row
-    for gold in golden_rows:
-        row_key = _plain(gold.get("authority", ""))
-        lookup = _fold_quotes(row_key)
-        assert lookup in indexed, (
-            f"{yaml_path}[authority={row_key}]: ui={sorted(indexed)!r} golden={row_key!r}"
-        )
-        actual = indexed[lookup]
-        for field, value in gold.items():
-            assert_value(
-                f"{yaml_path}[authority={row_key}].{field}",
-                actual.get(field, ""),
-                value,
-                fold_quotes=field == "authority",
-            )
-
-
-def _assert_tree(yaml_path: str, actual, expected, *, fold_quotes: bool = False) -> None:
-    """Walk a golden mapping. An empty actual value fails when expected has data."""
-    if isinstance(expected, dict):
-        if expected and not actual:
-            raise AssertionError(f"{yaml_path}: ui={actual!r} golden={expected!r}")
-        for key, value in expected.items():
-            assert isinstance(actual, dict) and key in actual, (
-                f"{yaml_path}.{key}: ui='missing' golden={value!r}"
-            )
-            _assert_tree(
-                f"{yaml_path}.{key}",
-                actual[key],
-                value,
-                fold_quotes=fold_quotes or key in ("title", "authority"),
-            )
-        return
-    if isinstance(expected, list):
-        _assert_rows(yaml_path, actual or [], expected)
-        return
-    assert_value(yaml_path, actual, expected, fold_quotes=fold_quotes)
+    return load_yaml(_GOLDEN_RECORD)["hosen_dashboard"]
 
 
 @pytest.mark.sanity
@@ -162,15 +80,24 @@ def test_hosen_screen4_matches_golden(hosen_status_dashboard):
         skipped: list[str] = []
         checked: list[str] = []
         for path, section in _BLOCKS:
-            golden = _lookup(expected, path)
-            reading = _lookup(actual, path)
+            golden = lookup(expected, path)
+            reading = lookup(actual, path)
             yaml_path = f"{_ROOT}.{path}"
             if not page.screen_4_section_visible(section):
                 skipped.append(section)
                 continue
             checked.append(section)
-            if _has_data(golden) and _empty(reading):
+            if has_data(golden) and is_empty(reading):
                 raise AssertionError(f"{yaml_path}: ui={reading!r} golden={golden!r}")
-            _assert_tree(yaml_path, reading, golden, fold_quotes=(path == "title"))
+            assert_matches(
+                reading,
+                golden,
+                {"screen": "screen_4_excel_export"},
+                rules=replace(
+                    COMPARISON_RULES,
+                    path=yaml_path,
+                    text=_QUOTED_TEXT if path == "title" else _TEXT,
+                ),
+            )
         if expected and skipped and not checked:
             pytest.skip("Screen 4 anchors are not rendered: " + ", ".join(skipped))

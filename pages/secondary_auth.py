@@ -67,13 +67,13 @@ def _env_password() -> str | None:
     return value.strip() if value and value.strip() else None
 
 
-def _retry_owner(target, retry_page: BasePage | None = None) -> BasePage:
+def retry_owner(target, retry_page: BasePage | None = None) -> BasePage:
     if retry_page is not None:
         return retry_page
     return BasePage(getattr(target, "page", target))
 
 
-def _visible(locator, timeout_ms: int, *, retry_page: BasePage | None = None) -> bool:
+def visible(locator, timeout_ms: int, *, retry_page: BasePage | None = None) -> bool:
     """Wait until the locator is visible. ``is_visible(timeout=)`` does not wait."""
     owner = None
 
@@ -92,7 +92,7 @@ def _visible(locator, timeout_ms: int, *, retry_page: BasePage | None = None) ->
                 ) from exc
             return False
 
-    owner = _retry_owner(locator, retry_page)
+    owner = retry_owner(locator, retry_page)
     return owner.retry_with_backoff(
         probe,
         description="secondary_auth._visible: read for secondary-auth screen",
@@ -105,7 +105,7 @@ def _shown_now(root, *, retry_page: BasePage | None = None) -> bool:
         root.get_by_text(_ARCGIS_MARKER),
         root.get_by_role("dialog", name=re.compile(r"התחבר|ArcGIS", re.IGNORECASE)),
     )
-    owner = _retry_owner(root, retry_page)
+    owner = retry_owner(root, retry_page)
     for locator in probes:
         try:
             if owner.retry_with_backoff(
@@ -124,7 +124,7 @@ def _shown_now(root, *, retry_page: BasePage | None = None) -> bool:
 
 
 def _frame_detached(frame, page: Page, *, retry_page: BasePage | None = None) -> bool:
-    owner = _retry_owner(page, retry_page)
+    owner = retry_owner(page, retry_page)
     # Optional UI: detached frames are skipped because they cannot contain an active dialog.
     return owner.retry_with_backoff(
         lambda _step: frame.is_detached(),
@@ -135,7 +135,7 @@ def _frame_detached(frame, page: Page, *, retry_page: BasePage | None = None) ->
 
 def _arcgis_root_now(page: Page, *, retry_page: BasePage | None = None):
     """Frame that currently shows the ArcGIS confirm dialog, including nested iframes."""
-    owner = _retry_owner(page, retry_page)
+    owner = retry_owner(page, retry_page)
     for frame in page.frames:
         if _frame_detached(frame, page, retry_page=owner):
             # Optional UI: navigation can remove a frame while searching for the
@@ -151,9 +151,9 @@ def _manual_ok() -> bool:
     return settings.MANUAL_LOGIN and not settings.HEADLESS
 
 
-def _agamim_auth_tab(context, fallback: Page, *, retry_page: BasePage | None = None) -> Page:
+def agamim_auth_tab(context, fallback: Page, *, retry_page: BasePage | None = None) -> Page:
     """Return the most recently opened ArcGIS/agamim/Microsoft sign-in tab."""
-    owner = _retry_owner(fallback, retry_page)
+    owner = retry_owner(fallback, retry_page)
     for candidate in reversed(context.pages):
         def probe(_step):
             if candidate.is_closed() or candidate is fallback:
@@ -172,9 +172,9 @@ def _agamim_auth_tab(context, fallback: Page, *, retry_page: BasePage | None = N
     return fallback
 
 
-def _arcgis_root(page: Page, timeout_ms: int = _PROBE_MS, *, retry_page: BasePage | None = None):
+def arcgis_root(page: Page, timeout_ms: int = _PROBE_MS, *, retry_page: BasePage | None = None):
     """Poll every frame until the ArcGIS dialog is up, or the probe window ends."""
-    owner = _retry_owner(page, retry_page)
+    owner = retry_owner(page, retry_page)
     deadline = time.monotonic() + max(timeout_ms, 0) / 1000
     while True:
         root = _arcgis_root_now(page, retry_page=owner)
@@ -194,7 +194,7 @@ def arcgis_prompt_visible(page: Page, *, retry_page: BasePage | None = None) -> 
 def arcgis_gate_visible(page: Page, *, retry_page: BasePage | None = None) -> bool:
     """True when the 'sign in to ArcGIS Online' dialog is up. Does not click it."""
     phrase = re.compile(r"היכנס אל ArcGIS", re.IGNORECASE)
-    owner = _retry_owner(page, retry_page)
+    owner = retry_owner(page, retry_page)
     for frame in page.frames:
         if _frame_detached(frame, page, retry_page=owner):
             continue
@@ -221,14 +221,14 @@ def bypass_secondary_auth(page: Page, *, retry_page: BasePage | None = None) -> 
     sign-in prompt is present. The confirm dialog is often inside the report
     iframe, so the page-level text search is not enough.
     """
-    owner = _retry_owner(page, retry_page)
+    owner = retry_owner(page, retry_page)
     context = page.context
-    root = _arcgis_root(page, retry_page=owner)
+    root = arcgis_root(page, retry_page=owner)
     if root is None:
         return
 
-    new_tab = _confirm_arcgis_dialog(page, root, retry_page=owner)
-    auth_tab = new_tab if new_tab is not None else _agamim_auth_tab(context, page, retry_page=owner)
+    new_tab = confirm_arcgis_dialog(page, root, retry_page=owner)
+    auth_tab = new_tab if new_tab is not None else agamim_auth_tab(context, page, retry_page=owner)
     # No extra tab: the next ArcGIS step is still inside the report iframe.
     work = root if auth_tab is page else auth_tab
     try:
@@ -241,11 +241,11 @@ def bypass_secondary_auth(page: Page, *, retry_page: BasePage | None = None) -> 
             f"{type(exc).__name__}: {redact_read_error(exc)}"
         ) from exc
 
-    _choose_account_type(work, retry_page=owner)
-    _choose_account(work, retry_page=owner)
-    _enter_password(work, page, retry_page=owner)
-    _choose_sms_verification(work, retry_page=owner)
-    _complete_otp(work, page, retry_page=owner)
+    choose_account_type(work, retry_page=owner)
+    choose_account(work, retry_page=owner)
+    enter_password(work, page, retry_page=owner)
+    choose_sms_verification(work, retry_page=owner)
+    complete_otp(work, page, retry_page=owner)
 
     ensure_single_tab(context, page)
     try:
@@ -257,7 +257,7 @@ def bypass_secondary_auth(page: Page, *, retry_page: BasePage | None = None) -> 
         )
 
 
-def _confirm_arcgis_dialog(page: Page, root, *, retry_page: BasePage | None = None) -> Page | None:
+def confirm_arcgis_dialog(page: Page, root, *, retry_page: BasePage | None = None) -> Page | None:
     """Click OK on the 'Sign in to ArcGIS Online' dialog; return the new tab."""
     dialog = root.get_by_role("dialog", name=re.compile(r"התחבר|ArcGIS", re.IGNORECASE))
     confirm = (
@@ -266,7 +266,7 @@ def _confirm_arcgis_dialog(page: Page, root, *, retry_page: BasePage | None = No
         .or_(root.get_by_role("link", name=_CONFIRM_TEXT))
         .first
     )
-    if not _visible(confirm, _STEP_MS, retry_page=retry_page):
+    if not visible(confirm, _STEP_MS, retry_page=retry_page):
         return None
 
     print("\n[secondary-auth] דיאלוג ArcGIS זוהה — לוחצים 'אישור'...\n")
@@ -292,7 +292,7 @@ def _confirm_arcgis_dialog(page: Page, root, *, retry_page: BasePage | None = No
             "secondary_auth._confirm_arcgis_dialog: confirm failed for ArcGIS dialog: "
             f"{type(exc).__name__}: {redact_read_error(exc)}"
         ) from exc
-    owner = _retry_owner(new_tab, retry_page)
+    owner = retry_owner(new_tab, retry_page)
     owner.retry_with_backoff(
         lambda _step: new_tab.wait_for_load_state("domcontentloaded", timeout=30000),
         description="secondary_auth._confirm_arcgis_dialog: wait for authentication tab",
@@ -302,9 +302,9 @@ def _confirm_arcgis_dialog(page: Page, root, *, retry_page: BasePage | None = No
     return new_tab
 
 
-def _choose_account_type(page: Page, *, retry_page: BasePage | None = None) -> None:
+def choose_account_type(page: Page, *, retry_page: BasePage | None = None) -> None:
     """On 'בחר סוג חשבון', choose the '@agamimp.net' account type."""
-    if not _visible(page.get_by_text(_AGAMIM_SIGNIN_MARKER), _STEP_MS, retry_page=retry_page):
+    if not visible(page.get_by_text(_AGAMIM_SIGNIN_MARKER), _STEP_MS, retry_page=retry_page):
         return
     option = (
         page.get_by_role("button", name=re.compile(re.escape(ACCOUNT_TYPE_LABEL)))
@@ -312,16 +312,16 @@ def _choose_account_type(page: Page, *, retry_page: BasePage | None = None) -> N
         .or_(page.get_by_text(re.compile(re.escape(ACCOUNT_TYPE_LABEL))))
         .first
     )
-    if _visible(option, _STEP_MS, retry_page=retry_page):
+    if visible(option, _STEP_MS, retry_page=retry_page):
         print(f"\n[secondary-auth] בוחרים סוג חשבון: '{ACCOUNT_TYPE_LABEL}'...\n")
         option.click()
 
 
-def _choose_account(page: Page, *, retry_page: BasePage | None = None) -> None:
+def choose_account(page: Page, *, retry_page: BasePage | None = None) -> None:
     """Pick the saved account tile, or type the email into the account field."""
     email = _env_email()
     tile = page.get_by_text(re.compile(re.escape(email), re.IGNORECASE)).first
-    if _visible(tile, _STEP_MS, retry_page=retry_page):
+    if visible(tile, _STEP_MS, retry_page=retry_page):
         print(f"\n[secondary-auth] בוחרים חשבון: {email}\n")
         tile.click()
         return
@@ -332,7 +332,7 @@ def _choose_account(page: Page, *, retry_page: BasePage | None = None) -> None:
         .or_(page.locator("input[name='loginfmt']"))
         .first
     )
-    if _visible(email_input, _STEP_MS, retry_page=retry_page):
+    if visible(email_input, _STEP_MS, retry_page=retry_page):
         print(f"\n[secondary-auth] מקלידים חשבון: {email}\n")
         email_input.fill(email)
         _click_next(page, retry_page=retry_page)
@@ -350,14 +350,14 @@ def _pause_for_user(ui, portal_page: Page) -> None:
         ) from None
 
 
-def _enter_password(page, portal_page: Page, *, retry_page: BasePage | None = None) -> None:
+def enter_password(page, portal_page: Page, *, retry_page: BasePage | None = None) -> None:
     """Fill the password from env when available, else pause for manual entry."""
     password_input = (
         page.locator("input[type='password']")
         .or_(page.get_by_role("textbox", name=re.compile(r"password|סיסמ", re.IGNORECASE)))
         .first
     )
-    if not _visible(password_input, _STEP_MS, retry_page=retry_page):
+    if not visible(password_input, _STEP_MS, retry_page=retry_page):
         return
 
     password = _env_password()
@@ -389,7 +389,7 @@ def _enter_password(page, portal_page: Page, *, retry_page: BasePage | None = No
     )
 
 
-def _choose_sms_verification(page: Page, *, retry_page: BasePage | None = None) -> None:
+def choose_sms_verification(page: Page, *, retry_page: BasePage | None = None) -> None:
     """Click 'אין לי אפשרות להתחבר', then 'שלח הודעת טקסט...' (SMS OTP)."""
     cant = (
         page.get_by_role("button", name=_CANT_SIGNIN_TEXT)
@@ -397,7 +397,7 @@ def _choose_sms_verification(page: Page, *, retry_page: BasePage | None = None) 
         .or_(page.get_by_text(_CANT_SIGNIN_TEXT))
         .first
     )
-    if _visible(cant, _STEP_MS, retry_page=retry_page):
+    if visible(cant, _STEP_MS, retry_page=retry_page):
         print("\n[secondary-auth] לוחצים 'אין לי אפשרות להתחבר'...\n")
         cant.click()
 
@@ -407,12 +407,12 @@ def _choose_sms_verification(page: Page, *, retry_page: BasePage | None = None) 
         .or_(page.get_by_text(_SEND_SMS_TEXT))
         .first
     )
-    if _visible(send_sms, _STEP_MS, retry_page=retry_page):
+    if visible(send_sms, _STEP_MS, retry_page=retry_page):
         print("\n[secondary-auth] לוחצים 'שלח הודעת טקסט' לקבלת קוד חד-פעמי...\n")
         send_sms.click()
 
 
-def _complete_otp(auth_tab: Page, main_page: Page, *, retry_page: BasePage | None = None) -> None:
+def complete_otp(auth_tab: Page, main_page: Page, *, retry_page: BasePage | None = None) -> None:
     """Wait for the SMS code to be entered manually and the auth tab to close."""
     otp_input = (
         auth_tab.locator("input[type='tel']")
@@ -420,7 +420,7 @@ def _complete_otp(auth_tab: Page, main_page: Page, *, retry_page: BasePage | Non
         .or_(auth_tab.locator("input[name*='otc' i]"))
         .first
     )
-    if not _visible(otp_input, _STEP_MS, retry_page=retry_page):
+    if not visible(otp_input, _STEP_MS, retry_page=retry_page):
         return
 
     if _manual_ok():
@@ -443,7 +443,7 @@ def _wait_for_auth_tab_to_close(auth_tab: Page, main_page: Page, timeout_ms: int
     """Block until the ArcGIS auth tab closes (login done) or a timeout hits."""
     if auth_tab is main_page:
         return
-    owner = _retry_owner(main_page, retry_page)
+    owner = retry_owner(main_page, retry_page)
     deadline = time.monotonic() + timeout_ms / 1000
     while time.monotonic() < deadline:
         if owner.retry_with_backoff(
@@ -461,5 +461,5 @@ def _click_next(page: Page, *, retry_page: BasePage | None = None) -> None:
         .or_(page.locator("input[type='submit']"))
         .first
     )
-    if _visible(nxt, _STEP_MS, retry_page=retry_page):
+    if visible(nxt, _STEP_MS, retry_page=retry_page):
         nxt.click()

@@ -791,8 +791,8 @@ Expected Result: The test completes without contradiction.
 
 
 def _script_map(monkeypatch, number, marks):
-    monkeypatch.setattr(engine, "_map_container", lambda frame, name, scope: object())
-    monkeypatch.setattr(engine, "_map_number", lambda container: number)
+    monkeypatch.setattr(engine, "map_container", lambda frame, name, scope: object())
+    monkeypatch.setattr(engine, "map_number", lambda container: number)
     monkeypatch.setattr(engine, "count_data_marks", lambda container: marks)
 
 

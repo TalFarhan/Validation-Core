@@ -1380,7 +1380,7 @@ def test_marsal_kpi_reading(scenario, expected):
     obj._title_node = lambda title: KpiNode("Metric 6") if scenario == "group" else None
     result = obj._kpi_value("Metric")
     if scenario == "omitted":
-        assert result is marsal._OMIT
+        assert result is marsal.OMIT
     else:
         assert result == expected
         assert type(result) is type(expected)
@@ -1466,13 +1466,13 @@ def test_rescue_snapshot_kpi_reading(visuals, expected):
 
     Expected Result: The card's own line takes priority over SVG text, including zero.
     """
-    from pages.rescue_capabilities.page import _card_value
+    from pages.rescue_capabilities.page import card_value
 
     snap = {
         "runs": [{"tag": "H3", "text": "Total", "x": 1, "y": 1, "w": 10, "h": 10}],
         "visuals": visuals,
     }
-    assert _card_value(snap, "Total") == expected
+    assert card_value(snap, "Total") == expected
 
 
 def test_required_kpi_read_failure():
@@ -1529,8 +1529,8 @@ def test_secondary_authentication_dispatch(monkeypatch, module, cls, gated, fail
             raise ReadError("authentication failed")
         return retry_page
 
-    monkeypatch.setattr(auth, "_retry_owner", owner)
-    monkeypatch.setattr(auth, "_arcgis_root", lambda page, retry_page=None: None)
+    monkeypatch.setattr(auth, "retry_owner", owner)
+    monkeypatch.setattr(auth, "arcgis_root", lambda page, retry_page=None: None)
     if failure and gated:
         with pytest.raises(ReadError, match="authentication failed"):
             obj._bypass_secondary_auth()

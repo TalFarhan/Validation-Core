@@ -166,7 +166,7 @@ def get_chart_breakdown(
     method = getattr(db_client, method_name)
     return method(**filters)
 
-def _top_segments(breakdown: dict[str, int], sample_size: int) -> list[tuple[str, int]]:
+def top_segments(breakdown: dict[str, int], sample_size: int) -> list[tuple[str, int]]:
     ranked = sorted(breakdown.items(), key=lambda item: item[1], reverse=True)
     return ranked[:sample_size]
 
@@ -212,6 +212,14 @@ def assert_chart_tooltip_segment_matches_db(
     entries: dict[str, int] = {}
     try:
         entries = dashboard.parse_tooltip_entries()
+    except (ReadError, LoadTimeoutError) as read_error:
+        if not isinstance(read_error, LoadTimeoutError) or read_error.description != "chart tooltip":
+            raise
+        # The tooltip closed; the text captured while hovering is still checked.
+    except AssertionError:
+        if dashboard.page.is_closed() or dashboard.tooltip().is_visible():
+            raise
+        # The tooltip closed; the text captured while hovering is still checked.
     except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
         if isinstance(read_error, (ReadError, LoadTimeoutError)):
             raise
@@ -251,7 +259,7 @@ def assert_chart_tooltips_match_db_sample(
 
     Hover hit-testing in Power BI is flaky on some bars. ``LoadTimeoutError`` on
     a segment is treated as "unhoverable" — try the next candidate. Real value
-    mismatches still fail. If every candidate times out on hover → skip.
+    mismatches still fail. If every candidate times out on hover → fail.
     """
     breakdown = get_chart_breakdown(db_client, chart_key, **db_filters)
     if not breakdown:
@@ -259,7 +267,7 @@ def assert_chart_tooltips_match_db_sample(
 
     section = dashboard.chart_section(chart_key)
     visible_ranked: list[tuple[str, int]] = []
-    for label, count in _top_segments(breakdown, len(breakdown)):
+    for label, count in top_segments(breakdown, len(breakdown)):
         # SVG <title> counts as present even when Playwright marks it hidden.
         has_title = False
         titles = section.locator("svg title")
@@ -324,7 +332,11 @@ def assert_chart_tooltips_match_db_sample(
                     dashboard.dismiss_tooltip()
                 except (PlaywrightError, AssertionError) as cleanup_error:
                     handle_cleanup_error(cleanup_error, f"dashboard_validation: cleanup for chart {chart_key!r}")
-                raise
+                if not exc.description.startswith("chart tooltip for segment"):
+                    raise
+                # Hover hit-test flake — retry, then try another segment.
+                last_error = exc
+                time.sleep(0.3)
             except AssertionError:
                 # Real tooltip value mismatch vs DB — fail immediately.
                 dashboard.dismiss_tooltip()
@@ -353,9 +365,9 @@ def assert_chart_tooltips_match_db_sample(
                 f"hover timeouts skipped={hover_timeouts}"
             )
         return
-    pytest.skip(
-        f"Chart '{chart_key}': could not hover any sample segment for tooltip "
-        f"(Power BI hit-test flake). timed_out={hover_timeouts}, "
+    raise ReadError(
+        f"Chart '{chart_key}': could not hover any sample segment for tooltip. "
+        f"timed_out={hover_timeouts}, "
         f"matched={matched}/{min_required}, filters={db_filters}"
     )
 
@@ -414,6 +426,11 @@ def assert_withdrawal_tooltips_match_db_via_scan(
         time.sleep(0.25)
         try:
             tip = dashboard.get_tooltip_text()
+        except LoadTimeoutError as exc:
+            if exc.description != "chart tooltip":
+                raise
+            # This scan position opened no tooltip; the final assertion still requires matches.
+            continue
         except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
             if isinstance(read_error, (ReadError, LoadTimeoutError)):
                 raise
@@ -440,7 +457,7 @@ def assert_withdrawal_tooltips_match_db_via_scan(
         report.log_assertion(
             label="Withdrawal tooltip scan vs DB",
             ui_value=found,
-            db_value=dict(_top_segments(breakdown, sample_size)),
+            db_value=dict(top_segments(breakdown, sample_size)),
             passed=len(found) >= min(sample_size, len(breakdown)),
             filters=db_filters,
         )
@@ -448,7 +465,7 @@ def assert_withdrawal_tooltips_match_db_via_scan(
     needed = min(sample_size, len(breakdown))
     assert len(found) >= needed, (
         f"Withdrawal hover scan matched {len(found)}/{needed} TransferReason "
-        f"segments. found={found}, DB={dict(_top_segments(breakdown, 5))}"
+        f"segments. found={found}, DB={dict(top_segments(breakdown, 5))}"
     )
 
 def labels_cover_segments(
@@ -486,7 +503,7 @@ def assert_chart_labels_match_db_sample(
 
     dashboard.assert_chart_visible(chart_key)
     ui_labels = list(dashboard.read_chart_segments(chart_key))
-    sample = {label: count for label, count in _top_segments(breakdown, sample_size)}
+    sample = {label: count for label, count in top_segments(breakdown, sample_size)}
     matched, missing = labels_cover_segments(ui_labels, sample)
 
     report = get_current_report()
@@ -530,7 +547,7 @@ def assert_unit_drilldown_matches_db(
         )
 
     ui_labels = list(dashboard.read_chart_segments("unit"))
-    ranked = _top_segments(breakdown, sample_size)
+    ranked = top_segments(breakdown, sample_size)
     sample = {label: count for label, count in ranked}
     matched, missing = labels_cover_segments(ui_labels, sample)
 

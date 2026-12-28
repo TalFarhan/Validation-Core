@@ -198,7 +198,7 @@ def _status_text(raw) -> str:
     return _WHITESPACE.sub(" ", text).strip()
 
 
-def _map_container(frame, name: str, scope: str | None):
+def map_container(frame, name: str, scope: str | None):
     """Visual container for an opaque map title. Not a report-specific id."""
     host = scope_host(frame, scope)
     pattern = re.compile(re.escape(name))
@@ -223,7 +223,7 @@ def _map_container(frame, name: str, scope: str | None):
     return title_node
 
 
-def _map_number(container):
+def map_number(container):
     """First numeric token on the map, including 0. None when no number is shown."""
     raw = resolve_retry_page(getattr(container, "page", None)).retry_with_backoff(
         lambda _step: container.text_content(timeout=1000) or "",
@@ -247,8 +247,8 @@ def _map_number(container):
 
 def _read_map_state(frame, name: str, scope: str | None) -> str:
     """Presence of a map: a rendered 0 is value; blank with no marks is empty."""
-    container = _map_container(frame, name, scope)
-    number = _map_number(container)
+    container = map_container(frame, name, scope)
+    number = map_number(container)
     numbers = [None] if number is None else [number]
     return classify_presence(numbers, count_data_marks(container))
 

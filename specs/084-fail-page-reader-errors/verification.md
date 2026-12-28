@@ -2101,3 +2101,133 @@ The full live regression run remains pending.
 - Latest offline run: 289 passed, 3 pre-existing failures (`result/084-final-offline.xml`).
 - Final fleet smoke after the shared visual-table fix: 11 passed (`result/084-final-fleet-smoke.xml`, `result/runs/20261227_085049/`).
 
+## Combined live verification
+
+All suites ran sequentially on branch `087-improve-project-navigation` after features 083–086 were combined. The delivery steps had already been implemented together, so this combined verification covers each step's suites.
+
+| Suite | Result | Evidence |
+| --- | --- | --- |
+| Unit and sanity YAML helpers | 555 passed, 3 failed | `result/stage4/unit-final.xml`, `result/runs/20261228_120031/` |
+| Hosen status | 5 passed | `result/stage4/hosen.xml` (`result/runs/20261227_140933/`) for screens 1–3; `result/stage4/hosen-remaining.xml` (`result/runs/20261227_203910/`) for screen 4 and UI |
+| Authorities status | 7 passed, 1 failed | `result/stage4/authorities.xml`, `result/runs/20261227_204852/` |
+| Rescue capabilities sanity | 6 passed | `result/stage4/rescue-sanity-rerun.xml`, `result/runs/20261228_075647/` |
+| Rescue capabilities UI | 1 passed | `result/stage4/rescue-ui.xml`, `result/runs/20261227_211706/` |
+| Credit consumption | 7 passed | `result/stage4/credit-rerun2.xml`, `result/runs/20261228_100520/` |
+| Marsal | 2 passed | `result/stage4/marsal-rerun.xml`, `result/runs/20261228_080700/` |
+| Portal navigation | 2 passed | `result/stage4/portal-rerun2.xml`, `result/runs/20261228_085921/` |
+| Public inquiries | 11 passed | `result/stage4/public-inquiries.xml`, `result/runs/20261227_213650/` |
+| Secondary-auth dashboards and power outages | 1 passed, 4 errors | `result/stage4/secondary-auth-rerun.xml`, `result/runs/20261228_083617/` |
+| Status picture | 3 passed, 1 failed | `result/stage4/status-picture-rerun.xml`, `result/runs/20261228_085218/` |
+| Alerts analysis sanity | 14 passed | `result/stage4/alerts-sanity-rerun4.xml`, `result/runs/20261228_094552/` |
+| Alerts analysis UI | 6 passed, 1 failed, 1 skipped | `result/stage4/alerts-ui-rerun.xml`, `result/runs/20261228_100131/` |
+| Fleet UI | 11 passed | `result/stage4/fleet-ui-rerun.xml`, `result/runs/20261228_082658/` |
+| Fleet sanity | 10 passed | `result/stage4/fleet-sanity-rerun.xml`, `result/runs/20261228_083116/` |
+| End-to-end | 82 passed, 6 failed, 3 skipped | `result/stage4/e2e-rerun2.xml`, `result/runs/20261228_105658/` |
+| End-to-end tooltip rerun | 13 passed, 1 failed | `result/stage4/e2e-tooltips-rerun.xml`, `result/runs/20261228_114928/` |
+
+The combined result contains 743 tests: 726 passed, 9 failed, 4 errors, and 4 skipped. Every collected test has a result (737 in the main collection and 6 in the separate rescue sanity suite). The per-test source of each result is in `result/stage4/final-results.json`.
+
+Alerts sanity and UI ran in separate sessions. Running them in one session leaves the district chart on the יישוב hierarchy level from the sanity tests, so the UI tests cannot find התרעות לפי מחוז. The same reuse behavior exists in the original code. The first end-to-end run (`result/stage4/e2e.xml`) was invalidated by an overnight DNS outage and is superseded.
+
+The aggregate JUnit file is `result/084-final.xml`. `baseline.json` remains incomplete because the pre-change code is no longer the working tree; `specs/083-unify-sanity-comparison/baseline.json` and the original snapshot `result/083-original/` were used where this baseline has no result.
+
+### Changes from the baseline
+
+252 existing tests have the same result. 401 tests added after the baseline all passed.
+
+| Test identifier | Baseline result | Current result | Explanation | Resolution |
+| --- | --- | --- | --- | --- |
+| `tests/e2e/test_chart_drilldown.py::test_tooltip_expand_shows_sub_unit_children` | skipped | failed | An ineffective tooltip drilldown click is no longer skipped. | Left failing; exposed by 084. |
+| `tests/e2e/test_table_validation.py::test_filtered_tab_count_matches_db` | failed | passed | Previously unsuccessful test now passes. | None needed. |
+| `tests/e2e/test_table_validation.py::test_tab_table_row_count_matches_kpi[allocated]` | skipped | passed | Previously unsuccessful test now passes. | None needed. |
+| `tests/e2e/test_table_validation.py::test_tab_table_row_count_matches_kpi[withdrawn]` | skipped | passed | Previously unsuccessful test now passes. | None needed. |
+| `tests/e2e/test_table_validation.py::test_vehicle_search_matches_db` | failed | passed | Previously unsuccessful test now passes. | None needed. |
+| `tests/sanity/alerts_analysis_dashboard/test_data_validation.py::test_alerted_population_by_settlement_matches_db` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/alerts_analysis_dashboard/test_data_validation.py::test_alerts_by_date_matches_db` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/alerts_analysis_dashboard/test_data_validation.py::test_alerts_by_hour_daily_avg_matches_db` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/alerts_analysis_dashboard/test_data_validation.py::test_alerts_by_hour_sum_matches_db` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/alerts_analysis_dashboard/test_data_validation.py::test_filtered_population_matches_db` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/alerts_analysis_dashboard/test_data_validation.py::test_global_metrics_match_db` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/alerts_analysis_dashboard/test_data_validation.py::test_hierarchy_mahoz_daily_avg_matches_db` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/alerts_analysis_dashboard/test_data_validation.py::test_hierarchy_mahoz_sum_matches_db` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/alerts_analysis_dashboard/test_data_validation.py::test_hierarchy_nafa_daily_avg_matches_db` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/alerts_analysis_dashboard/test_data_validation.py::test_hierarchy_nafa_matches_db` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/alerts_analysis_dashboard/test_data_validation.py::test_hierarchy_rashut_daily_avg_matches_db` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/alerts_analysis_dashboard/test_data_validation.py::test_hierarchy_rashut_matches_db` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/alerts_analysis_dashboard/test_data_validation.py::test_hierarchy_yeshuv_daily_avg_matches_db` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/alerts_analysis_dashboard/test_data_validation.py::test_hierarchy_yeshuv_matches_db` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/authorities_status_dashboard/test_screen1_sanity.py::test_authorities_screen1_matches_golden` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/authorities_status_dashboard/test_screen2_sanity.py::test_authorities_screen2_matches_golden` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/authorities_status_dashboard/test_screen3_sanity.py::test_authorities_screen3_matches_golden` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/authorities_status_dashboard/test_screen4_sanity.py::test_authorities_screen4_matches_golden` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/authorities_status_dashboard/test_screen5_sanity.py::test_authorities_screen5_matches_golden` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/authorities_status_dashboard/test_screen6_sanity.py::test_authorities_screen6_matches_golden` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/authorities_status_dashboard/test_screen7_sanity.py::test_authorities_screen7_matches_golden` | error | failed | Same 4,700 vs 4770 data mismatch as the original code. | Pre-existing; left failing. |
+| `tests/sanity/credit_consumption_dashboard/test_data_validation.py::test_daily_alerts_match_golden` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/credit_consumption_dashboard/test_data_validation.py::test_daily_trends_match_golden` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/credit_consumption_dashboard/test_data_validation.py::test_expenses_by_authority_match_golden` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/credit_consumption_dashboard/test_data_validation.py::test_export_page_opens` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/credit_consumption_dashboard/test_data_validation.py::test_export_table_match_golden` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/credit_consumption_dashboard/test_data_validation.py::test_kpi_metrics_match_golden` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/fleet_dashboard/test_db_sanity.py::test_ui_category_actuals_match_golden` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/fleet_dashboard/test_db_sanity.py::test_ui_credit_reasons_match_golden` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/fleet_dashboard/test_db_sanity.py::test_ui_credited_ledger_rows` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/fleet_dashboard/test_db_sanity.py::test_ui_pull_source_matches_golden` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/fleet_dashboard/test_db_sanity.py::test_ui_summary_kpis_match_golden` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/fleet_dashboard/test_db_sanity.py::test_ui_unit_breakdown_matches_golden` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/hosen_status_dashboard/test_screen1_sanity.py::test_hosen_screen1_matches_golden` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/hosen_status_dashboard/test_screen2_sanity.py::test_hosen_screen2_matches_golden` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/hosen_status_dashboard/test_screen3_sanity.py::test_hosen_screen3_matches_golden` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/hosen_status_dashboard/test_screen4_sanity.py::test_hosen_screen4_matches_golden` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/marsal_dashboard/test_dashboard_sanity.py::test_marsal_dashboard_matches_golden` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/public_inquiries_dashboard/test_data_validation.py::test_hasbara_screen1_charts_match_golden` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/public_inquiries_dashboard/test_data_validation.py::test_hasbara_screen1_filters_match_golden` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/public_inquiries_dashboard/test_data_validation.py::test_hasbara_screen1_kpi_match_golden` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/public_inquiries_dashboard/test_data_validation.py::test_hasbara_screen2_filters_match_golden` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/public_inquiries_dashboard/test_data_validation.py::test_hasbara_screen2_investigation_rows_match_golden` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/public_inquiries_dashboard/test_data_validation.py::test_hasbara_screen3_distributions_match_golden` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/public_inquiries_dashboard/test_data_validation.py::test_hasbara_screen3_filters_match_golden` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/public_inquiries_dashboard/test_data_validation.py::test_hasbara_screen3_surveys_match_golden` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/public_inquiries_dashboard/test_data_validation.py::test_hasbara_screen4_feedback_rows_match_golden` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/public_inquiries_dashboard/test_data_validation.py::test_hasbara_screen4_filters_match_golden` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/rescue_capabilities_dashboard/test_screen_sanity.py::test_rescue_screen_matches_golden[screen_1_national_status-graph_1_2026]` | not run | passed | No baseline result; 083 baseline: failed. | None needed. |
+| `tests/sanity/rescue_capabilities_dashboard/test_screen_sanity.py::test_rescue_screen_matches_golden[screen_1_national_status-graph_2_2027]` | not run | passed | No baseline result; 083 baseline: passed. | None needed. |
+| `tests/sanity/rescue_capabilities_dashboard/test_screen_sanity.py::test_rescue_screen_matches_golden[screen_1_national_status-summary_cards]` | not run | passed | No baseline result; 083 baseline: passed. | None needed. |
+| `tests/sanity/rescue_capabilities_dashboard/test_screen_sanity.py::test_rescue_screen_matches_golden[screen_1_national_status-tabs-mihaletz_02]` | not run | passed | No baseline result; 083 baseline: passed. | None needed. |
+| `tests/sanity/rescue_capabilities_dashboard/test_screen_sanity.py::test_rescue_screen_matches_golden[screen_1_national_status-tabs-saar]` | not run | passed | No baseline result; 083 baseline: failed. | None needed. |
+| `tests/sanity/rescue_capabilities_dashboard/test_yaml_schema.py::test_rescue_yaml_schema` | not run | passed | No baseline result; 083 baseline: passed. | None needed. |
+| `tests/sanity/status_picture_dashboard/test_status_picture_validation.py::test_screen_1_alerts_by_category` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/status_picture_dashboard/test_status_picture_validation.py::test_screen_1_filtered_metrics` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/status_picture_dashboard/test_status_picture_validation.py::test_screen_1_global_metrics` | error | passed | Baseline setup failed, mostly because the portal host did not resolve. | None needed. |
+| `tests/sanity/status_picture_dashboard/test_status_picture_validation.py::test_screen_1_top_settlements` | error | failed | Tied settlement names differ from golden data; also failed before the refactor. | Pre-existing; left failing. |
+| `tests/sanity/test_portal_navigation.py::test_all_dashboards_load_from_catalog` | failed | passed | Previously unsuccessful test now passes. | None needed. |
+| `tests/sanity/test_portal_navigation.py::test_portal_login_and_shell_navigation` | failed | passed | Previously unsuccessful test now passes. | None needed. |
+| `tests/ui/alerts_analysis_dashboard/test_population_invariants.py::test_hour_date_and_district_sums_match` | not run | passed | No baseline result; 083 baseline: passed. | None needed. |
+| `tests/ui/alerts_analysis_dashboard/test_population_invariants.py::test_population_cards_within_total` | not run | passed | No baseline result; 083 baseline: passed. | None needed. |
+| `tests/ui/alerts_analysis_dashboard/test_population_invariants.py::test_settlement_series_match_legend` | not run | passed | No baseline result; 083 baseline: passed. | None needed. |
+| `tests/ui/authorities_status_dashboard/test_dashboard_smoke.py::test_dashboard_updated_within_24_hours` | not run | passed | No baseline result; 083 baseline: passed. | None needed. |
+| `tests/ui/credit_consumption_dashboard/test_dashboard_smoke.py::test_dashboard_updated_within_24_hours` | not run | passed | No baseline result; 083 baseline: passed. | None needed. |
+| `tests/ui/fleet_dashboard/test_dashboard_filters.py::test_basic_district_and_category_filtering` | not run | passed | No baseline result; 083 baseline: passed. | None needed. |
+| `tests/ui/fleet_dashboard/test_dashboard_filters.py::test_cascading_dropdown_dependency` | not run | passed | No baseline result; 083 baseline: passed. | None needed. |
+| `tests/ui/fleet_dashboard/test_dashboard_filters.py::test_clear_filter_functionality_restoration` | not run | passed | No baseline result; 083 baseline: passed. | None needed. |
+| `tests/ui/fleet_dashboard/test_dashboard_filters.py::test_cross_category_filter_aggregation` | not run | passed | No baseline result; 083 baseline: passed. | None needed. |
+| `tests/ui/fleet_dashboard/test_dashboard_filters.py::test_tab_navigation_functionality` | not run | passed | No baseline result; 083 baseline: passed. | None needed. |
+| `tests/ui/fleet_dashboard/test_dashboard_smoke.py::test_all_charts_visible_on_load` | not run | passed | No baseline result; 083 baseline: passed. | None needed. |
+| `tests/ui/fleet_dashboard/test_dashboard_smoke.py::test_dashboard_loads_all_kpi_cards` | not run | passed | No baseline result; 083 baseline: passed. | None needed. |
+| `tests/ui/fleet_dashboard/test_dashboard_smoke.py::test_dashboard_loads_within_sla` | not run | passed | No baseline result; 083 baseline: passed. | None needed. |
+| `tests/ui/fleet_dashboard/test_dashboard_smoke.py::test_dashboard_updated_within_24_hours` | not run | passed | No baseline result; 083 baseline: passed. | None needed. |
+| `tests/ui/fleet_dashboard/test_dashboard_smoke.py::test_iframe_and_filters_visible` | not run | passed | No baseline result; 083 baseline: passed. | None needed. |
+| `tests/ui/fleet_dashboard/test_dashboard_smoke.py::test_vehicle_table_visible_on_load` | not run | passed | No baseline result; 083 baseline: passed. | None needed. |
+| `tests/ui/hosen_status_dashboard/test_dashboard_smoke.py::test_dashboard_updated_within_24_hours` | not run | passed | No baseline result; 083 baseline: passed. | None needed. |
+| `tests/ui/life_saving_guidelines_dashboard/test_dashboard_smoke.py::test_dashboard_updated_within_24_hours` | not run | error | Same setup error as the 083 baseline. | Pre-existing; left failing. |
+| `tests/ui/marsal_dashboard/test_dashboard_smoke.py::test_dashboard_updated_within_24_hours` | not run | passed | No baseline result; 083 baseline: passed. | None needed. |
+| `tests/ui/mass_events_dashboard/test_dashboard_smoke.py::test_dashboard_updated_within_24_hours` | not run | error | Same setup error as the 083 baseline. | Pre-existing; left failing. |
+| `tests/ui/maya_system_dashboard/test_dashboard_smoke.py::test_dashboard_updated_within_24_hours` | not run | error | Same setup error as the 083 baseline. | Pre-existing; left failing. |
+| `tests/ui/power_outages_dashboard/test_dashboard_smoke.py::test_dashboard_updated_within_24_hours` | not run | passed | No baseline result; 083 baseline: passed. | None needed. |
+| `tests/ui/public_inquiries_dashboard/test_dashboard_smoke.py::test_dashboard_updated_within_24_hours` | not run | passed | No baseline result; 083 baseline: passed. | None needed. |
+| `tests/ui/public_shelters_dashboard/test_dashboard_smoke.py::test_dashboard_updated_within_24_hours` | not run | error | Same setup error as the 083 baseline. | Pre-existing; left failing. |
+| `tests/ui/rescue_capabilities_dashboard/test_dashboard_smoke.py::test_dashboard_updated_within_24_hours` | not run | passed | No baseline result; 083 baseline: passed. | None needed. |
+
+### Final checks
+
+`git diff --check` reports no whitespace errors, and no existing file was split, moved, or renamed. The runs retain `report.html`, `run.csv`, per-test logs, and failure screenshots. Trace files are recorded only when tracing is enabled, which was off for these runs.

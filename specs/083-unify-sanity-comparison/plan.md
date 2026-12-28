@@ -2,6 +2,8 @@
 
 **Branch**: `083-unify-sanity-comparison` | **Date**: 2026-12-26 | **Spec**: [spec.md](spec.md)
 
+**Current execution context**: Work continues on `087-improve-project-navigation`, which contains the saved changes from features 084–086 and the authorities status regression fixes. No branch switch is required. Features 084–086 were implemented before this feature's code migration. Keep the original `baseline.json` unchanged. For tests whose baseline result was an error, compare with `result/083-original/`; also record differences against the current pre-migration state so that earlier approved changes are distinguished from regressions introduced here.
+
 **Input**: Feature specification from `specs/083-unify-sanity-comparison/spec.md` and the planning request to move normalization to `core/text.py`, use `sanity_yaml.compare.assert_matches`, record a baseline, list behavioral differences, and stop for review after a Hosen pilot.
 
 ## Summary
@@ -63,7 +65,7 @@ Constitution version: 1.4.0.
 | 3 | Move normalization to `core/text.py`, leaving a re-export at the old location. | 2 | Existing engine tests and normalization cases match original outputs; rescue sanity results match baseline. |
 | 4 | Extend the shared engine and loader only as needed for Hosen, and migrate Hosen's four sanity tests and its page-object normalization. | 3 | Offline differential tests, Hosen sanity and UI tests, rescue sanity tests, and fleet smoke tests match baseline. |
 | 5 | **STOP for review.** Present the pilot diff, removed helpers, preserved differences, and test results. | 4 | Explicit user approval recorded in `verification.md`. No further migration occurs while waiting. |
-| 6 | Migrate authorities status, including its page object. | 5 | Authorities sanity and UI tests and offline cases match baseline. |
+| 6 | Migrate authorities status, including the existing split page object in `pages/authorities_status/common.py`, `screen1.py`–`screen7.py`, and the extracted JavaScript under `pages/authorities_status/js/`. | 5 | Authorities sanity and UI tests and offline cases match baseline or the documented pre-pilot comparison; the facade and screen module boundaries remain unchanged. |
 | 7 | Migrate Marsal, including its page object. | 6 | Marsal sanity and UI tests and offline cases match baseline. |
 | 8 | Migrate credit consumption, including its page object. | 7 | Credit sanity and UI tests and offline cases match baseline. |
 | 9 | Migrate public inquiries, including its page object. | 8 | Public inquiries sanity and UI tests and offline cases match baseline. |
@@ -103,7 +105,11 @@ core/
 └── components/                     # chart, kpi, slicer, visual, visual_table
 pages/
 ├── hosen_status/page.py            # Pilot
-├── authorities_status/page.py
+├── authorities_status/
+│   ├── page.py                     # Existing facade; unchanged
+│   ├── common.py                   # _BIDI, plain, fold_quotes, _FORMAT_CHARS, load_script
+│   ├── screen1.py ... screen7.py   # Existing screen modules importing public common helpers
+│   └── js/{common,screen1..screen7}/ # Extracted browser scripts with BiDi patterns
 ├── marsal/page.py
 ├── credit_consumption/credit_consumption_page.py
 ├── public_inquiries/page.py
@@ -136,7 +142,7 @@ tests/
 4. **Comparison**: Add optional keyword-only `rules` to `assert_matches`. The default path remains unchanged. Configure one traversal for ignored fields, nulls, value comparison, mapping keys, and row matching.
 5. **Loading**: Add `load_yaml` for reading a complete document with unchanged exceptions. Preserve `load_dashboard` for existing callers.
 6. **Cleanup**: Delete replaced local helpers. Update all callers to public shared functions. Retain only dashboard-specific business logic and navigation.
-7. **Browser scripts**: Generate BiDi character classes from `core/text.py` and insert them into existing scripts without changing Playwright arguments.
+7. **Browser scripts**: Generate BiDi character classes from `core/text.py` and insert them into existing scripts without changing Playwright arguments. For authorities status, replace BiDi character classes in `pages/authorities_status/js/**/*.js` with placeholders and render them through the existing public `load_script` in `pages/authorities_status/common.py`, using the public renderer from `core/text.py`. Preserve each script's distinct character set, including additional zero-width and formatting characters. Migrate `_BIDI`, `plain`, `fold_quotes`, and `_FORMAT_CHARS` in `common.py`, keeping the public names used by `screen1.py`–`screen7.py`. Preserve the facade, module boundaries, inheritance, and the explicit read failures introduced by features 084–086 and their regression fixes.
 8. **Review**: After step 4, end the implementation turn and request review. Apply any requested pilot changes and reverify before continuing.
 
 ## Rollback
@@ -154,7 +160,7 @@ Each dashboard migration is independently reversible. Restore only the files cha
 
 - **I, II, X**: PASS. The contracts keep `core/text.py` independent and generic. Dashboard tests supply their own fields and rule values.
 - **III, VIII**: PASS. Default comparison behavior is unchanged; custom rules preserve local behavior. Baseline and differential checks gate every step.
-- **IV**: PASS. Page objects are not split, and tests continue to use page objects.
+- **IV**: PASS. This feature preserves the current page-object structure, including the existing authorities status split, and tests continue to use page objects.
 - **V, VI**: PASS. No changes to warehouse access, reference data, or reporting.
 - **VII**: PASS. Shared helpers are generic. Fleet-specific integrity checks remain in the fleet suite.
 - **IX**: PASS. The migration introduces no hidden read failures. Pre-existing error handling remains unchanged under the user's explicit scope exclusion.

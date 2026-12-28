@@ -451,20 +451,20 @@ def _plain(raw: str) -> str:
 
 # Seen by virtual_grid._store as already filled: strip() keeps this, and a later
 # non-blank from another paint cannot replace an in-view empty cell.
-_LOCKED_EMPTY = "\x00"
+LOCKED_EMPTY = "\x00"
 _HEADER_MARK = "\x00hdr\x1f"
 
 
-def _normalize_cell(raw: str) -> str:
+def normalize_cell(raw: str) -> str:
     """Trim one cell. A non-breaking space or a literal ``&nbsp;`` is empty."""
     text = "" if raw is None else str(raw)
-    if text == _LOCKED_EMPTY:
+    if text == LOCKED_EMPTY:
         return ""
     text = text.replace("\u00a0", " ").replace("&nbsp;", " ").replace("&NBSP;", " ")
     return _plain(text)
 
 
-def _content_band(scroll_top: float, row_top: float) -> int:
+def content_band(scroll_top: float, row_top: float) -> int:
     """8px band of a row's top inside the scrolled grid."""
     try:
         content_y = float(scroll_top) + float(row_top)
@@ -487,7 +487,7 @@ def _column_key(*, query_ref: str, column_index: str, aria_col: str) -> str:
     return ""
 
 
-class _RowKeyState:
+class RowKeyState:
     """Row ids for one grid walk.
 
     ``aria-rowindex`` is the id while that index stays on one 8px band, allowing
@@ -525,7 +525,7 @@ class _RowKeyState:
         return key
 
 
-def _header_index_at_x(headers: list[tuple[str, dict]], center_x) -> int | None:
+def header_index_at_x(headers: list[tuple[str, dict]], center_x) -> int | None:
     """Index of the narrowest in-view header whose x-range contains ``center_x``."""
     try:
         x = float(center_x)
@@ -562,7 +562,7 @@ def _prepared_headers(payload: dict) -> list[tuple[str, dict]]:
             aria_col=str(header.get("ariaCol") or ""),
         )
         if not key:
-            label = _normalize_cell(str(header.get("text") or ""))
+            label = normalize_cell(str(header.get("text") or ""))
             key = f"h:{label}" if label else ""
         prepared.append((key, header))
     return prepared
@@ -570,16 +570,16 @@ def _prepared_headers(payload: dict) -> list[tuple[str, dict]]:
 
 def _is_painted_header_row(cells: list[dict], headers: list[tuple[str, dict]]) -> bool:
     labels = [
-        _normalize_cell(str(header.get("text") or ""))
+        normalize_cell(str(header.get("text") or ""))
         for _, header in headers
     ]
     labels = [label for label in labels if label]
-    texts = [_normalize_cell(str(cell.get("text") or "")) for cell in cells]
+    texts = [normalize_cell(str(cell.get("text") or "")) for cell in cells]
     texts = [text for text in texts if text]
     return bool(labels) and texts == labels
 
 
-def _bind_viewport(payload: dict, state: _RowKeyState) -> list[dict[str, str]]:
+def bind_viewport(payload: dict, state: RowKeyState) -> list[dict[str, str]]:
     """Place one viewport on row and column ids. An in-view hole stays locked empty."""
     if not isinstance(payload, dict):
         return []
@@ -599,7 +599,7 @@ def _bind_viewport(payload: dict, state: _RowKeyState) -> list[dict[str, str]]:
             top = float(raw_row.get("top") or 0)
         except (TypeError, ValueError) as read_error:
             raise ReadError(f'PublicInquiriesPage._bind_viewport: parse failed for grid coordinates: '+type(read_error).__name__+': '+redact_read_error(read_error)) from read_error
-        row_key = state.row_key(str(raw_row.get("ariaRow") or ""), _content_band(scroll_top, top))
+        row_key = state.row_key(str(raw_row.get("ariaRow") or ""), content_band(scroll_top, top))
         item: dict[str, str] = {"\x00row": row_key}
         for cell in cells:
             own = _column_key(
@@ -607,56 +607,56 @@ def _bind_viewport(payload: dict, state: _RowKeyState) -> list[dict[str, str]]:
                 column_index=str(cell.get("columnIndex") or ""),
                 aria_col=str(cell.get("ariaCol") or ""),
             )
-            at_x = _header_index_at_x(headers, cell.get("centerX"))
+            at_x = header_index_at_x(headers, cell.get("centerX"))
             if own:
                 col = own
             elif at_x is not None and headers[at_x][0]:
                 col = headers[at_x][0]
             else:
                 continue
-            text = _normalize_cell(str(cell.get("text") or ""))
-            stored = text if text else _LOCKED_EMPTY
+            text = normalize_cell(str(cell.get("text") or ""))
+            stored = text if text else LOCKED_EMPTY
             current = item.get(col)
-            if current is None or (current == _LOCKED_EMPTY and stored != _LOCKED_EMPTY):
+            if current is None or (current == LOCKED_EMPTY and stored != LOCKED_EMPTY):
                 item[col] = stored
             label = ""
             for key, header in headers:
                 if key == col:
-                    label = _normalize_cell(str(header.get("text") or ""))
+                    label = normalize_cell(str(header.get("text") or ""))
                     break
             if not label and at_x is not None and not own:
-                label = _normalize_cell(str(headers[at_x][1].get("text") or ""))
+                label = normalize_cell(str(headers[at_x][1].get("text") or ""))
             if label:
                 item.setdefault(f"{_HEADER_MARK}{col}", label)
         for key, header in headers:
             if not key:
                 continue
-            label = _normalize_cell(str(header.get("text") or ""))
+            label = normalize_cell(str(header.get("text") or ""))
             if label:
                 item.setdefault(f"{_HEADER_MARK}{key}", label)
-            item.setdefault(key, _LOCKED_EMPTY)
+            item.setdefault(key, LOCKED_EMPTY)
         if any(
-            not str(key).startswith("\x00") and value != _LOCKED_EMPTY
+            not str(key).startswith("\x00") and value != LOCKED_EMPTY
             for key, value in item.items()
         ):
             found.append(item)
     return found
 
 
-def _project_bound_row(row: dict) -> dict[str, str]:
+def project_bound_row(row: dict) -> dict[str, str]:
     """Header labels. A locked empty cell is ``''``."""
     labels: dict[str, str] = {}
     for key, value in row.items():
         name = str(key)
         if name.startswith(_HEADER_MARK):
-            labels[name[len(_HEADER_MARK) :]] = _normalize_cell(str(value))
+            labels[name[len(_HEADER_MARK) :]] = normalize_cell(str(value))
     item: dict[str, str] = {}
     for key, value in row.items():
         name = str(key)
         if name.startswith("\x00"):
             continue
         label = labels.get(name) or name
-        text = "" if value == _LOCKED_EMPTY else _normalize_cell(str(value))
+        text = "" if value == LOCKED_EMPTY else normalize_cell(str(value))
         if label in item:
             label = f"{label}\x00{name}"
         item[label] = text
@@ -682,7 +682,7 @@ def _match_header_field(
     return best
 
 
-def _map_bound_rows(
+def map_bound_rows(
     rows: list[dict[str, str]],
     header_map: dict[str, tuple[str, ...]],
 ) -> list[dict]:
@@ -697,7 +697,7 @@ def _map_bound_rows(
             if not str(key).startswith("\x00")
         ]
         values = [
-            "" if value == _LOCKED_EMPTY else _normalize_cell(str(value))
+            "" if value == LOCKED_EMPTY else normalize_cell(str(value))
             for _, value in data
         ]
         first = values[0] if values else ""
@@ -709,7 +709,7 @@ def _map_bound_rows(
             key = _plain(str(header).split("\x00", 1)[0])
             field = _match_header_field(key, header_map)
             if field and field not in bound:
-                item[field] = "" if cell == _LOCKED_EMPTY else _normalize_cell(str(cell))
+                item[field] = "" if cell == LOCKED_EMPTY else normalize_cell(str(cell))
                 bound.add(field)
         if not any(item.values()):
             continue
@@ -843,7 +843,7 @@ class PublicInquiriesPage(ReportShell):
         ),
         "validity_percentage": ("אחוז תקינות", "אחוז"),
     }
-    _INVESTIGATION_HEADERS = {
+    INVESTIGATION_HEADERS = {
         "request_id": ("מזהה פנייה", "מזהה פניה", "מזהה בקשה"),
         "handling_time": ("זמן טיפול",),
         "platform": ("פלטפורמה",),
@@ -856,7 +856,7 @@ class PublicInquiriesPage(ReportShell):
         "customer_name": ("שם לקוח", "לקוח"),
         "chat_id": ("מזהה צ'אט", "מזהה צ׳אט", "מזהה שיחה"),
     }
-    _FEEDBACK_HEADERS = {
+    FEEDBACK_HEADERS = {
         "request_id": ("מזהה פנייה", "מזהה פניה", "מזהה בירור"),
         "comments": ("הערות", "הערה"),
         "opening_time": ("זמן פתיחה", "מועד פתיחה", "מועד פתיחת הפנייה"),
@@ -881,7 +881,7 @@ class PublicInquiriesPage(ReportShell):
     def __init__(self, page: Page):
         super().__init__(page)
         self._current_screen_id = "screen_1"
-        self._row_key_state = _RowKeyState()
+        self._row_key_state = RowKeyState()
         self.url = settings.PORTAL_CATALOG_URL
         frame = page.frame_locator("main iframe")
         self._kpi = KPI(page=page, frame=frame, timeout_ms=self.timeout)
@@ -1087,7 +1087,7 @@ class PublicInquiriesPage(ReportShell):
 
     def read_investigation_rows(self) -> list[dict]:
         """Investigation grid rows keyed by the YAML field names. Blank cells are ''."""
-        return self._read_grid(self._INVESTIGATION_HEADERS)
+        return self._read_grid(self.INVESTIGATION_HEADERS)
 
     def read_feedback_rows(self) -> list[dict]:
         """Feedback grid rows, including comments. Blank cells are ''.
@@ -1100,7 +1100,7 @@ class PublicInquiriesPage(ReportShell):
         self._settle_grid_host(host)
         host = self._feedback_table_host()
         self._poll_grid_data(host, timeout_ms=self.timeout)
-        rows = self._read_grid(self._FEEDBACK_HEADERS)
+        rows = self._read_grid(self.FEEDBACK_HEADERS)
         if rows:
             return [self._normalize_feedback_row(row) for row in rows]
         host = self._feedback_table_host()
@@ -1110,7 +1110,7 @@ class PublicInquiriesPage(ReportShell):
             description='PublicInquiriesPage.read_feedback_rows: read for host',
             retry_on=(PlaywrightError,),
         )
-        grid = self._on_canvas_grid(host, self._FEEDBACK_HEADERS)
+        grid = self._on_canvas_grid(host, self.FEEDBACK_HEADERS)
         state = (
             self._grid_state(grid)
             if grid is not None
@@ -2224,7 +2224,7 @@ class PublicInquiriesPage(ReportShell):
 
     def _collect_grid_rows(self, grid: Locator) -> list[dict[str, str]]:
         """Virtualized rows. Each cell stays on its own row band and column."""
-        self._row_key_state = _RowKeyState()
+        self._row_key_state = RowKeyState()
         rows = collect_virtualized_rows(
             grid,
             self._visible_grid_rows,
@@ -2232,7 +2232,7 @@ class PublicInquiriesPage(ReportShell):
             timeout_ms=self.timeout,
         )
         if rows:
-            return [_project_bound_row(row) for row in rows]
+            return [project_bound_row(row) for row in rows]
         return self._read_pivot_body(grid)
 
     def _visible_grid_rows(self, grid: Locator) -> list[dict[str, str]]:
@@ -2244,7 +2244,7 @@ class PublicInquiriesPage(ReportShell):
         )
         if not isinstance(raw, dict):
             return []
-        return _bind_viewport(raw, self._row_key_state)
+        return bind_viewport(raw, self._row_key_state)
 
     def _grid_row_id(self, row: dict[str, str]) -> str:
         """Content-Y band, or aria-rowindex while that index stays on one band.
@@ -2565,7 +2565,7 @@ class PublicInquiriesPage(ReportShell):
         header_map: dict[str, tuple[str, ...]],
     ) -> list[dict]:
         """Map headers onto header_map. Identical scroll copies collapse. Distinct rows stay."""
-        return _map_bound_rows(rows, header_map)
+        return map_bound_rows(rows, header_map)
 
     def _feedback_comments_header(self) -> Locator:
         """Visible survey-sent header. The live grid shows this column, not הערות."""
@@ -2620,8 +2620,8 @@ class PublicInquiriesPage(ReportShell):
         if not isinstance(raw, dict):
             return []
         return [
-            _project_bound_row(row)
-            for row in _bind_viewport(raw, _RowKeyState())
+            project_bound_row(row)
+            for row in bind_viewport(raw, RowKeyState())
         ]
 
     def _field_for_header(

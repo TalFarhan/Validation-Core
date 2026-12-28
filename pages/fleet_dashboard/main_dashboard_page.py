@@ -10,6 +10,7 @@ from core.errors import LoadTimeoutError
 from core.portal.page import ReportShell
 from reports.test_run_report import get_current_report
 from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from core.errors import ReadError, redact_read_error, restore_read_state, save_read_state, handle_cleanup_error
 from core.portal.page import ESCAPE_OVERLAY
 from core.components.visual import ALL_VISUAL_CONTAINERS, VISUAL_GROUP_ANCESTOR, VISUAL_HOST_ANCESTORS, VisualContainerOptions, find_visual_container
@@ -468,6 +469,39 @@ class MainDashboardPage(ReportShell):
                 return True
         return False
 
+    def _scan_shape_box(self, locator, timeout_ms: int):
+        """Measure one chart glyph during a scan.
+
+        A short probe timeout means this glyph is not measurable. The scan
+        continues. A closed page still fails.
+        """
+        try:
+            return locator.bounding_box(timeout=timeout_ms)
+        except PlaywrightTimeoutError:
+            if self.page.is_closed():
+                raise ReadError(
+                    "MainDashboardPage._scan_shape_box: chart glyph geometry failed because the page is closed"
+                )
+            return None
+
+    def _try_scan_action(self, action, timeout_ms: int, **kwargs) -> bool:
+        """Run one optional scan gesture; False when the target is unavailable.
+
+        The scan moves on to its next candidate, and the caller still fails if
+        no candidate succeeds. A closed page and other errors still raise.
+        """
+        try:
+            action(timeout=timeout_ms, **kwargs)
+        except PlaywrightTimeoutError:
+            if self.page.is_closed():
+                raise
+            return False
+        except PlaywrightError as exc:
+            if self.page.is_closed() or "outside of the viewport" not in str(exc):
+                raise
+            return False
+        return True
+
     def _count_interactive_bars(self, node) -> int:
         """Count bar/slice-like glyphs inside a visual host (excludes plot chrome)."""
         shapes = node.locator(
@@ -482,11 +516,7 @@ class MainDashboardPage(ReportShell):
         )
         found = 0
         for i in range(total):
-            box = self.retry_with_backoff(
-                lambda _retry_step: (shapes.nth(i).bounding_box(timeout=300)),
-                description=f"MainDashboardPage._count_interactive_bars: read for node={redact_read_error(node)}",
-                retry_on=(PlaywrightError,),
-            )
+            box = self._scan_shape_box(shapes.nth(i), 300)
             if box is None or box["width"] < 5 or box["height"] < 5:
                 continue
             if box["width"] > 400 and box["height"] < 60:
@@ -681,11 +711,7 @@ class MainDashboardPage(ReportShell):
         )
         scored: list[tuple[float, int]] = []
         for i in range(total):
-            box = self.retry_with_backoff(
-                lambda _retry_step: (shapes.nth(i).bounding_box(timeout=500)),
-                description=f"MainDashboardPage._iter_chart_shapes: read for chart_key={redact_read_error(chart_key)}",
-                retry_on=(PlaywrightError,),
-            )
+            box = self._scan_shape_box(shapes.nth(i), 500)
             if box is None or box["width"] < 3 or box["height"] < 3:
                 continue
             # Huge flat rects are usually plot backgrounds / hit areas.
@@ -730,21 +756,13 @@ class MainDashboardPage(ReportShell):
             yielded = False
             for j in range(gcount):
                 graphic = graphics.nth(j)
-                box = self.retry_with_backoff(
-                    lambda _retry_step: (graphic.bounding_box(timeout=1000)),
-                    description=f"MainDashboardPage._shapes_for_segment_label: read for chart_key={redact_read_error(chart_key)}, label={redact_read_error(label)}",
-                    retry_on=(PlaywrightError,),
-                )
+                box = self._scan_shape_box(graphic, 1000)
                 if box and box["width"] >= 3 and box["height"] >= 3:
                     yielded = True
                     yield graphic
             if not yielded:
                 parent = title.locator("xpath=..")
-                box = self.retry_with_backoff(
-                    lambda _retry_step: (parent.bounding_box(timeout=1000)),
-                    description=f"MainDashboardPage._shapes_for_segment_label: read for chart_key={redact_read_error(chart_key)}, label={redact_read_error(label)}",
-                    retry_on=(PlaywrightError,),
-                )
+                box = self._scan_shape_box(parent, 1000)
                 if box and box["width"] >= 3 and box["height"] >= 3:
                     yield parent
 
@@ -767,6 +785,8 @@ class MainDashboardPage(ReportShell):
     ) -> bool:
         """Hover SVG bars/slices — more reliable than empty plot whitespace."""
         for shape in self._iter_chart_shapes(chart_key, max_shapes=max_shapes):
+            if self._scan_shape_box(shape, 2000) is None:
+                continue
             def _read_attempt_E526(_retry_step):
                 self._hover_element_center(shape)
                 deadline = time.monotonic() + self._hover_attempt_s(weight=0.5)
@@ -780,7 +800,12 @@ class MainDashboardPage(ReportShell):
                     if label in text:
                         return ("return", (True))
                     break
-            _read_signal_E526 = self.retry_with_backoff(_read_attempt_E526, description=f"MainDashboardPage._hover_chart_shapes: read for chart_key={redact_read_error(chart_key)}, label={redact_read_error(label)}", retry_on=(PlaywrightError,))
+            try:
+                _read_signal_E526 = self.retry_with_backoff(_read_attempt_E526, description=f"MainDashboardPage._hover_chart_shapes: read for chart_key={redact_read_error(chart_key)}, label={redact_read_error(label)}", retry_on=(PlaywrightError,))
+            except AssertionError as exc:
+                if "no bounding box" not in str(exc):
+                    raise
+                continue
             if _read_signal_E526 is not None:
                 return _read_signal_E526[1]
         return False
@@ -867,13 +892,10 @@ class MainDashboardPage(ReportShell):
 
         attempt_s = self._hover_attempt_s(weight=2.0)
         for target in targets:
-            self.retry_with_backoff(
-                lambda _retry_step: (target.scroll_into_view_if_needed(timeout=2000)),
-                description=f"MainDashboardPage._pin_segment_tooltip: read for chart_key={redact_read_error(chart_key)}, label={redact_read_error(label)}",
-                retry_on=(PlaywrightError,),
-            )
+            self._try_scan_action(target.scroll_into_view_if_needed, 2000)
             try:
-                target.click(force=True, timeout=3000)
+                if not self._try_scan_action(target.click, 3000, force=True):
+                    continue
             except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
                 if isinstance(read_error, (ReadError, LoadTimeoutError)):
                     raise
@@ -933,15 +955,14 @@ class MainDashboardPage(ReportShell):
             return None
 
         def _hover_until_match(target, wait_s: float) -> str | None:
-            self.retry_with_backoff(
-                lambda _retry_step: (target.scroll_into_view_if_needed(timeout=2000)),
-                description=f"MainDashboardPage._hover_until_match: read for target={redact_read_error(target)}, wait_s={redact_read_error(wait_s)}",
-                retry_on=(PlaywrightError,),
-            )
-            self.retry_with_backoff(
-                lambda _retry_step: (self._hover_element_center(target)),
-                description=f"MainDashboardPage._hover_until_match: read for target={redact_read_error(target)}, wait_s={redact_read_error(wait_s)}",
-                retry_on=(PlaywrightError,),
+            self._try_scan_action(target.scroll_into_view_if_needed, 2000)
+            center_box = self._scan_shape_box(target, 2000)
+            if center_box is None:
+                return None
+            self.page.mouse.move(
+                center_box["x"] + center_box["width"] / 2,
+                center_box["y"] + center_box["height"] / 2,
+                steps=8,
             )
             deadline = time.monotonic() + wait_s
             while time.monotonic() < deadline and time.monotonic() < overall_deadline:
@@ -950,11 +971,7 @@ class MainDashboardPage(ReportShell):
                     return matched
                 time.sleep(0.08)
             # Horizontal bars: try left/center/right along the glyph.
-            box = self.retry_with_backoff(
-                lambda _retry_step: (target.bounding_box(timeout=1000)),
-                description=f"MainDashboardPage._hover_until_match: read for target={redact_read_error(target)}, wait_s={redact_read_error(wait_s)}",
-                retry_on=(PlaywrightError,),
-            )
+            box = self._scan_shape_box(target, 1000)
             if box and box["width"] >= box["height"] * 1.5:
                 for ratio in (0.25, 0.5, 0.75):
                     if time.monotonic() >= overall_deadline:
@@ -999,16 +1016,8 @@ class MainDashboardPage(ReportShell):
         target = self._segment_label_target(chart_key, label)
         box = None
         section_box = None
-        box = self.retry_with_backoff(
-            lambda _retry_step: (target.bounding_box(timeout=1500)),
-            description=f"MainDashboardPage.hover_chart_segment: read for chart_key={redact_read_error(chart_key)}, label={redact_read_error(label)}",
-            retry_on=(PlaywrightError,),
-        )
-        section_box = self.retry_with_backoff(
-            lambda _retry_step: (section.bounding_box(timeout=1000)),
-            description=f"MainDashboardPage.hover_chart_segment: read for chart_key={redact_read_error(chart_key)}, label={redact_read_error(label)}",
-            retry_on=(PlaywrightError,),
-        )
+        box = self._scan_shape_box(target, 1500)
+        section_box = self._scan_shape_box(section, 1000)
         if box is not None and time.monotonic() < overall_deadline:
             matched = _hover_until_match(target, self._hover_attempt_s(weight=0.4))
             if matched is not None:
@@ -1680,6 +1689,32 @@ class MainDashboardPage(ReportShell):
                 raise
             raise ReadError(f"MainDashboardPage._click_tooltip_drilldown_action: read for action: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
 
+    def _optional_segment_hover(
+        self, chart_key: str, segment_label: str, expected_value: int | None = None
+    ) -> bool:
+        """Hover a segment as a preparatory step; False when no matching tooltip appears.
+
+        The caller still reads the hierarchy control and fails if that read fails.
+        Other read failures and a closed page still raise.
+        """
+        try:
+            self.hover_chart_segment(chart_key, segment_label, expected_value=expected_value)
+        except LoadTimeoutError as exc:
+            if self.page.is_closed() or not exc.description.startswith("chart tooltip for segment"):
+                raise
+            return False
+        return True
+
+    def _focus_hierarchy_segment(
+        self, chart_key: str, segment_label: str, expected_value: int | None, settle_s: float
+    ) -> None:
+        """Optionally focus a segment before using the hierarchy controls."""
+        if self._optional_segment_hover(chart_key, segment_label, expected_value):
+            self.dismiss_tooltip()
+        target = self._segment_label_target(chart_key, segment_label)
+        if self._try_scan_action(target.click, 3000, force=True):
+            time.sleep(settle_s)
+
     def probe_expand_hierarchy(
         self,
         chart_key: str,
@@ -1700,19 +1735,7 @@ class MainDashboardPage(ReportShell):
         # Selecting a bar often "unlocks" hierarchy actions in Power BI.
         if segment_label:
             try:
-                self.hover_chart_segment(
-                    chart_key, segment_label, expected_value=expected_value
-                )
-                self.dismiss_tooltip()
-            except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
-                if isinstance(read_error, (ReadError, LoadTimeoutError)):
-                    raise
-                raise ReadError(f"MainDashboardPage.probe_expand_hierarchy: read for chart_key={redact_read_error(chart_key)}, segment_label={redact_read_error(segment_label)}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
-            try:
-                self._segment_label_target(chart_key, segment_label).click(
-                    force=True, timeout=3000
-                )
-                time.sleep(0.25)
+                self._focus_hierarchy_segment(chart_key, segment_label, expected_value, 0.25)
             except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
                 if isinstance(read_error, (ReadError, LoadTimeoutError)):
                     raise
@@ -1817,18 +1840,7 @@ class MainDashboardPage(ReportShell):
         # Focus the datapoint so Power BI applies hierarchy on this visual.
         if segment_label:
             try:
-                self.hover_chart_segment(
-                    chart_key, segment_label, expected_value=expected_value
-                )
-                self.dismiss_tooltip()
-            except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
-                if isinstance(read_error, (ReadError, LoadTimeoutError)):
-                    raise
-                raise ReadError(f"MainDashboardPage.expand_chart_hierarchy: read for chart_key={redact_read_error(chart_key)}, segment_label={redact_read_error(segment_label)}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
-            try:
-                target = self._segment_label_target(chart_key, segment_label)
-                target.click(force=True, timeout=3000)
-                time.sleep(0.3)
+                self._focus_hierarchy_segment(chart_key, segment_label, expected_value, 0.3)
             except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
                 if isinstance(read_error, (ReadError, LoadTimeoutError)):
                     raise
@@ -1922,12 +1934,15 @@ class MainDashboardPage(ReportShell):
 
         # Tooltip path: כינוס is the reverse of הסתעפות.
         action = self._find_visible_collapse_action()
+        missed: list[str] = []
         if action is None:
             # Hover a current segment so the tooltip exposes כינוס.
             labels = before or self.get_chart_segment_labels(chart_key)
             for label in labels[:3]:
                 try:
-                    self.hover_chart_segment(chart_key, label)
+                    if not self._optional_segment_hover(chart_key, label):
+                        missed.append(label)
+                        continue
                     deadline = time.monotonic() + 2.0
                     while time.monotonic() < deadline:
                         action = self._find_visible_collapse_action()
@@ -1940,6 +1955,10 @@ class MainDashboardPage(ReportShell):
                     if isinstance(read_error, (ReadError, LoadTimeoutError)):
                         raise
                     raise ReadError(f"MainDashboardPage.drill_up_chart: read for chart_key={redact_read_error(chart_key)}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
+        if action is None and missed:
+            raise ReadError(
+                f"MainDashboardPage.drill_up_chart: hover failed for chart {chart_key!r} segments {missed!r}"
+            )
         if action is None:
             raise AssertionError(
                 f"כינוס / Drill-up not available on chart '{chart_key}' "

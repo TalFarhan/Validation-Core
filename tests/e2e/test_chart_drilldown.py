@@ -50,7 +50,7 @@ def _skip_if_expand_absent(exc: ExpandHierarchyUnavailable) -> None:
     raise exc
 
 
-def _expand_or_skip(
+def expand_or_skip(
     dashboard,
     *,
     segment_label: str,
@@ -145,7 +145,7 @@ def test_expand_hierarchy_changes_unit_chart_labels(dashboard, unit_chart_ready)
         )
     with validation_step("Extract UI labels and trigger drilldown on the unit chart"):
         before = dashboard.get_chart_segment_labels(DRILLDOWN_DB_CHART_KEY)
-        after = _expand_or_skip(
+        after = expand_or_skip(
             dashboard,
             segment_label=unit_chart_ready["district"],
             expected_value=unit_chart_ready["expected_value"],
@@ -227,7 +227,7 @@ def test_unit_drilldown_sub_units_match_db(dashboard, unit_chart_ready, db_clien
             expected_value=unit_chart_ready["expected_value"],
         )
     with validation_step("Trigger drilldown on the unit chart"):
-        _expand_or_skip(
+        expand_or_skip(
             dashboard,
             segment_label=unit_chart_ready["district"],
             expected_value=unit_chart_ready["expected_value"],
@@ -267,7 +267,7 @@ def test_unit_drilldown_children_sum_to_parent(dashboard, unit_chart_ready, db_c
             expected_value=unit_chart_ready["expected_value"],
         )
     with validation_step("Trigger drilldown on the unit chart"):
-        _expand_or_skip(
+        expand_or_skip(
             dashboard,
             segment_label=unit_chart_ready["district"],
             expected_value=unit_chart_ready["expected_value"],
@@ -323,7 +323,7 @@ def test_unit_drilldown_respects_active_filters(dashboard, filter_data, db_clien
             expected_value=parent.get(resolved["district"]),
         )
     with validation_step("Trigger drilldown on the unit chart"):
-        _expand_or_skip(
+        expand_or_skip(
             dashboard,
             segment_label=resolved["district"],
             expected_value=parent.get(resolved["district"]),
@@ -366,7 +366,7 @@ def test_drill_up_returns_to_unit_level(dashboard, unit_chart_ready, db_client):
         "Extract UI labels, trigger drilldown, then drill up on the unit chart"
     ):
         top_labels = dashboard.get_chart_segment_labels(DRILLDOWN_DB_CHART_KEY)
-        _expand_or_skip(
+        expand_or_skip(
             dashboard,
             segment_label=unit_chart_ready["district"],
             expected_value=unit_chart_ready["expected_value"],
