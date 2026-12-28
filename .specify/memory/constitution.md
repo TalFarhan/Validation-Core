@@ -1,22 +1,13 @@
 <!--
 Sync Impact Report
-- Version change: 1.3.0 → 1.4.0 (MINOR)
-- Modified principles: none; principles I–VII retained unchanged
-- Added sections:
-  - VIII. Refactoring Preserves Test Validation
-  - IX. Failed Reads Fail Tests
-  - X. Core Contains No Dashboard-Specific Knowledge
-  - XI. Single Source of Shared Logic and Public Interfaces
-  - XII. Incremental, Independently Verifiable Delivery
-  - Quality Gates and Governance extended to cover VIII–XII
+- Version change: 1.4.0 → 1.5.0 (MINOR)
+- Modified principles: location references in I, II, III, and VII; behavior unchanged
+- Added sections: dashboard naming convention and pytest plugin layout in Architecture Constraints
 - Removed sections: none
 - Templates requiring updates:
-    - ✅ .specify/templates/plan-template.md (Constitution Check and delivery steps)
-    - ✅ .specify/templates/spec-template.md (validation and architecture constraints)
-    - ✅ .specify/templates/tasks-template.md (incremental verification and review tasks)
-    - ✅ README.md (principles summary)
-    - ✅ docs/HANDOVER.md (constitution principles)
-    - ✅ docs/PROJECT_GUIDE.md (failed-read behavior)
+    - ✅ .specify/templates/plan-template.md
+    - ✅ .specify/templates/spec-template.md
+    - ✅ .specify/templates/tasks-template.md
 - Follow-up TODOs: none.
 -->
 
@@ -29,12 +20,12 @@ Shared Power BI portal behavior MUST live in Layer 0 (`core/portal`).
 `ReportShell` in `core/portal/page.py` is the generic host for login/SSO,
 catalog search, iframe waiting, visual-loading timeouts, and last-refresh
 verification. Domain report pages (today: `MainDashboardPage` in
-`pages/fleet_dashboard/`) MUST inherit from or compose `ReportShell`
+`pages/fleet/`) MUST inherit from or compose `ReportShell`
 instead of re-implementing those steps.
 A new report MUST reuse Layer 0 rather than copy portal navigation.
 Every report page MUST live in `pages/<report>/`. A report page MUST NOT be
 defined under `tests/`. Test modules import the page object. The fleet page
-object remains `pages/fleet_dashboard/main_dashboard_page.py`.
+object remains `pages/fleet/page.py`.
 
 Shared Power BI slicer *interaction* (dropdown, checkbox, search, clear-all)
 MAY live in Layer 2 (`core/components/`). Domain pages MUST compose `Slicer`
@@ -59,7 +50,7 @@ report-specific CSS or visual ids. Report-ready state and
 post-select settle MUST be supplied by the domain page via a locator,
 predicate, or hook — never hardcoded to a fleet visual such as
 `total_vehicles_kpi`.
-The root test `conftest.py` MUST NOT import a report page or a report SQL
+The root test `conftest.py` and its pytest plugins MUST NOT import a report page or a report SQL
 client. Collecting one report MUST NOT load another report's page module or
 warehouse client.
 
@@ -68,7 +59,7 @@ the next Power BI report and hide coupling that refactors cannot see.
 
 ### III. Existing Tests Are the Contract (NON-NEGOTIABLE)
 After any change to Layer 0 or to a domain page object's navigation
-surface, `pytest` on the fleet smoke suite (`tests/ui/fleet_dashboard/`)
+surface, `pytest` on the fleet smoke suite (`tests/ui/fleet/`)
 MUST pass at 100%. Public test-facing APIs (`navigate`,
 `reload_and_measure_ready_ms`, the `dashboard` fixture, KPI/filter/chart
 methods) MUST keep their contracts unless tests are updated in the same
@@ -132,7 +123,7 @@ reads. Those modules MUST stay report-agnostic.
 Report-specific tables, tooltips, drilldowns, tabs, filter names, and value
 catalogs MUST stay on the domain page and under `data/<report>/`. Fleet
 tables, tooltips, and drilldowns MUST stay in
-`pages/fleet_dashboard/main_dashboard_page.py`.
+`pages/fleet/page.py`.
 
 `tests/helpers/` MUST contain only generic engines (the parity engine and the
 dashboard opener). Fleet validation helpers MUST live with the fleet suite,
@@ -205,10 +196,14 @@ easier to review and revert.
   reader). Domain pages compose them. They MUST NOT put report labels inside
   `core/`.
 - Domain pages live in `pages/<report>/`. The fleet page object is
-  `pages/fleet_dashboard/main_dashboard_page.py`.
+  `pages/fleet/page.py`.
+- Each dashboard uses one canonical identifier `<report>` across
+  `pages/<report>/`, `data/<report>/`, `db/clients/<report>.py`, and
+  `tests/<ui|sanity|e2e>/<report>/`. Its main page is `pages/<report>/page.py`.
+  The portal uses `portal`.
 - Layer 3 catalogs live in `data/<report>/`. Fleet catalogs are
   `data/fleet/filters.json` and `data/fleet/filter_matrix.json`. The alerts
-  contract is `data/alerts/alerts_contract.yaml`. `core/` MUST NOT parse those
+  contract is `data/alerts_analysis/alerts_contract.yaml`. `core/` MUST NOT parse those
   files.
 - Inheritance or composition of `ReportShell` is required; copy-paste of
   portal steps is forbidden after Layer 0 exists.
@@ -220,22 +215,23 @@ easier to review and revert.
 - `db/connection.py` is the generic engine factory. Report SQL lives in
   `db/clients/<report>.py` and stays read-only and independent of Layer 0 and
   Layer 2.
-- Root `conftest.py` owns browser, session, auth, and run-report fixtures.
+- Root `conftest.py` registers the pytest plugins in `tests/plugins/`, which own
+  browser, session, auth, diagnostic, and run-report fixtures and hooks.
   Fleet dashboard and fleet database fixtures live in
-  `tests/ui/fleet_dashboard/conftest.py` and `tests/e2e/conftest.py`.
+  `tests/ui/fleet/conftest.py` and `tests/e2e/fleet/conftest.py`.
 
 ## Quality Gates
 
 - Every implementation plan MUST include a Constitution Check against these
   principles before research and again after design.
 - Layer 0, Layer 2, or navigation/filter-surface refactors MUST include a
-  task to run `pytest` on `tests/ui/fleet_dashboard/` and MUST NOT be
+  task to run `pytest` on `tests/ui/fleet/` and MUST NOT be
   declared done unless that suite is 100% green.
 - Reviews MUST reject `core/` changes that introduce report-specific
   locators, labels, or SQL.
 - Reviews MUST reject a new report page under `tests/`, report SQL outside
   `db/clients/`, a domain label or domain file load inside `core/components/`,
-  and a fleet import in the root `conftest.py`.
+  and a fleet import in the root `conftest.py` or `tests/plugins/`.
 - Coverage catalog and Allure labels MUST stay consistent with page-object
   and query changes.
 - Refactoring reviews MUST confirm that tests validate the same behavior and
@@ -265,4 +261,4 @@ Layer 2 slicer chrome MUST be justified in
 the plan's Complexity Tracking table. Runtime guidance lives in `README.md`
 and `docs/COVERAGE_CATALOG.md`.
 
-**Version**: 1.4.0 | **Ratified**: 2026-08-23 | **Last Amended**: 2026-12-26
+**Version**: 1.5.0 | **Ratified**: 2026-08-23 | **Last Amended**: 2026-12-28

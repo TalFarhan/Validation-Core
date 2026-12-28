@@ -11,7 +11,7 @@ from tests.helpers.db_parity_engine import validate_dashboard_generic
 from reports.test_run_report import validation_step
 
 CONTRACT = (
-    Path(__file__).resolve().parents[2] / "data" / "alerts" / "alerts_contract.yaml"
+    Path(__file__).resolve().parents[2] / "data" / "alerts_analysis" / "alerts_contract.yaml"
 )
 START = datetime(2026, 9, 1, 8, 0, 0)
 END = datetime(2026, 10, 1, 8, 0, 0)
@@ -941,7 +941,7 @@ Test Steps:
 Expected Result: Remaining visuals use stub sql.
 """
     with validation_step('Remaining visuals use stub sql.'):
-        from db.clients.alerts import MAP_PRESENCE_SQL, POLICY_STATUS_SQL, SETTLEMENTS_CHART_SQL
+        from db.clients.alerts_analysis import MAP_PRESENCE_SQL, POLICY_STATUS_SQL, SETTLEMENTS_CHART_SQL
 
         loaded = __import__("yaml").safe_load(CONTRACT.read_text(encoding="utf-8"))
         by_name = {item["name"]: item for item in loaded["metrics"]}
@@ -960,8 +960,8 @@ Expected Result: Remaining visuals use stub sql.
         assert "category_id" not in policy
         source = (
             Path(__file__).resolve().parents[1]
-            / "ui"
-            / "alerts_analysis_dashboard"
+            / "e2e"
+            / "alerts_analysis"
             / "test_db_parity.py"
         ).read_text(encoding="utf-8")
         assert "pytest.skip" not in source
@@ -992,7 +992,7 @@ Test Steps:
 Expected Result: Alerts contract threat time buckets.
 """
     with validation_step('Alerts contract threat time buckets.'):
-        from db.clients.alerts import THREAT_KPI_STUB_SQL
+        from db.clients.alerts_analysis import THREAT_KPI_STUB_SQL
 
         scopes = {
             "ירי רקטות וטילים": ("1", "Rockets"),
@@ -1032,7 +1032,7 @@ Test Steps:
 Expected Result: Alerts contract general time buckets.
 """
     with validation_step('Alerts contract general time buckets.'):
-        from db.clients.alerts import AREA_KPI_STUB_SQL, POPULATION_KPI_STUB_SQL
+        from db.clients.alerts_analysis import AREA_KPI_STUB_SQL, POPULATION_KPI_STUB_SQL
 
         expected_sql = {
             "אוכלוסייה מותרעת": POPULATION_KPI_STUB_SQL,
@@ -1066,7 +1066,7 @@ Test Steps:
 Expected Result: Alerts contract static comparison chart.
 """
     with validation_step('Alerts contract static comparison chart.'):
-        from db.clients.alerts import PERIOD_COMPARISON_CHART_SQL
+        from db.clients.alerts_analysis import PERIOD_COMPARISON_CHART_SQL
 
         metrics = _contract_metrics()
         name = "עשרת הישובים עם כמות ההתרעות הגבוהה ביותר ביממה הנוכחית והקודמת"
@@ -1095,7 +1095,7 @@ Test Steps:
 Expected Result: Alerts stubs do not hide connection errors.
 """
     with validation_step('Alerts stubs do not hide connection errors.'):
-        alerts_source = (_REPO_ROOT / "db" / "clients" / "alerts.py").read_text(encoding="utf-8")
+        alerts_source = (_REPO_ROOT / "db" / "clients" / "alerts_analysis.py").read_text(encoding="utf-8")
         for token in (
             "THREAT_KPI_STUB_SQL",
             "POPULATION_KPI_STUB_SQL",
@@ -1113,7 +1113,7 @@ Expected Result: Alerts stubs do not hide connection errors.
             assert hebrew not in alerts_source
         assert "except" not in alerts_source
         parity_source = (
-            _REPO_ROOT / "tests" / "ui" / "alerts_analysis_dashboard" / "test_db_parity.py"
+            _REPO_ROOT / "tests" / "e2e" / "alerts_analysis" / "test_db_parity.py"
         ).read_text(encoding="utf-8")
         assert "pytest.skip" not in parity_source
         assert "importorskip" not in parity_source
@@ -1242,7 +1242,7 @@ Test Steps:
 Expected Result: Population page stubs.
 """
     with validation_step('Population page stubs.'):
-        from db.clients.alerts import (
+        from db.clients.alerts_analysis import (
             POPULATION_PAGE_CHART_STUB_SQL,
             POPULATION_PAGE_KPI_STUB_SQL,
         )
@@ -1258,14 +1258,14 @@ Expected Result: Population page stubs.
         assert ":start_date" not in POPULATION_PAGE_CHART_STUB_SQL
         assert ":end_date" not in POPULATION_PAGE_CHART_STUB_SQL
 
-        alerts_source = (_REPO_ROOT / "db" / "clients" / "alerts.py").read_text(encoding="utf-8")
+        alerts_source = (_REPO_ROOT / "db" / "clients" / "alerts_analysis.py").read_text(encoding="utf-8")
         comment = alerts_source.split("POPULATION_PAGE_KPI_STUB_SQL", 1)[0]
         assert ">=" in comment and "<" in comment
         assert "district" in comment and "settlement" in comment
         assert "SUM / NULLIF(COUNT, 0)" in comment
 
         parity_source = (
-            _REPO_ROOT / "tests" / "ui" / "alerts_analysis_dashboard" / "test_db_parity.py"
+            _REPO_ROOT / "tests" / "e2e" / "alerts_analysis" / "test_db_parity.py"
         ).read_text(encoding="utf-8")
         assert "exclude_scopes" in parity_source
         assert AlertsPopulationPage.PAGE_TITLE

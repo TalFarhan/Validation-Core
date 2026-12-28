@@ -58,20 +58,35 @@ def finalize_bundle() -> Path | None:
     return _BUNDLE.write_manifest()
 
 
+_DASHBOARD_SUITES = frozenset({"ui", "sanity", "e2e"})
+
+
+def parse_dashboard_path(path: str) -> tuple[str | None, str | None]:
+    """Return (suite_type, dashboard) from a test path or pytest node id.
+
+    The dashboard is the directory after ``tests/<ui|sanity|e2e>/``. A file
+    directly under a suite directory has no dashboard.
+    """
+    path_part = str(path).split("::", 1)[0].replace("\\", "/")
+    segments = [s for s in path_part.split("/") if s and s not in (".", "..")]
+    if "tests" not in segments:
+        return None, None
+    rest = segments[segments.index("tests") + 1 :]
+    if not rest:
+        return None, None
+    suite_type = rest[0]
+    if suite_type not in _DASHBOARD_SUITES or len(rest) < 2:
+        return suite_type, None
+    candidate = rest[1]
+    if len(rest) == 2 and candidate.endswith(".py"):
+        return suite_type, None
+    return suite_type, candidate
+
+
 def parse_hierarchy(nodeid: str) -> tuple[str | None, str | None, str | None]:
     """Return (suite_type, dashboard, screen) from a pytest node id."""
     path_part = str(nodeid).split("::", 1)[0].replace("\\", "/")
-    segments = [s for s in path_part.split("/") if s and s not in (".", "..")]
-    suite_type: str | None = None
-    dashboard: str | None = None
-    if "tests" in segments:
-        rest = segments[segments.index("tests") + 1 :]
-        if rest:
-            suite_type = rest[0]
-        for seg in rest[1:] if rest else []:
-            if seg.endswith("_dashboard"):
-                dashboard = seg[: -len("_dashboard")]
-                break
+    suite_type, dashboard = parse_dashboard_path(path_part)
     stem = Path(path_part).stem
     screen: str | None = None
     match = _SCREEN_RE.search(stem)

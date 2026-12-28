@@ -11,7 +11,7 @@ description: "Task list template for feature implementation"
 
 **Tests**: The examples below include test tasks. Tests are OPTIONAL unless the
 feature touches `core/portal`, `ReportShell`, or shared page-object navigation —
-then fleet smoke validation (`pytest` on `tests/ui/fleet_dashboard/`) is
+then fleet smoke validation (`pytest` on `tests/ui/fleet/`) is
 MANDATORY and MUST appear as a task that gates completion.
 
 **Organization**: Tasks are grouped by user story to enable independent implementation and testing of each story.
@@ -40,7 +40,9 @@ MANDATORY and MUST appear as a task that gates completion.
 
 - **Validation Core**: `core/portal/` (Layer 0), `core/components/` (Layer 2
   visual readers), `pages/<report>/` (domain pages), `data/<report>/` (Layer 3),
-  `tests/ui/<suite>/` (smoke), `tests/e2e/`, `db/connection.py` (generic),
+  `tests/ui/<report>/` (smoke), `tests/sanity/<report>/` (golden YAML),
+  `tests/e2e/<report>/` (database), `tests/plugins/` (pytest plugins),
+  `db/connection.py` (generic),
   `db/clients/<report>.py` (report SQL)
 - **Single project**: `src/`, `tests/` at repository root
 - **Web app**: `backend/src/`, `frontend/src/`
@@ -183,7 +185,7 @@ Examples of foundational tasks (adjust based on your project):
 - [ ] TXXX [P] Additional unit tests (if requested) in tests/unit/
 - [ ] TXXX Security hardening
 - [ ] TXXX Run quickstart.md validation
-- [ ] TXXX Run fleet smoke tests (`pytest tests/ui/fleet_dashboard/`) —
+- [ ] TXXX Run fleet smoke tests (`pytest tests/ui/fleet/`) —
   MUST pass 100% after Layer 0 or navigation changes
 - [ ] TXXX For refactoring, compare before/after test results, confirm tests
   validate the same behavior, and list and explain every pass/fail/skip change

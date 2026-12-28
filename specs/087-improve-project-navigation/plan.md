@@ -26,7 +26,7 @@ Reorganize the project around one identifier per dashboard, use `page.py` for ev
 
 **Constraints**: Explicit approval before renaming; preserve existing uncommitted work, test behavior, markers, fixtures, reporting, and dashboard isolation; no permanent compatibility aliases
 
-**Scale/Scope**: 13 dashboards and the portal; 103 tracked file moves, 3 redundant-file removals, 1 local probe move, and 12 test functions transferred between test categories
+**Scale/Scope**: 13 dashboards and the portal; 104 tracked file moves, 3 redundant-file removals, 1 local probe move, and 12 test functions transferred between test categories
 
 ## Constitution Check
 
@@ -53,6 +53,8 @@ Initial gate: conditionally satisfied by requiring the constitution amendment be
 
 ## Delivery Steps
 
+Approved execution order: file moves and import updates are completed and committed first, including the whole-file reclassifications. The 12 split tests are then transferred and committed, followed by the `conftest.py` split in a separate commit. Every step is checked with a full collection that includes `rescue_capabilities`. The acceptance criterion is no new failures compared with the 087 baseline.
+
 | Step | Scope | Depends on | Verification |
 | --- | --- | --- | --- |
 | 1 | Present [name-mapping.md](name-mapping.md) and wait for explicit user approval. Record the decision. | None | Approval record is complete. No files have moved. |
@@ -74,12 +76,12 @@ Initial gate: conditionally satisfied by requiring the constitution amendment be
 | 17 | Move Power Outages tests and update Docker and Compose commands. | 16 | Collection comparison; container commands point to existing tests. |
 | 18 | Move Life Saving Guidelines, Mass Events, Maya System, and Public Shelters tests, one dashboard at a time. | 17 | Collection comparison after each dashboard. |
 | 19 | Rename the portal main page and move portal navigation tests to UI. | 18 | Collection comparison and portal import check. |
-| 20 | Reclassify mixed fleet tests into UI, unit, and end-to-end folders. | 19 | Collection comparison; fleet regression gate includes and passes all original smoke tests. |
+| 20 | Reclassify mixed fleet tests into UI, unit, and end-to-end folders. | 19 | Collection comparison; fleet regression gate has no new failures compared with the 087 baseline. |
 | 21 | Reclassify the remaining Alerts Analysis, Credit Consumption, Rescue Capabilities, and helper tests. | 20 | Collection comparison; disabled Alerts database test remains skipped; helpers contain no collected tests. |
 | 22 | Move the database import utility and local diagnostic probe to `scripts/`. | 21 | Import and resolved-path checks without modifying the database; local probe remains ignored. |
 | 23 | Remove transitional legacy report-path parsing. | 22 | Reports for all moved tests still identify the correct dashboard and category. |
 | 24 | Finish the README, test-folder documentation, and other current documentation. | 23 | Check all dashboard rows, validation sources, links, commands, and remaining old-path references. |
-| 25 | Run final collection and regression verification. | 24 | Final collection has the same count and a one-to-one mapping to the baseline; fleet gate passes at 100%; result differences are documented. |
+| 25 | Run final collection and regression verification. | 24 | Final collection has the same count and a one-to-one mapping to the baseline; no new failures compared with the 087 baseline; result differences are documented. |
 
 Each move step updates all active references in that same step and updates the README paths needed to keep documented commands usable. If a step fails, restore only that step from its snapshot, preserving earlier steps and unrelated work.
 

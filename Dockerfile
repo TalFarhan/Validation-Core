@@ -33,4 +33,4 @@ ENV HEADLESS=True \
 
 # Single sanity smoke test by default. Override at run time to target another
 # suite, e.g. `docker run ... pytest tests/unit/`.
-CMD ["pytest", "tests/ui/power_outages_dashboard/", "-m", "sanity"]
+CMD ["pytest", "tests/ui/power_outages/", "-m", "sanity"]

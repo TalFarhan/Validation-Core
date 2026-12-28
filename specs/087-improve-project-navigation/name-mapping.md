@@ -1,8 +1,8 @@
 # Old-to-New Name Mapping
 
-**Status**: Pending user approval  
-**Approved by user**: Not yet recorded  
-**Approved mapping revision**: None
+**Status**: Approved  
+**Approved by user**: 2026-12-28  
+**Approved mapping revision**: `42413d6`
 
 This is the complete proposed mapping for the current working tree. No project files have been renamed. The user must explicitly approve this mapping before the first rename or file move. If the working tree changes before implementation, refresh the mapping and obtain approval for any changed entries.
 
@@ -10,10 +10,18 @@ This is the complete proposed mapping for the current working tree. No project f
 
 | Field | Value |
 | --- | --- |
-| Decision | Pending |
-| Date | — |
-| User response | — |
-| Approved changes | — |
+| Decision | Approved |
+| Date | 2026-12-28 |
+| User response | "name-mapping.md is approved, with these conditions" |
+| Approved changes | The complete mapping in revision `42413d6`, including the three removals and the constitution amendment. |
+
+Conditions of approval:
+
+1. Commit `baseline.json`, `findings.md`, and the mapping updates first.
+2. Change the acceptance criterion to "no new failures compared with the 087 baseline".
+3. Do moves and import updates first and commit. Then split the 12 tests and `conftest.py` in separate commits.
+4. After each step verify that pytest collects the same tests by the mapping, including `rescue_capabilities` in the same run.
+5. Check scripts, configs, and docs for old paths, and report how the renames affect ReportPortal test history.
 
 ## Dashboard Identifiers
 

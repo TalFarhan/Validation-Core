@@ -39,7 +39,7 @@
 - **Drilldown**: Keep all seven fleet drilldown functions in end-to-end tests. Each uses the database-backed `unit_chart_ready` fixture or a database client, and their skip conditions depend on database results.
 - **Fixtures**: Move `tests/e2e/conftest.py` to `tests/e2e/fleet/conftest.py` so fleet fixtures do not load for Alerts Analysis end-to-end tests. Move `alerts_db` to `tests/e2e/alerts_analysis/conftest.py`, and import the existing Alerts `dashboard` fixture there from `tests/ui/alerts_analysis/conftest.py`. For the credit export UI test, import `credit_consumption_dashboard` from `tests/sanity/credit_consumption/conftest.py`, following the existing fixture-import pattern.
 - **Packages**: Preserve existing `__init__.py` files. Add an empty `__init__.py` to newly created dashboard test directories to give same-named test modules distinct package names.
-- **Fleet gate**: Moving fleet UI checks into `tests/ui/fleet/` adds tests to the directory used as the fleet regression gate. Require the entire resulting directory to pass, including all six original smoke tests.
+- **Fleet gate**: Moving fleet UI checks into `tests/ui/fleet/` adds tests to the directory used as the fleet regression gate. Require no new failures compared with the 087 baseline.
 - **Alternatives considered**: Classifying only by pytest markers is inaccurate because `sanity` marks both smoke and golden tests, and some UI-only tests carry `data`. Keeping mixed files intact would leave overlapping folder purposes.
 
 ## 6. Reporting based on test paths

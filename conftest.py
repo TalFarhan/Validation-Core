@@ -14,7 +14,12 @@ except ImportError:  # pragma: no cover
 
 from browser_session import ensure_single_tab, install_single_tab_policy, save_auth_state
 from config.settings import settings
-from reports.rp_bundle import finalize_bundle, start_bundle, test_artifact_dir
+from reports.rp_bundle import (
+    finalize_bundle,
+    parse_dashboard_path,
+    start_bundle,
+    test_artifact_dir,
+)
 from reports.test_run_report import (
     RESULTS_DIR,
     RUN_DIR,
@@ -24,6 +29,8 @@ from reports.test_run_report import (
     init_run_dir,
     register_step_listener,
 )
+pytest_plugins = ["tests.helpers.sanity_yaml.plugin"]
+
 AUTH_PATH = Path(settings.AUTH_FILE)
 
 # ReportPortal's pytest agent registers a logging handler when --reportportal is on.
@@ -128,7 +135,7 @@ def _reportportal_enabled(config) -> bool:
 # These helpers derive a human-readable launch name and descriptive launch
 # attributes from the run's target test paths, so launches are identifiable in
 # the ReportPortal UI. They are report-agnostic: tokens come from directory
-# names (tests/<suite_type>/<dashboard>_dashboard/), with no hardcoded
+# names (tests/<suite_type>/<dashboard>/), with no hardcoded
 # per-dashboard table and no domain labels. Nothing here is imported from
 # pages/, db/, or core/. All logic is gated on --reportportal and wrapped so a
 # derivation error can never change a test outcome.
@@ -151,25 +158,14 @@ def _run_target_paths(config) -> list[str]:
 
 def _resolve_tokens(paths) -> tuple[set[str], set[str]]:
     # Derive the set of dashboards and suite types from path strings.
-    # suite_type = the segment right after a `tests` segment.
-    # dashboard  = the next segment ending in `_dashboard`, suffix stripped.
     dashboards: set[str] = set()
     suite_types: set[str] = set()
     for raw in paths:
-        # Drop any pytest node id suffix (file.py::Class::test) and normalize
-        # both path separators to '/'.
-        path_part = str(raw).split("::", 1)[0].replace("\\", "/")
-        segments = [s for s in path_part.split("/") if s and s not in (".", "..")]
-        if "tests" not in segments:
-            continue
-        rest = segments[segments.index("tests") + 1:]
-        if not rest:
-            continue
-        suite_types.add(rest[0])
-        for seg in rest[1:]:
-            if seg.endswith("_dashboard"):
-                dashboards.add(seg[: -len("_dashboard")])
-                break
+        suite_type, dashboard = parse_dashboard_path(raw)
+        if suite_type:
+            suite_types.add(suite_type)
+        if dashboard:
+            dashboards.add(dashboard)
     return dashboards, suite_types
 
 

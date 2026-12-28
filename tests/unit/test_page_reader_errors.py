@@ -308,7 +308,7 @@ Test Steps:
 
 Expected Result: Successful values are preserved and failed reads raise contextual failures."""
     from contextlib import nullcontext
-    from tests.sanity.authorities_status_dashboard import test_screen1_sanity as screen
+    from tests.sanity.authorities_status import test_screen1_sanity as screen
     page = AuthoritiesStatusPage(FakePage())
     node = SimpleNamespace()
     node.first = node
@@ -878,7 +878,7 @@ Expected Result: Successful values are preserved and failed reads raise contextu
 
 
 def fleet_page():
-    from pages.fleet_dashboard.main_dashboard_page import MainDashboardPage
+    from pages.fleet.page import MainDashboardPage
     page = MainDashboardPage.__new__(MainDashboardPage)
     BasePage.__init__(page, FakePage())
     return page
@@ -929,7 +929,7 @@ Test Steps:
 1. Run the reader or caller with the configured fake.
 
 Expected Result: Successful values are preserved and failed reads raise contextual failures."""
-    from tests.ui.fleet_dashboard import dashboard_validation as validation
+    from tests.ui.fleet import dashboard_validation as validation
     error = PlaywrightError('title unreadable') if failure == 'title' else LoadTimeoutError('tooltip unreadable', steps_ms=[1])
     titles = SimpleNamespace(count=Mock(side_effect=error) if failure == 'title' else Mock(return_value=0))
     section = SimpleNamespace(locator=lambda *a: titles, get_by_text=lambda *a, **k: SimpleNamespace(count=lambda: 1))
@@ -967,7 +967,7 @@ Test Steps:
 
 Expected Result: Successful values are preserved and failed reads raise contextual failures."""
     from core.errors import ReadError
-    from tests.e2e import test_chart_drilldown as drilldown
+    from tests.e2e.fleet import test_chart_drilldown as drilldown
     page = fleet_page()
     page.probe_expand_hierarchy = Mock(return_value='absent')
     page.get_chart_segment_labels = Mock(return_value=[])
@@ -1001,7 +1001,7 @@ Expected Result: Successful values are preserved and failed reads raise contextu
 
 
 def credit_page():
-    from pages.credit_consumption.credit_consumption_page import CreditConsumptionPage
+    from pages.credit_consumption.page import CreditConsumptionPage
     page = CreditConsumptionPage.__new__(CreditConsumptionPage)
     BasePage.__init__(page, FakePage())
     return page
@@ -1151,7 +1151,7 @@ Expected Result: An absent spinner is allowed and a stuck spinner fails.
 
 
 def portal_page():
-    from pages.portal.portal_page import PortalPage
+    from pages.portal.page import PortalPage
     page = PortalPage.__new__(PortalPage)
     BasePage.__init__(page, FakePage())
     return page
@@ -1198,7 +1198,7 @@ Test Steps:
 1. Run the reader or caller with the configured fake.
 
 Expected Result: Successful values are preserved and failed reads raise contextual failures."""
-    import pages.portal.portal_page as module
+    import pages.portal.page as module
     page = portal_page()
     control = SimpleNamespace(get_attribute=Mock(return_value='listbox'))
     page._filter_locator = lambda: control
@@ -1222,7 +1222,7 @@ Test Steps:
 1. Run the reader or caller with the configured fake.
 
 Expected Result: Successful values are preserved and failed reads raise contextual failures."""
-    import pages.portal.portal_page as module
+    import pages.portal.page as module
     page = PortalPage = module.PortalPage(FakePage())
     page.page.url = 'https://example.invalid/'
     page._wait_for_dashboard_iframe = lambda: True
@@ -1546,7 +1546,7 @@ Expected Result: Successful values are preserved and failed reads raise contextu
 
 
 def status_picture_page():
-    from pages.status_picture.status_picture_page import StatusPicturePage
+    from pages.alerts_analysis.status_picture_page import StatusPicturePage
     page = StatusPicturePage.__new__(StatusPicturePage)
     BasePage.__init__(page, FakePage())
     return page
@@ -1593,7 +1593,7 @@ Test Steps:
 1. Run the reader or caller with the configured fake.
 
 Expected Result: Successful values are preserved and failed reads raise contextual failures."""
-    import pages.status_picture.status_picture_page as module
+    import pages.alerts_analysis.status_picture_page as module
     page = status_picture_page()
     operation = Mock()
     image = SimpleNamespace(count=lambda: 1)
@@ -1615,7 +1615,7 @@ Test Steps:
 
 Expected Result: Successful values are preserved and failed reads raise contextual failures."""
     from contextlib import nullcontext
-    from tests.sanity.status_picture_dashboard import test_status_picture_validation as module
+    from tests.sanity.alerts_analysis import test_status_picture_validation as module
     monkeypatch.setattr(module, 'apply_golden_range', lambda page: {})
     monkeypatch.setattr(module, 'validation_step', lambda *a: nullcontext())
     dashboard = SimpleNamespace(read_alerts_by_category=lambda: {}, read_top_10_settlements=lambda: {})
@@ -2216,7 +2216,7 @@ def test_credit_overlay_click_uses_report_frame():
 
     Expected Result: The report Frame receives the click script.
     """
-    from pages.credit_consumption.credit_consumption_page import CreditConsumptionPage
+    from pages.credit_consumption.page import CreditConsumptionPage
 
     page = CreditConsumptionPage.__new__(CreditConsumptionPage)
     BasePage.__init__(page, FakePage())
@@ -2246,7 +2246,7 @@ def test_fleet_unmeasurable_shape_is_skipped():
 
     Expected Result: An open page skips the glyph. A closed page fails.
     """
-    from pages.fleet_dashboard.main_dashboard_page import MainDashboardPage
+    from pages.fleet.page import MainDashboardPage
     from core.errors import ReadError
 
     page = MainDashboardPage.__new__(MainDashboardPage)
@@ -2270,7 +2270,7 @@ def test_portal_environment_combobox_opens_from_selection_label():
 
     Expected Result: The visible selection label is clicked.
     """
-    from pages.portal.portal_page import PortalPage
+    from pages.portal.page import PortalPage
 
     page = PortalPage.__new__(PortalPage)
     combo = Mock()

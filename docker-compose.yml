@@ -16,4 +16,4 @@ services:
       # runs fine without it (the test fails fast and still exports artifacts).
       # Uncomment only if the file exists on the host.
       - ./auth_state.json:/app/auth_state.json:ro
-    command: ["pytest", "tests/ui/power_outages_dashboard/", "-m", "sanity"]
+    command: ["pytest", "tests/ui/power_outages/", "-m", "sanity"]

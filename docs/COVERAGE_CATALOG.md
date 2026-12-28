@@ -7,8 +7,8 @@
 
 | שכבה | אחראי | מעדכן בשינוי |
 |------|--------|---------------|
-| מידות DAX / ויזואלים / כותרות בעברית | צוות BI | `pages/fleet_dashboard/main_dashboard_page.py` + קטלוג זה |
-| עמודות / סטטוסים במחסן (`IsActive`, טבלאות FACT) | Data / Warehouse | `db/client.py` + קטלוג זה |
+| מידות DAX / ויזואלים / כותרות בעברית | צוות BI | `pages/fleet/page.py` + קטלוג זה |
+| עמודות / סטטוסים במחסן (`IsActive`, טבלאות FACT) | Data / Warehouse | `db/clients/fleet.py` + קטלוג זה |
 | טסטים, הרצה, דוחות | Validation / QA | `tests/**` |
 
 ---
@@ -27,17 +27,17 @@
 
 ב-FACT אין להסתמך על `Unit` / `VehicleSource` שעל שורת ה-FACT עצמה —  
 ב-Power BI הסלייסרים יושבים על DIM ומסננים את כרטיסי זוכו/שווסתו דרך קשר `VehicleID`.  
-לכן ב-`db/client.py` סינון FACT נעשה כך:  
+לכן ב-`db/clients/fleet.py` סינון FACT נעשה כך:  
 `FACT.Environment` + `VehicleID IN (SELECT … FROM DIM WHERE Unit/SubUnit/Category/Source …)`.
 
 > **מקור האמת:** התנהגות כרטיסי ה-KPI ב-Power BI (כולל cross-filter מסלייסרים דרך DIM).  
-> אם BI משנים את הקשרים במודל — לעדכן כאן ואת `db/client.py` יחד.
+> אם BI משנים את הקשרים במודל — לעדכן כאן ואת `db/clients/fleet.py` יחד.
 
 מיפוי בקוד:
 
-- UI: `pages/fleet_dashboard/main_dashboard_page.py` → `_KPI_TITLES`
-- DB: `db/client.py` → `_table_for` / `_DIM_STATUS_FILTERS`
-- טיפוסים: `tests/ui/fleet_dashboard/dashboard_validation.py` → `KPI_TYPES`
+- UI: `pages/fleet/page.py` → `_KPI_TITLES`
+- DB: `db/clients/fleet.py` → `_table_for` / `_DIM_STATUS_FILTERS`
+- טיפוסים: `tests/ui/fleet/dashboard_validation.py` → `KPI_TYPES`
 - הגדרות טבלאות: `DB_TABLE`, `DB_WITHDRAWN_TABLE`, `DB_ALLOCATED_TABLE`
 
 ---
@@ -86,9 +86,9 @@
 מיפוי בקוד:
 
 - UI: `MainDashboardPage` → `_CHART_TITLES`, `hover_chart` / `get_tooltip_text` / `parse_tooltip_entries`
-- DB: `tests/ui/fleet_dashboard/dashboard_validation.py` → `CHART_DB_BREAKDOWNS`, `assert_chart_tooltips_match_db_sample`, `assert_chart_labels_match_db_sample`
-- טסטים: `tests/e2e/test_chart_tooltips.py`, `tests/e2e/test_chart_validation.py`
-- הסתעפות: `expand_chart_hierarchy` / `expand_via_tooltip_drilldown` / `drill_up_chart` / `count_by_sub_unit` → `tests/e2e/test_chart_drilldown.py`
+- DB: `tests/ui/fleet/dashboard_validation.py` → `CHART_DB_BREAKDOWNS`, `assert_chart_tooltips_match_db_sample`, `assert_chart_labels_match_db_sample`
+- טסטים: `tests/e2e/fleet/test_chart_tooltips.py`, `tests/e2e/fleet/test_chart_validation.py`
+- הסתעפות: `expand_chart_hierarchy` / `expand_via_tooltip_drilldown` / `drill_up_chart` / `count_by_sub_unit` → `tests/e2e/fleet/test_chart_drilldown.py`
 
 > **הסתעפות / כינוס (זוג הפוך):**  
 > - **הסתעפות** = ירידה ברמה (Unit → SubUnit). אייקון חצים מחוברים / טולטיפ.  
@@ -121,16 +121,16 @@
 
 | אזור | קובץ | Markers | מה מכוסה |
 |------|------|---------|----------|
-| Smoke טעינה | `tests/ui/fleet_dashboard/test_dashboard_smoke.py` | `sanity` | **SLA טעינה ≤5s** (`DASHBOARD_LOAD_SLA_MS`), KPI≥0, iframe, slicers, charts, table |
-| UX פילטרים | `tests/ui/fleet_dashboard/test_dashboard_filters.py` | `sanity` | צמצום מונים, cascading SubUnit, clear |
-| KPI vs DB | `tests/e2e/test_kpi_validation.py` | `data`, `regression` | baseline + מחוז + פילטר משולב |
-| מטריצת פילטרים | `tests/e2e/test_filter_matrix.py` | `data`, `regression` | single/combined מתוך JSON |
-| טאבים / טבלה / חיפוש | `tests/e2e/test_table_validation.py` | `data`, `regression` | KPI↔DB, שורות↔KPI, search, **לחיצת שורה→cross-filter** |
-| גרפים | `tests/e2e/test_chart_validation.py` | `data`, `regression` | נראות + תוויות↔DB (source/unit); category/withdrawal = נראות + distinct |
-| טולטיפ גרפים | `tests/e2e/test_chart_tooltips.py` | `sanity`, `data`, `regression` | הופעה/סגירה + ערך מול DB (source/unit/withdrawal) |
-| הסתעפות גרפים | `tests/e2e/test_chart_drilldown.py` | `sanity`, `data`, `regression` | הדר + **טולטיפ הסתעפות**; Unit→SubUnit מול DB; פילטרים |
-| אינווריאנטים | `tests/e2e/test_data_invariants.py` | `data`, `regression` | כללי עקביות |
-| קצוות | `tests/e2e/test_edge_cases.py` | `data`, `regression` | zero-count, clear, refresh, FACT KPIs |
+| Smoke טעינה | `tests/ui/fleet/test_dashboard_smoke.py` | `sanity` | **SLA טעינה ≤5s** (`DASHBOARD_LOAD_SLA_MS`), KPI≥0, iframe, slicers, charts, table |
+| UX פילטרים | `tests/ui/fleet/test_dashboard_filters.py` | `sanity` | צמצום מונים, cascading SubUnit, clear |
+| KPI vs DB | `tests/e2e/fleet/test_kpi_validation.py` | `data`, `regression` | baseline + מחוז + פילטר משולב |
+| מטריצת פילטרים | `tests/e2e/fleet/test_filter_matrix.py` | `data`, `regression` | single/combined מתוך JSON |
+| טאבים / טבלה / חיפוש | `tests/e2e/fleet/test_table_validation.py` | `data`, `regression` | KPI↔DB, שורות↔KPI, search, **לחיצת שורה→cross-filter** |
+| גרפים | `tests/e2e/fleet/test_chart_validation.py` | `data`, `regression` | נראות + תוויות↔DB (source/unit); category/withdrawal = נראות + distinct |
+| טולטיפ גרפים | `tests/e2e/fleet/test_chart_tooltips.py` | `sanity`, `data`, `regression` | הופעה/סגירה + ערך מול DB (source/unit/withdrawal) |
+| הסתעפות גרפים | `tests/e2e/fleet/test_chart_drilldown.py` | `sanity`, `data`, `regression` | הדר + **טולטיפ הסתעפות**; Unit→SubUnit מול DB; פילטרים |
+| אינווריאנטים | `tests/e2e/fleet/test_data_invariants.py` | `data`, `regression` | כללי עקביות |
+| קצוות | `tests/e2e/fleet/test_edge_cases.py` | `data`, `regression` | zero-count, clear, refresh, FACT KPIs |
 
 ---
 
@@ -139,7 +139,7 @@
 - [ ] שינוי כותרת KPI / גרף / טאב → עדכון `_KPI_TITLES` / `_CHART_TITLES` / `_tab(...)` + שורה בקטלוג
 - [ ] שינוי מבנה טולטיפ Power BI / כותרת שדה בטולטיפ → עדכון `hover_chart` / `parse_tooltip_entries` / helpers
 - [ ] שינוי היררכיית גרף / כפתורי הסתעפות → עדכון `expand_chart_hierarchy` / `count_by_sub_unit` / `test_chart_drilldown.py`
-- [ ] שינוי לוגיקת מידה (DAX) → עדכון `_table_for` / `_DIM_STATUS_FILTERS` ב-`db/client.py` + טסט אינווריאנט אם צריך
+- [ ] שינוי לוגיקת מידה (DAX) → עדכון `_table_for` / `_DIM_STATUS_FILTERS` ב-`db/clients/fleet.py` + טסט אינווריאנט אם צריך
 - [ ] Slicer חדש / שינוי שם → `_SLICER_LISTBOXES` + `data/fleet/filters.json` + מטריצה
 - [ ] טבלת FACT חדשה ל-KPI → `DB_WITHDRAWN_TABLE` / `DB_ALLOCATED_TABLE` + קטלוג
 - [ ] שינוי עמודת סיבת זיכוי / `TransferReason` → עדכון `count_by_withdrawal_reason` + טולטיפ/תוויות withdrawal
@@ -156,27 +156,27 @@ UI נקרא דרך Layer 2 (`KPI.number` / `KPI.read_text` / `KPI.scale` / `Char
 
 | מידה (עוגן ב-UI) | visual | category_id | מקור / SQL | טסט |
 |-------------------|--------|-------------|------------|------|
-| אזורי התרעה תחת ירי | kpi | `1`, `2`, `10` (כל אחד במידה נפרדת) | `[FACT].[AlertsRedWeb]`, `COUNT(DISTINCT [WarningZoneName])`, `AlertDate >= :start_date AND < :end_date`, `CategoryID = :category_id` | `tests/ui/alerts_analysis_dashboard/test_db_parity.py` |
-| אוכלוסייה מותרעת | kpi | `1`, `2`, `10` (כל אחד במידה נפרדת) | אותו חלון; `ISNULL(SUM(MAX(LesserWarningAreaPopulation) per LesserWarningAreaID), 0)` | `tests/ui/alerts_analysis_dashboard/test_db_parity.py` |
+| אזורי התרעה תחת ירי | kpi | `1`, `2`, `10` (כל אחד במידה נפרדת) | `[FACT].[AlertsRedWeb]`, `COUNT(DISTINCT [WarningZoneName])`, `AlertDate >= :start_date AND < :end_date`, `CategoryID = :category_id` | `tests/e2e/alerts_analysis/test_db_parity.py` |
+| אוכלוסייה מותרעת | kpi | `1`, `2`, `10` (כל אחד במידה נפרדת) | אותו חלון; `ISNULL(SUM(MAX(LesserWarningAreaPopulation) per LesserWarningAreaID), 0)` | `tests/e2e/alerts_analysis/test_db_parity.py` |
 | מד (gauge) | gauge | — | אין כותרת ואין שאילתת מכנה מאושרות עדיין | — |
-| עשרת היישובים עם כמות ההתרעות הגבוהה ביותר | chart | — | stub `SETTLEMENTS_CHART_SQL` (`SELECT 'placeholder'`, שתי עמודות). לא שאילתת מחסן מאושרת | `tests/ui/alerts_analysis_dashboard/test_db_parity.py` |
-| מפת התרעות ביישובים | map | — | stub `MAP_PRESENCE_SQL` (`SELECT 'placeholder'`). נוכחות: `value` כולל 0, `empty` רק בלי מספר ובלי סימנים | `tests/ui/alerts_analysis_dashboard/test_db_parity.py` |
-| סיכון לפי מדיניות התגוננות ברגע | kpi (text) | — | stub `POLICY_STATUS_SQL` (`SELECT 'placeholder'`). השוואת טקסט, לא מספר | `tests/ui/alerts_analysis_dashboard/test_db_parity.py` |
-| היום / אתמול / סה"כ בטווח שנבחר | kpi | scope `ירי רקטות וטילים`, `category_id` `1` | stub `THREAT_KPI_STUB_SQL` (`SELECT 0`). לא שאילתת מחסן מאושרת | `tests/ui/alerts_analysis_dashboard/test_db_parity.py` |
-| היום / אתמול / סה"כ בטווח שנבחר | kpi | scope `חדירת מחבלים`, `category_id` `2` | stub `THREAT_KPI_STUB_SQL` (`SELECT 0`). לא שאילתת מחסן מאושרת | `tests/ui/alerts_analysis_dashboard/test_db_parity.py` |
-| היום / אתמול / סה"כ בטווח שנבחר | kpi | scope `חדירת כלי טיס עוין`, `category_id` `10` | stub `THREAT_KPI_STUB_SQL` (`SELECT 0`). לא שאילתת מחסן מאושרת | `tests/ui/alerts_analysis_dashboard/test_db_parity.py` |
-| היום / אתמול / סה"כ בטווח שנבחר | kpi | scope `אוכלוסייה מותרעת`, בלי `category_id` | stub `POPULATION_KPI_STUB_SQL` (`SELECT 0`). לא שאילתת מחסן מאושרת | `tests/ui/alerts_analysis_dashboard/test_db_parity.py` |
-| היום / אתמול / סה"כ בטווח שנבחר | kpi | scope `אזורי התרעה תחת ירי`, בלי `category_id` | stub `AREA_KPI_STUB_SQL` (`SELECT 0`). לא שאילתת מחסן מאושרת | `tests/ui/alerts_analysis_dashboard/test_db_parity.py` |
-| עשרת הישובים עם כמות ההתרעות הגבוהה ביותר ביממה הנוכחית והקודמת | chart | — | stub `PERIOD_COMPARISON_CHART_SQL` (שתי עמודות, `WHERE 1 = 0`, בלי `:start_date` ובלי `AlertDate`). הכותרת סטטית ואינה עוקבת אחרי סלייסר הזמן | `tests/ui/alerts_analysis_dashboard/test_db_parity.py` |
-| עמוד אוכלוסייה: התרעות לפי מחוז, התרעות לפי תאריך, גרף התרעות וגם ממוצע לפי שעה, אוכלוסייה מותרעת לפי יישוב (סדרות מותרעת / לא מותרעת) | chart | scope `ניתוח התרעות` | stub `POPULATION_PAGE_CHART_STUB_SQL`. לא שאילתת מחסן. זהויות UI בלבד | `tests/ui/alerts_analysis_dashboard/test_population_invariants.py` |
-| סה"כ אוכלוסייה / אוכלוסייה מותרעת / אוכלוסייה לא ממוגנת | kpi | scope `ניתוח התרעות` | stub `POPULATION_PAGE_KPI_STUB_SQL` (`SELECT 0`). לא שאילתת מחסן. `test_db_parity.py` מוציא את ה-scope הזה | `tests/ui/alerts_analysis_dashboard/test_population_invariants.py` |
+| עשרת היישובים עם כמות ההתרעות הגבוהה ביותר | chart | — | stub `SETTLEMENTS_CHART_SQL` (`SELECT 'placeholder'`, שתי עמודות). לא שאילתת מחסן מאושרת | `tests/e2e/alerts_analysis/test_db_parity.py` |
+| מפת התרעות ביישובים | map | — | stub `MAP_PRESENCE_SQL` (`SELECT 'placeholder'`). נוכחות: `value` כולל 0, `empty` רק בלי מספר ובלי סימנים | `tests/e2e/alerts_analysis/test_db_parity.py` |
+| סיכון לפי מדיניות התגוננות ברגע | kpi (text) | — | stub `POLICY_STATUS_SQL` (`SELECT 'placeholder'`). השוואת טקסט, לא מספר | `tests/e2e/alerts_analysis/test_db_parity.py` |
+| היום / אתמול / סה"כ בטווח שנבחר | kpi | scope `ירי רקטות וטילים`, `category_id` `1` | stub `THREAT_KPI_STUB_SQL` (`SELECT 0`). לא שאילתת מחסן מאושרת | `tests/e2e/alerts_analysis/test_db_parity.py` |
+| היום / אתמול / סה"כ בטווח שנבחר | kpi | scope `חדירת מחבלים`, `category_id` `2` | stub `THREAT_KPI_STUB_SQL` (`SELECT 0`). לא שאילתת מחסן מאושרת | `tests/e2e/alerts_analysis/test_db_parity.py` |
+| היום / אתמול / סה"כ בטווח שנבחר | kpi | scope `חדירת כלי טיס עוין`, `category_id` `10` | stub `THREAT_KPI_STUB_SQL` (`SELECT 0`). לא שאילתת מחסן מאושרת | `tests/e2e/alerts_analysis/test_db_parity.py` |
+| היום / אתמול / סה"כ בטווח שנבחר | kpi | scope `אוכלוסייה מותרעת`, בלי `category_id` | stub `POPULATION_KPI_STUB_SQL` (`SELECT 0`). לא שאילתת מחסן מאושרת | `tests/e2e/alerts_analysis/test_db_parity.py` |
+| היום / אתמול / סה"כ בטווח שנבחר | kpi | scope `אזורי התרעה תחת ירי`, בלי `category_id` | stub `AREA_KPI_STUB_SQL` (`SELECT 0`). לא שאילתת מחסן מאושרת | `tests/e2e/alerts_analysis/test_db_parity.py` |
+| עשרת הישובים עם כמות ההתרעות הגבוהה ביותר ביממה הנוכחית והקודמת | chart | — | stub `PERIOD_COMPARISON_CHART_SQL` (שתי עמודות, `WHERE 1 = 0`, בלי `:start_date` ובלי `AlertDate`). הכותרת סטטית ואינה עוקבת אחרי סלייסר הזמן | `tests/e2e/alerts_analysis/test_db_parity.py` |
+| עמוד אוכלוסייה: התרעות לפי מחוז, התרעות לפי תאריך, גרף התרעות וגם ממוצע לפי שעה, אוכלוסייה מותרעת לפי יישוב (סדרות מותרעת / לא מותרעת) | chart | scope `ניתוח התרעות` | stub `POPULATION_PAGE_CHART_STUB_SQL`. לא שאילתת מחסן. זהויות UI בלבד | `tests/ui/alerts_analysis/test_population_invariants.py` |
+| סה"כ אוכלוסייה / אוכלוסייה מותרעת / אוכלוסייה לא ממוגנת | kpi | scope `ניתוח התרעות` | stub `POPULATION_PAGE_KPI_STUB_SQL` (`SELECT 0`). לא שאילתת מחסן. `test_db_parity.py` מוציא את ה-scope הזה | `tests/ui/alerts_analysis/test_population_invariants.py` |
 
 מיפוי בקוד:
 
 - UI גנרי: `core/components/kpi.py` (`KPI.number`, `KPI.read_text`, `KPI.scale`), `core/components/chart.py` (`Chart.read`), `core/components/visual.py` (`classify_presence`) — ללא כותרות דומיין
 - מנוע: `tests/helpers/db_parity_engine.py` → `validate_dashboard_generic`
-- חוזה מידות: `data/alerts/alerts_contract.yaml`
-- DB runner: `db/clients/alerts.py` → `AlertsDBRunner.scalar` / `rows` / `cell` (SQLAlchemy `text()` binds)
+- חוזה מידות: `data/alerts_analysis/alerts_contract.yaml`
+- DB runner: `db/clients/alerts_analysis.py` → `AlertsDBRunner.scalar` / `rows` / `cell` (SQLAlchemy `text()` binds)
 - דף / סלייסר טווח תאריכים: `pages/alerts_analysis/page.py` → `AlertsAnalysisPage.select_date_range`
 - עמוד אוכלוסייה: `pages/alerts_analysis/population_page.py` → `AlertsPopulationPage`
 - הגדרה: `DB_ALERTS_NAME` ב-`config/settings.py`; Marker: `db_parity` ב-`pytest.ini`
@@ -188,7 +188,7 @@ UI נקרא דרך Layer 2 (`KPI.number` / `KPI.read_text` / `KPI.scale` / `Char
 
 ## 9. דשבורד צריכת אשראי — UI Sanity (רשומת זהב)
 
-בדיקות מול `data/credit/db_sanity_purim2026.yaml` (snapshot פורים 2026). אין לקוח מחסן ואין `db/clients/credit.py` בslice הזה. המקור הוא קובץ הזהב, לא SQL.
+בדיקות מול `data/credit_consumption/db_sanity_purim2026.yaml` (snapshot פורים 2026). אין לקוח מחסן ואין `db/clients/credit_consumption.py` בslice הזה. המקור הוא קובץ הזהב, לא SQL.
 
 | מפתח ב-YAML | שיטה בדף | טסט |
 |-------------|----------|------|
@@ -201,17 +201,17 @@ UI נקרא דרך Layer 2 (`KPI.number` / `KPI.read_text` / `KPI.scale` / `Char
 
 מיפוי בקוד:
 
-- דף: `pages/credit_consumption/credit_consumption_page.py` (`CreditConsumptionPage`)
+- דף: `pages/credit_consumption/page.py` (`CreditConsumptionPage`)
 - ייצוא לעשן: `pages/credit_consumption/page.py`
-- מתקן: `tests/sanity/credit_consumption_dashboard/conftest.py`
-- טסטים: `tests/sanity/credit_consumption_dashboard/test_data_validation.py`
+- מתקן: `tests/sanity/credit_consumption/conftest.py`
+- טסטים: `tests/sanity/credit_consumption/test_data_validation.py`
 - Layer 2 מורכב: `KPI`, `Slicer` (כותרות ו-role names נשארות בדף)
 
 ---
 
 ## 10. דשבורד פניות הסברה — UI Sanity (רשומת זהב)
 
-בדיקות מול `data/hasbara/db_sanity.yaml` (אוקטובר 2026). אין לקוח מחסן ואין `db/clients/hasbara.py`. המקור הוא קובץ הזהב, לא SQL. `apply_date_range` לוחץ פעם אחת על מתג סרגל הסינון `כלל התאריכים` או `יום נוכחי` כששדות תאריך ההתחלה והסיום מוסתרים או נעולים, ואז ממלא את `dashboard_info.date_range`. גריד מפורט וטבלת "הצג כטבלה" נגללים דרך `collect_virtualized_rows`. לקובץ הזהב אין השוואת `last_updated`.
+בדיקות מול `data/public_inquiries/db_sanity.yaml` (אוקטובר 2026). אין לקוח מחסן ואין `db/clients/public_inquiries.py`. המקור הוא קובץ הזהב, לא SQL. `apply_date_range` לוחץ פעם אחת על מתג סרגל הסינון `כלל התאריכים` או `יום נוכחי` כששדות תאריך ההתחלה והסיום מוסתרים או נעולים, ואז ממלא את `dashboard_info.date_range`. גריד מפורט וטבלת "הצג כטבלה" נגללים דרך `collect_virtualized_rows`. לקובץ הזהב אין השוואת `last_updated`.
 
 | מפתח ב-YAML | שיטה בדף | טסט |
 |-------------|----------|------|
@@ -226,16 +226,16 @@ UI נקרא דרך Layer 2 (`KPI.number` / `KPI.read_text` / `KPI.scale` / `Char
 מיפוי בקוד:
 
 - דף: `pages/public_inquiries/page.py` (`PublicInquiriesPage`)
-- מתקן: `tests/sanity/public_inquiries_dashboard/conftest.py`
-- טסטים: `tests/sanity/public_inquiries_dashboard/test_data_validation.py`
-- עשן טריות (לא חלק מהרשומה): `tests/ui/public_inquiries_dashboard/test_dashboard_smoke.py`
+- מתקן: `tests/sanity/public_inquiries/conftest.py`
+- טסטים: `tests/sanity/public_inquiries/test_data_validation.py`
+- עשן טריות (לא חלק מהרשומה): `tests/ui/public_inquiries/test_dashboard_smoke.py`
 - Layer 2 מורכב: `KPI`, `Slicer`, `VisualTable`, `core/components/virtual_grid.py` (כותרות נשארות בדף)
 
 ---
 
 ## 11. דשבורד תמ״צ חוסן — UI Sanity
 
-בדיקות מול `data/hosen/db_sanity.yaml`. אין לקוח מחסן ואין `db/clients/hosen.py`. המקור הוא קובץ הזהב, לא SQL. מסך 1 הוא המסך שנפתח בלי מעבר טאב. לפני הקריאה, `select_screen_1_filter` בוחר כל ערך תחת `filters`. מסך 2 נפתח אחר כך עם `open_investigation_screen`. מסך 3 נפתח עם `open_geographic_screen`. מסך 4 נפתח עם `open_excel_export_screen` וקורא את הטבלה שעל המסך, בלי הורדת קובץ. עשן הטריות נשאר `verify_freshness()`.
+בדיקות מול `data/hosen_status/db_sanity.yaml`. אין לקוח מחסן ואין `db/clients/hosen_status.py`. המקור הוא קובץ הזהב, לא SQL. מסך 1 הוא המסך שנפתח בלי מעבר טאב. לפני הקריאה, `select_screen_1_filter` בוחר כל ערך תחת `filters`. מסך 2 נפתח אחר כך עם `open_investigation_screen`. מסך 3 נפתח עם `open_geographic_screen`. מסך 4 נפתח עם `open_excel_export_screen` וקורא את הטבלה שעל המסך, בלי הורדת קובץ. עשן הטריות נשאר `verify_freshness()`.
 
 | מפתח ב-YAML | שיטה בדף | טסט |
 |-------------|----------|------|
@@ -262,18 +262,18 @@ UI נקרא דרך Layer 2 (`KPI.number` / `KPI.read_text` / `KPI.scale` / `Char
 מיפוי בקוד:
 
 - דף: `pages/hosen_status/page.py` (`HosenStatusPage`)
-- מתקן: `tests/sanity/hosen_status_dashboard/conftest.py`
-- טסט מסך 1: `tests/sanity/hosen_status_dashboard/test_screen1_sanity.py`
-- טסט מסך 2: `tests/sanity/hosen_status_dashboard/test_screen2_sanity.py`
-- טסט מסך 3: `tests/sanity/hosen_status_dashboard/test_screen3_sanity.py`
-- טסט מסך 4: `tests/sanity/hosen_status_dashboard/test_screen4_sanity.py`
-- עשן טריות: `tests/ui/hosen_status_dashboard/test_dashboard_smoke.py`
+- מתקן: `tests/sanity/hosen_status/conftest.py`
+- טסט מסך 1: `tests/sanity/hosen_status/test_screen1_sanity.py`
+- טסט מסך 2: `tests/sanity/hosen_status/test_screen2_sanity.py`
+- טסט מסך 3: `tests/sanity/hosen_status/test_screen3_sanity.py`
+- טסט מסך 4: `tests/sanity/hosen_status/test_screen4_sanity.py`
+- עשן טריות: `tests/ui/hosen_status/test_dashboard_smoke.py`
 
 ---
 
 ## 12. דשבורד הערכת מצב רשויות — UI Sanity (מסך 1, מסך 2 ומסך 3)
 
-בדיקות מול `data/reshuyot/db_sanity.yaml`. אין לקוח מחסן. המקור הוא קובץ הזהב, לא SQL. `title` נשאר בקובץ ואינו נבדק: במסך 1 הוא מדולג, במסך 2 הוא יעד ניווט בלבד (`open_screen_2`), במסך 3 הוא יעד ניווט בלבד (`open_screen_3`). `grade_trends` בקובץ הוא null; שורות המגמה נטענות כמפתח אח `data`. עשן הטריות נשאר `verify_freshness()`.
+בדיקות מול `data/authorities_status/db_sanity.yaml`. אין לקוח מחסן. המקור הוא קובץ הזהב, לא SQL. `title` נשאר בקובץ ואינו נבדק: במסך 1 הוא מדולג, במסך 2 הוא יעד ניווט בלבד (`open_screen_2`), במסך 3 הוא יעד ניווט בלבד (`open_screen_3`). `grade_trends` בקובץ הוא null; שורות המגמה נטענות כמפתח אח `data`. עשן הטריות נשאר `verify_freshness()`.
 
 ### מסך 1 — `dashboard.screen_1_national_status`
 
@@ -310,7 +310,7 @@ UI נקרא דרך Layer 2 (`KPI.number` / `KPI.read_text` / `KPI.scale` / `Char
 
 ### מסך 4 — `dashboard.screen_4_protection_and_activation`
 
-המקור הוא `data/reshuyot/db_sanity.yaml`, לא SQL.
+המקור הוא `data/authorities_status/db_sanity.yaml`, לא SQL.
 
 | מפתח ב-YAML | שיטה בדף | טסט |
 |-------------|----------|------|
@@ -364,16 +364,16 @@ UI נקרא דרך Layer 2 (`KPI.number` / `KPI.read_text` / `KPI.scale` / `Char
 - מסך 5: `pages/authorities_status/screen5.py` (`AuthoritiesStatusScreen5`)
 - מסך 6: `pages/authorities_status/screen6.py` (`AuthoritiesStatusScreen6`)
 - מסך 7: `pages/authorities_status/screen7.py` (`AuthoritiesStatusScreen7`)
-- עוזר השוואה למסכים 4–7: `tests/sanity/authorities_status_dashboard/yaml_screen.py`
-- מתקן: `tests/sanity/authorities_status_dashboard/conftest.py`
-- טסט מסך 1: `tests/sanity/authorities_status_dashboard/test_screen1_sanity.py`
-- טסט מסך 2: `tests/sanity/authorities_status_dashboard/test_screen2_sanity.py`
-- טסט מסך 3: `tests/sanity/authorities_status_dashboard/test_screen3_sanity.py`
-- טסט מסך 4: `tests/sanity/authorities_status_dashboard/test_screen4_sanity.py`
-- טסט מסך 5: `tests/sanity/authorities_status_dashboard/test_screen5_sanity.py`
-- טסט מסך 6: `tests/sanity/authorities_status_dashboard/test_screen6_sanity.py`
-- טסט מסך 7: `tests/sanity/authorities_status_dashboard/test_screen7_sanity.py`
-- עשן טריות (לא חלק מהרשומה): `tests/ui/authorities_status_dashboard/test_dashboard_smoke.py`
+- עוזר השוואה למסכים 4–7: `tests/sanity/authorities_status/yaml_screen.py`
+- מתקן: `tests/sanity/authorities_status/conftest.py`
+- טסט מסך 1: `tests/sanity/authorities_status/test_screen1_sanity.py`
+- טסט מסך 2: `tests/sanity/authorities_status/test_screen2_sanity.py`
+- טסט מסך 3: `tests/sanity/authorities_status/test_screen3_sanity.py`
+- טסט מסך 4: `tests/sanity/authorities_status/test_screen4_sanity.py`
+- טסט מסך 5: `tests/sanity/authorities_status/test_screen5_sanity.py`
+- טסט מסך 6: `tests/sanity/authorities_status/test_screen6_sanity.py`
+- טסט מסך 7: `tests/sanity/authorities_status/test_screen7_sanity.py`
+- עשן טריות (לא חלק מהרשומה): `tests/ui/authorities_status/test_dashboard_smoke.py`
 
 ---
 
@@ -385,7 +385,7 @@ names, no hardcoded table). Base values stay in `pytest.ini`.
 
 | Run target | Launch name | Launch attributes |
 |------------|-------------|-------------------|
-| Single dashboard under one suite type (e.g. `tests/sanity/authorities_status_dashboard/`) | `<Dashboard Words> Dashboard - <SuiteType>` (e.g. `Authorities Status Dashboard - Sanity`) | `env:local`, `suite:ui`, `dashboard:<name>`, `type:<suite_type>` |
+| Single dashboard under one suite type (e.g. `tests/sanity/authorities_status/`) | `<Dashboard Words> Dashboard - <SuiteType>` (e.g. `Authorities Status Dashboard - Sanity`) | `env:local`, `suite:ui`, `dashboard:<name>`, `type:<suite_type>` |
 | Full suite / multiple dashboards | `Validation-Core UI Suite` (unchanged) | `env:local`, `suite:ui`, `dashboard:all` (+ `type:<suite_type>` only if a single suite type) |
 | Explicit `--rp-launch` / `RP_LAUNCH` | the explicit value (wins) | base + path-derived, de-duplicated |
 
@@ -396,7 +396,7 @@ Disabled runs (no `--reportportal`) compute nothing and are unchanged. See
 
 ## 14. דשבורד מרס"ל — UI Sanity (רשומת זהב)
 
-בדיקות מול `data/marsel/db_sanity.yaml` במפתח `dashboard`. אין לקוח מחסן. המקור הוא קובץ הזהב, לא SQL. הפתיחה היא `MarsalPage.navigate`. `title` ו-`direction` אינם נתונים. עשן הטריות נשאר `verify_freshness()`.
+בדיקות מול `data/marsal/db_sanity.yaml` במפתח `dashboard`. אין לקוח מחסן. המקור הוא קובץ הזהב, לא SQL. הפתיחה היא `MarsalPage.navigate`. `title` ו-`direction` אינם נתונים. עשן הטריות נשאר `verify_freshness()`.
 
 | מפתח ב-YAML | שיטה בדף | טסט |
 |-------------|----------|------|
@@ -414,8 +414,8 @@ Disabled runs (no `--reportportal`) compute nothing and are unchanged. See
 מיפוי בקוד:
 
 - דף: `pages/marsal/page.py` (`MarsalPage`)
-- מתקן: `tests/sanity/marsal_dashboard/conftest.py`
-- עוזר השוואה: `tests/sanity/marsal_dashboard/yaml_screen.py`
-- טסט: `tests/sanity/marsal_dashboard/test_dashboard_sanity.py`
-- רשומת זהב: `data/marsel/db_sanity.yaml`
-- עשן טריות (לא חלק מהרשומה): `tests/ui/marsal_dashboard/test_dashboard_smoke.py`
+- מתקן: `tests/sanity/marsal/conftest.py`
+- עוזר השוואה: `tests/sanity/marsal/yaml_screen.py`
+- טסט: `tests/sanity/marsal/test_dashboard_sanity.py`
+- רשומת זהב: `data/marsal/db_sanity.yaml`
+- עשן טריות (לא חלק מהרשומה): `tests/ui/marsal/test_dashboard_smoke.py`

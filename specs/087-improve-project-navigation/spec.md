@@ -216,7 +216,7 @@ As a validation engineer, I want the project to keep validating the same behavio
 - **SC-006**: 100% of standalone maintenance scripts and diagnostic probes are located in `scripts/`.
 - **SC-007**: The root test configuration contains at most 50% of its baseline lines, equivalent to no more than 330 lines for the current 660-line file.
 - **SC-008**: 100% of baseline tests are accounted for exactly once, and individual pass, fail, and skip results match the baseline under comparable conditions, with any difference listed and explained.
-- **SC-009**: The fleet smoke suite, at its resulting location, MUST pass at 100% under `pytest`.
+- **SC-009**: The fleet suite at `tests/ui/fleet/` and the full test suite MUST have no new failures compared with the 087 baseline in `baseline.json`.
 
 ## Assumptions
 

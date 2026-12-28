@@ -49,9 +49,9 @@ class OverlayBrowser:
 def _overlay_call(kind, browser):
     from pages.alerts_analysis.population_page import AlertsPopulationPage
     from pages.authorities_status.page import AuthoritiesStatusPage
-    from pages.credit_consumption.credit_consumption_page import CreditConsumptionPage
+    from pages.credit_consumption.page import CreditConsumptionPage
     from pages.public_inquiries.page import PublicInquiriesPage
-    from pages.status_picture.status_picture_page import StatusPicturePage
+    from pages.alerts_analysis.status_picture_page import StatusPicturePage
 
     pages = {
         "population": (AlertsPopulationPage, "_dismiss_overlay"),
@@ -143,7 +143,7 @@ def test_period_menu_dismissal():
 
     Expected Result: The header is restored, the control is toggled, and Escape is sent to the control.
     """
-    from pages.credit_consumption.credit_consumption_page import CreditConsumptionPage
+    from pages.credit_consumption.page import CreditConsumptionPage
 
     browser = OverlayBrowser()
     obj = _instance(CreditConsumptionPage, browser)
@@ -165,7 +165,7 @@ def test_fleet_tooltip_dismissal():
 
     Expected Result: Escape is sent before the pointer moves away from the visual.
     """
-    from pages.fleet_dashboard.main_dashboard_page import MainDashboardPage
+    from pages.fleet.page import MainDashboardPage
 
     browser = OverlayBrowser()
     browser.mouse = SimpleNamespace(move=lambda *a, **k: browser.calls.append(("move",)))
@@ -277,8 +277,13 @@ def _input_setup(monkeypatch, module, cls):
     "module,cls,args",
     [
         ("pages.alerts_analysis.population_page", "AlertsPopulationPage", ("Start", "01/01")),
-        ("pages.status_picture.status_picture_page", "StatusPicturePage", ("Start", "01/01")),
-        ("pages.credit_consumption.credit_consumption_page", "CreditConsumptionPage", ("Start", "Begin", "01/01")),
+        ("pages.alerts_analysis.status_picture_page", "StatusPicturePage", ("Start", "01/01")),
+        ("pages.credit_consumption.page", "CreditConsumptionPage", ("Start", "Begin", "01/01")),
+    ],
+    ids=[
+        "pages.alerts_analysis.population_page-AlertsPopulationPage-args0",
+        "pages.status_picture.status_picture_page-StatusPicturePage-args1",
+        "pages.credit_consumption.credit_consumption_page-CreditConsumptionPage-args2",
     ],
 )
 def test_date_input_filling(monkeypatch, module, cls, args):
@@ -320,7 +325,7 @@ def test_optional_and_exact_inputs(monkeypatch):
     Expected Result: The hidden input is unchanged and the exact label selects the population input.
     """
     obj, field, calls = _input_setup(
-        monkeypatch, "pages.credit_consumption.credit_consumption_page", "CreditConsumptionPage"
+        monkeypatch, "pages.credit_consumption.page", "CreditConsumptionPage"
     )
     field.visible = False
     assert obj._fill_input("Start", "Begin", "0") is None
@@ -485,7 +490,7 @@ def test_sequential_period_input(monkeypatch):
     Expected Result: The search field is clicked, cleared, and typed with a 40 ms delay.
     """
     obj, field, calls = _input_setup(
-        monkeypatch, "pages.credit_consumption.credit_consumption_page", "CreditConsumptionPage"
+        monkeypatch, "pages.credit_consumption.page", "CreditConsumptionPage"
     )
     obj._period_dropdown = lambda: field
     obj._visible_period_control = lambda: field
@@ -760,7 +765,7 @@ def test_credit_visual_container(scenario):
 
     Expected Result: Text takes priority, followed by the group, with the title as fallback.
     """
-    obj, root = _visual_page("pages.credit_consumption.credit_consumption_page", "CreditConsumptionPage")
+    obj, root = _visual_page("pages.credit_consumption.page", "CreditConsumptionPage")
     text = VisualNode("text")
     group = VisualNode("group")
     host = VisualNode("host")
@@ -789,7 +794,7 @@ def test_credit_kpi_container(scenario):
 
     Expected Result: The first node containing a button is returned, or the visual fallback is used.
     """
-    obj, root = _visual_page("pages.credit_consumption.credit_consumption_page", "CreditConsumptionPage")
+    obj, root = _visual_page("pages.credit_consumption.page", "CreditConsumptionPage")
     title = VisualNode("title")
     parent = VisualNode("parent")
     fallback = VisualNode("fallback")
@@ -844,7 +849,7 @@ def test_status_picture_visual_container(scenario):
 
     Expected Result: Only a container satisfying all text requirements is returned.
     """
-    obj, root = _visual_page("pages.status_picture.status_picture_page", "StatusPicturePage")
+    obj, root = _visual_page("pages.alerts_analysis.status_picture_page", "StatusPicturePage")
     exact = VisualNode("exact", "Chart required 0")
     substring = VisualNode("substring", "Chart")
     ancestor = VisualNode("ancestor", "Chart required 0")
@@ -940,7 +945,7 @@ def test_fleet_visual_container(scenario):
 
     Expected Result: An exclusive host is preferred over a smaller shared host.
     """
-    obj, root = _visual_page("pages.fleet_dashboard.main_dashboard_page", "MainDashboardPage")
+    obj, root = _visual_page("pages.fleet.page", "MainDashboardPage")
     title = VisualNode("title")
     shared = VisualNode("shared", box=(90, 90))
     exclusive = VisualNode("exclusive", box=(150, 150))
@@ -1057,7 +1062,7 @@ def test_credit_button_visual_membership(scenario):
 
     Expected Result: Matching visual or fallback text ancestors establish membership.
     """
-    obj, root = _visual_page("pages.credit_consumption.credit_consumption_page", "CreditConsumptionPage")
+    obj, root = _visual_page("pages.credit_consumption.page", "CreditConsumptionPage")
     button = VisualNode("button")
     if scenario == "visual":
         button.ancestors["1"] = VisualNode("host", "Caption 0")
@@ -1077,7 +1082,7 @@ def test_fleet_chart_section_candidates(present):
 
     Expected Result: The visual containing interactive bars is selected when available.
     """
-    obj, root = _visual_page("pages.fleet_dashboard.main_dashboard_page", "MainDashboardPage")
+    obj, root = _visual_page("pages.fleet.page", "MainDashboardPage")
     title = VisualNode("title")
     host = VisualNode("host")
     group = VisualNode("group")
@@ -1188,7 +1193,7 @@ def test_base_and_fleet_kpi_reading(text, expected):
 
     Expected Result: Integers including zero are returned and invalid values raise ValueError.
     """
-    from pages.fleet_dashboard.main_dashboard_page import MainDashboardPage
+    from pages.fleet.page import MainDashboardPage
 
     card = KpiNode()
     card.children["p"] = KpiNode(text)
@@ -1252,7 +1257,7 @@ def test_credit_kpi_reading(scenario, kind, expected):
 
     Expected Result: The displayed value is returned with its original type, or None when absent.
     """
-    obj, _ = _visual_page("pages.credit_consumption.credit_consumption_page", "CreditConsumptionPage")
+    obj, _ = _visual_page("pages.credit_consumption.page", "CreditConsumptionPage")
     root = KpiNode()
     obj._report_frame = lambda: root
     obj._KPI_SPECS = [("a", "Total", "Total", "number"), ("b", "Other", "Other", "number")]
@@ -1438,7 +1443,7 @@ def test_status_picture_gauge_reading(label, expected):
 
     Expected Result: The current value, including zero, is distinguished from an absent gauge.
     """
-    obj, _ = _visual_page("pages.status_picture.status_picture_page", "StatusPicturePage")
+    obj, _ = _visual_page("pages.alerts_analysis.status_picture_page", "StatusPicturePage")
     root = KpiNode()
     root.children["[aria-label^='distinct_alerted_areas']"] = (
         KpiNode(exists=False) if label is None else KpiNode(label=label)
@@ -1485,7 +1490,7 @@ def test_required_kpi_read_failure():
 
     Expected Result: ReadError is raised.
     """
-    obj, _ = _visual_page("pages.credit_consumption.credit_consumption_page", "CreditConsumptionPage")
+    obj, _ = _visual_page("pages.credit_consumption.page", "CreditConsumptionPage")
     root = KpiNode()
     node = KpiNode()
     node.error = ReadError("read failed")
@@ -1503,7 +1508,15 @@ def test_required_kpi_read_failure():
         ("pages.maya_system.page", "MayaSystemPage", True),
         ("pages.public_shelters.page", "PublicSheltersPage", True),
         ("pages.public_inquiries.page", "PublicInquiriesPage", False),
-        ("pages.fleet_dashboard.main_dashboard_page", "MainDashboardPage", False),
+        ("pages.fleet.page", "MainDashboardPage", False),
+    ],
+    ids=[
+        "pages.mass_events.page-MassEventsPage-True",
+        "pages.life_saving_guidelines.page-LifeSavingGuidelinesPage-True",
+        "pages.maya_system.page-MayaSystemPage-True",
+        "pages.public_shelters.page-PublicSheltersPage-True",
+        "pages.public_inquiries.page-PublicInquiriesPage-False",
+        "pages.fleet_dashboard.main_dashboard_page-MainDashboardPage-False",
     ],
 )
 @pytest.mark.parametrize("failure", [False, True])

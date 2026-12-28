@@ -269,7 +269,7 @@ def test_hosen_preserves_titles_nulls_and_last_duplicate(screen):
 
     from tests.helpers.sanity_yaml.compare import assert_matches
 
-    module = importlib.import_module(f"tests.sanity.hosen_status_dashboard.test_screen{screen}_sanity")
+    module = importlib.import_module(f"tests.sanity.hosen_status.test_screen{screen}_sanity")
     rules = replace(module.COMPARISON_RULES, path="root")
     with pytest.raises(AssertionError, match=r"root\.title"):
         assert_matches({"title": "changed"}, {"title": "original"}, {}, rules=rules)
@@ -351,7 +351,7 @@ def test_hosen_sanity_test_uses_screen_rules(screen, monkeypatch):
     """
     from unittest.mock import MagicMock
 
-    module = importlib.import_module(f"tests.sanity.hosen_status_dashboard.test_screen{screen}_sanity")
+    module = importlib.import_module(f"tests.sanity.hosen_status.test_screen{screen}_sanity")
     data = module.load_sanity_data()
     screen_key = next(key for key in data if key.startswith(f"screen_{screen}_"))
     reading = copy.deepcopy(data[screen_key])

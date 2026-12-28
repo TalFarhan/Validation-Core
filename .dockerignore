@@ -44,3 +44,4 @@ docker-compose.yml
 # Tooling caches that must not enter the image context.
 node_modules/
 coverage/
+scripts/probes/_probe_credit_titles.py

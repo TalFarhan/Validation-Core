@@ -35,6 +35,28 @@ The proposed mapping was compared with commit `967239e` before approval:
 
 No project files have been renamed or moved.
 
-## Fleet regression gate risk
+## Acceptance criterion
 
-`tests/e2e/test_chart_tooltips.py::test_chart_tooltip_appears_on_hover[unit]` fails in the baseline. The mapping moves this test to `tests/ui/fleet/test_chart_tooltips_ui.py`, so the 100% pass requirement for `tests/ui/fleet/` in T048 and T071 cannot be met while that failure remains. Three other transferred fleet tests are skipped in the baseline.
+No new failures compared with the 087 baseline. `tests/e2e/test_chart_tooltips.py::test_chart_tooltip_appears_on_hover[unit]` fails in the baseline and moves to `tests/ui/fleet/test_chart_tooltips_ui.py`. Three other transferred fleet tests are skipped in the baseline.
+
+## Setup
+
+- The unmodified collection (`result/087-navigation/initial.log`) exited with code 2 after collecting 737 tests, because `tests/sanity/rescue_capabilities_dashboard/conftest.py` defined `pytest_plugins`.
+- After moving that registration to root `conftest.py`, the full collection succeeded with 743 tests (`result/087-navigation/before.json`). These match the 743 tests in `baseline.json`.
+- `--sanity-tag screen_1` selected the five rescue screen tests, and an unknown tag selected none of them.
+- Constitution 1.5.0 and the three templates use the approved locations and naming convention. Behavioral principles are unchanged. The constitution's general fleet smoke gate remains in place for future navigation changes; this feature uses the approved acceptance criterion above.
+
+## File moves
+
+Each group was moved with `git mv`, its references were updated, and the full suite was collected in one run that included `rescue_capabilities`. Every check collected 743 tests with matching markers and fixtures:
+
+fleet, alerts_analysis, credit_consumption, authorities_status, hosen_status, marsal, public_inquiries, rescue_capabilities, power_outages, life_saving_guidelines, mass_events, maya_system, public_shelters, portal, helper tests, and scripts.
+
+- `tests/e2e/__init__.py` was added so that `tests/e2e/alerts_analysis/conftest.py` and `tests/ui/alerts_analysis/conftest.py` load as distinct modules.
+- Two parametrized tests in `tests/unit/test_shared_powerbi_actions.py` keep their original parameter identifiers through explicit `ids`.
+- The module references in `tests/unit/data/sanity_comparison_cases.json` point to the new locations.
+- All 15 files under `data/` are byte-for-byte unchanged. A comment in `data/alerts_analysis/alerts_contract.yaml` still names `db/clients/alerts.py` and was left unchanged to preserve that file.
+- All 27 module-level paths derived from `__file__` exist.
+- Offline tests: 556 passed and 3 failed, identical to the baseline (`result/087-navigation/moves-offline.xml`).
+- `scripts/import_excel_to_sql.py` resolves `data/raw/` in both direct and module execution with the database mocked. The local probe remains ignored and writes to `result/_probe_credit_titles.json`.
+- `docs/diagrams/hasbara-sanity-flow.png` is an unreferenced image that still shows two old paths.

@@ -21,3 +21,4 @@ Thumbs.db
 *.log
 .vscode/
 .idea/
+scripts/probes/_probe_credit_titles.py

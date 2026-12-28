@@ -138,8 +138,10 @@
 - **AC-005**: Layer 2 (`core/components/`) MUST remain report-agnostic when
   present. Domain pages compose `Slicer` and supply definitions plus settle;
   `core/` MUST NOT load `data/<report>/` or hardcode fleet filter names.
-- **AC-006**: Report pages MUST live in `pages/<report>/`. Report SQL MUST
-  live in `db/clients/<report>.py`.
+- **AC-006**: Report pages MUST live in `pages/<report>/`, with the main page
+  in `pages/<report>/page.py`. Report SQL MUST live in `db/clients/<report>.py`.
+  Pages, data, report SQL, and tests of one dashboard MUST use the same
+  `<report>` identifier.
 
 ## Success Criteria *(mandatory)*
 
@@ -155,7 +157,7 @@
 - **SC-003**: [User satisfaction metric, e.g., "90% of users successfully complete primary task on first attempt"]
 - **SC-004**: [Business metric, e.g., "Reduce support tickets related to [X] by 50%"]
 - **SC-005**: [For Layer 0 / navigation refactors] Fleet smoke suite
-  (`tests/ui/fleet_dashboard/`) MUST pass at 100% under `pytest`
+  (`tests/ui/fleet/`) MUST pass at 100% under `pytest`
 
 ## Assumptions
 

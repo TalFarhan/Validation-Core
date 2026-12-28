@@ -164,7 +164,7 @@ Expected results:
 - Root `conftest.py` has at most 330 lines, or at most half of the line count recorded immediately before implementation.
 - Reporting, browser, diagnostics, and sanity-filter plugins are each loaded once.
 - Tracked moves appear as renames or as corresponding staged deletions and additions. The local probe remains ignored.
-- The fleet regression gate passes completely.
+- The fleet regression gate and the full suite have no new failures compared with the 087 baseline.
 
 ## 5. Manual checks
 

@@ -110,13 +110,13 @@ core/portal/                # Layer 0 — ReportShell (SSO, קטלוג, iframe, 
 core/components/            # Layer 2 — קוראי ויזואל גנריים (slicer, KPI, gauge, chart)
 db/connection.py            # מפעל חיבור גנרי
 db/clients/                 # SQL לקריאה בלבד, קובץ לכל דוח
-pages/<report>/             # Page Object של כל דוח (צי: pages/fleet_dashboard/)
+pages/<report>/             # Page Object של כל דוח (צי: pages/fleet/)
 pages/secondary_auth.py     # התחברות ArcGIS משותפת, מחוץ ל-core
 tests/ui/                   # sanity / smoke
-tests/e2e/                  # רגרסיה UI↔DB
+tests/e2e/<report>/         # רגרסיה UI↔DB
 tests/helpers/              # מנוע parity ופתיחת דשבורד בלבד
 data/fleet/                 # Layer 3 — קטלוג ומטריצת פילטרים של הצי
-data/alerts/                # Layer 3 — חוזה מידות של התרעות
+data/alerts_analysis/                # Layer 3 — חוזה מידות של התרעות
 reports/test_run_report.py  # כתיבת CSV לריצה
 docs/COVERAGE_CATALOG.md    # קטלוג KPI ↔ DB ↔ טסטים
 .specify/memory/constitution.md  # עקרונות שכבות, אי-דליפת דומיין, חוזה הטסטים
@@ -127,14 +127,14 @@ docs/COVERAGE_CATALOG.md    # קטלוג KPI ↔ DB ↔ טסטים
 | שכבה | מיקום | מה מותר |
 |------|--------|---------|
 | Layer 0 | `core/portal/` (`ReportShell`) | התחברות/SSO, חיפוש קטלוג, המתנה ל-iframe, timeout לטעינת ויזואל, בדיקת עדכניות אחרונה |
-| Layer 1 / Domain | `pages/<report>/` | אובייקטי עמוד. צי: `pages/fleet_dashboard/` |
+| Layer 1 / Domain | `pages/<report>/` | אובייקטי עמוד. צי: `pages/fleet/` |
 | Layer 2 | `core/components/` | קוראים גנריים ל-slicer, KPI, gauge ו-chart |
-| Layer 3 | `data/<report>/` | `data/fleet/filters.json`, `data/fleet/filter_matrix.json`, `data/alerts/alerts_contract.yaml` |
+| Layer 3 | `data/<report>/` | `data/fleet/filters.json`, `data/fleet/filter_matrix.json`, `data/alerts_analysis/alerts_contract.yaml` |
 | Warehouse | `db/connection.py`, `db/clients/<report>.py` | מפעל חיבור גנרי; SQL של דוח נשאר לקריאה בלבד |
 | Helpers | `tests/helpers/` | מנוע parity ופתיחת דשבורד בלבד |
 
 `ReportShell` ו-`Slicer` חייבים להישאר גנריים: אסור שידלוף אליהם לוגיקה של דשבורד ספציפי.
-אחרי שינוי ב-Layer 0 או Layer 2, `pytest` על `tests/ui/fleet_dashboard/` חייב לעבור ב-100%.
+אחרי שינוי ב-Layer 0 או Layer 2, `pytest` על `tests/ui/fleet/` חייב לעבור ב-100%.
 
 עקרונות נוספים:
 
@@ -181,7 +181,7 @@ R = Responsible, A = Accountable לעדכון הריפו, C = Consulted.
 | תסמין | בדיקה |
 |--------|--------|
 | כשל חיבור ל-DB | ODBC 17 מותקן? `DB_SERVER` / הרשאות Windows ל-SQL? |
-| KPI `allocated` / `withdrawn` לא תואמים UI | ודא שיובאו FACT דרך `python db.py`; בדוק פילטרים (Unit/Category/Source חלים גם על FACT) |
+| KPI `allocated` / `withdrawn` לא תואמים UI | ודא שיובאו FACT דרך `python scripts/import_excel_to_sql.py`; בדוק פילטרים (Unit/Category/Source חלים גם על FACT) |
 | Timeout על iframe / KPI | הגדל `DEFAULT_TIMEOUT`; ודא שהסשן ב-`auth_state.json` עדיין תקף |
 | ערכי פילטר לא נמצאים | עדכן `data/fleet/filters.json` לפי הנתונים בסביבה |
 | SubUnit לא מופיע | בחר קודם `district` מתאים (cascading) |

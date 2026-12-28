@@ -19,7 +19,7 @@
 
 הדוגמה היא בדיקה אמיתית בדשבורד הצי:
 
-`tests/ui/fleet_dashboard/test_dashboard_filters.py` → `test_basic_district_and_category_filtering`
+`tests/ui/fleet/test_dashboard_filters.py` → `test_basic_district_and_category_filtering`
 
 מה היא עושה במילים: קוראת כמה רכבים יש, בוחרת מחוז דן ואז משאית, ובודקת שהמספר ירד.
 
@@ -27,9 +27,9 @@
 
 | מי | קובץ | מה הוא עושה | מה הוא לא עושה |
 |----|------|-------------|----------------|
-| הטסט | `tests/ui/fleet_dashboard/test_dashboard_filters.py` | קורא למתודה ומשווה מספר | לא מחפש אלמנטים |
+| הטסט | `tests/ui/fleet/test_dashboard_filters.py` | קורא למתודה ומשווה מספר | לא מחפש אלמנטים |
 | הערכים | `data/fleet/filters.json` | שומר את הטקסט שצריך לבחור (`מחוז דן`) | לא לוחץ |
-| העמוד | `pages/fleet_dashboard/main_dashboard_page.py` | שומר איך קוראים לסלייסר במסך (`Unit`) | לא יודע את אלגוריתם הלחיצה |
+| העמוד | `pages/fleet/page.py` | שומר איך קוראים לסלייסר במסך (`Unit`) | לא יודע את אלגוריתם הלחיצה |
 | הסלייסר | `core/components/slicer.py` | מוצא את האלמנט לפי התפקיד ולוחץ | לא יודע שזה "מחוז" |
 
 ```text
@@ -61,7 +61,7 @@
 }
 ```
 
-`tests/ui/fleet_dashboard/conftest.py` טוען את הקובץ ל-fixture בשם `filter_data`.  
+`tests/ui/fleet/conftest.py` טוען את הקובץ ל-fixture בשם `filter_data`.  
 בטסט כותבים `filter_data["districts"]["dan"]` ומקבלים את המחרוזת `מחוז דן`.
 
 למה ככה: אם השם במסך משתנה, מעדכנים את ה-JSON, לא כל טסט.
@@ -257,7 +257,7 @@ def get_kpi_value(self, metric_type: str) -> int:
 
 ## שלב 6 — מי פותח את הדשבורד לפני כל זה
 
-ה-fixture ב-`tests/ui/fleet_dashboard/conftest.py`:
+ה-fixture ב-`tests/ui/fleet/conftest.py`:
 
 ```python
 @pytest.fixture
@@ -314,7 +314,7 @@ def test_status_filter_narrows_total(dashboard, filter_data):
 **5. מריצים רק את זה:**
 
 ```powershell
-pytest tests/ui/fleet_dashboard/test_dashboard_filters.py::test_status_filter_narrows_total -m sanity
+pytest tests/ui/fleet/test_dashboard_filters.py::test_status_filter_narrows_total -m sanity
 ```
 
 לא נוגעים ב-`core/components/slicer.py` כל עוד הבקר הוא dropdown / checkbox / search רגיל.  
@@ -336,14 +336,14 @@ FILTER_ROLES = (
 )
 ```
 
-הטסט ב-`tests/sanity/authorities_status_dashboard/test_screen1_sanity.py` לא מחפש אלמנטים. הוא קורא:
+הטסט ב-`tests/sanity/authorities_status/test_screen1_sanity.py` לא מחפש אלמנטים. הוא קורא:
 
 ```python
 page.select_screen_1_filter("date", str(report_date))
 page.wait_for_screen_1_idle()
 ```
 
-הערכים הצפויים (המספרים) יושבים ב-`data/reshuyot/db_sanity.yaml`, לא בטסט.  
+הערכים הצפויים (המספרים) יושבים ב-`data/authorities_status/db_sanity.yaml`, לא בטסט.  
 הטסט טוען את הבלוק, מפעיל את הפילטרים שכתובים שם, קורא את המסך, ומשווה מפתח מול מפתח.
 
 ### מבנה הקוד של מסך הרשויות
@@ -445,7 +445,7 @@ Fixture היא פונקציה שמכינה משאב לבדיקה (דפדפן, ע
 בפרויקט:
 
 - שורש `conftest.py` — דפדפן, סשן, auth, דוחות ריצה, ReportPortal
-- `tests/<suite>/conftest.py` — קושר Page Object ספציפי דרך `bind_dashboard`
+- `tests/<suite>/<dashboard>/conftest.py` — קושר Page Object ספציפי דרך `bind_dashboard`
 
 ### 2.3 Markers — תגיות סינון
 
@@ -731,7 +731,7 @@ db/clients/<דוח>.py                 ← מחסן, SELECT בלבד
 ### 10.2 עקרונות חוקה שחייבים לזכור
 
 1. **Zero Domain Leakage** — מילה של דוח אחד בתוך `core/` נפסלת.
-2. **Existing Tests Are the Contract** — אחרי שינוי ב-Layer 0/2, `tests/ui/fleet_dashboard/` חייב 100% ירוק.
+2. **Existing Tests Are the Contract** — אחרי שינוי ב-Layer 0/2, `tests/ui/fleet/` חייב 100% ירוק.
 3. **Page Object Discipline** — הטסט לא מדבר עם לוקייטורים.
 4. **Warehouse as Source of Truth** — ב-E2E האמת היא SQL, לא "נראה לי מהמסך".
 5. **Observability** — ריצה בלי CSV/HTML/screenshot בכשל אינה שלמה.
@@ -762,29 +762,30 @@ Validation-Core-main/
 │   └── components/              # slicer, kpi, chart, visual_table, virtual_grid…
 ├── pages/
 │   ├── secondary_auth.py
-│   ├── fleet_dashboard/
+│   ├── fleet/
 │   ├── alerts_analysis/
 │   ├── authorities_status/
 │   ├── hosen_status/
 │   └── …                        # שאר הדוחות
 ├── data/
 │   ├── fleet/                   # YAML זהב + filters + matrix
-│   ├── alerts/
-│   ├── credit/
-│   ├── hasbara/
-│   ├── hosen/
-│   ├── reshuyot/                # רשויות
+│   ├── alerts_analysis/
+│   ├── credit_consumption/
+│   ├── public_inquiries/
+│   ├── hosen_status/
+│   ├── authorities_status/      # רשויות
 │   └── raw/*.xlsx               # ייבוא אופציונלי למחסן
 ├── db/
 │   ├── connection.py
-│   └── clients/                 # fleet.py, alerts.py, …
+│   └── clients/                 # fleet.py, alerts_analysis.py
 ├── tests/
 │   ├── helpers/
 │   ├── unit/
 │   ├── ui/<dashboard>/          # smoke / freshness / UX
 │   ├── sanity/<dashboard>/      # golden YAML
-│   └── e2e/                     # רגרסיית הצי מול DB
+│   └── e2e/<dashboard>/         # רגרסיה מול DB
 ├── reports/                     # CSV + bundle ל-ReportPortal
+├── scripts/                     # סקריפטי תחזוקה
 ├── result/                      # פלט ריצות (gitignored)
 ├── docs/                        # מדריכים וקטלוג כיסוי
 ├── specs/                       # Spec Kit — מפרטים לפי פיצ'ר
@@ -822,7 +823,7 @@ flowchart TD
 ### 12.2 דוגמת קישור fixture (רשויות)
 
 ```python
-# tests/sanity/authorities_status_dashboard/conftest.py
+# tests/sanity/authorities_status/conftest.py
 from pages.authorities_status.page import AuthoritiesStatusPage
 from tests.helpers.dashboard_fixture import bind_dashboard
 
@@ -876,14 +877,14 @@ authorities_status_dashboard = bind_dashboard(
 |--------|--------|----------------|
 | `tests/ui/<dashboard>/` | Smoke: טעינה, טריות, UX פילטרים | `sanity` |
 | `tests/sanity/<dashboard>/` | רשומת זהב UI↔YAML | `sanity` |
-| `tests/e2e/` | רגרסיית הצי מול מחסן | `data` / `regression` |
+| `tests/e2e/<dashboard>/` | רגרסיה מול מחסן | `data` / `regression` |
 | `tests/unit/` | בלי דפדפן | — |
 | `tests/helpers/` | לא טסטים — עוזרים משותפים | — |
 
 שער איכות אחרי שינוי בשכבה משותפת:
 
 ```powershell
-pytest tests/ui/fleet_dashboard/
+pytest tests/ui/fleet/
 ```
 
 ---
@@ -896,12 +897,12 @@ pytest tests/ui/fleet_dashboard/
 
 | מוצר | Page Object | נתונים | בדיקות עיקריות |
 |------|-------------|--------|----------------|
-| שליטה בניוד | `pages/fleet_dashboard/main_dashboard_page.py` | `data/fleet/` + `db/clients/fleet.py` | ui smoke, sanity YAML, e2e מול SQL |
-| ניתוח התרעות (2 מסכים) | `AlertsAnalysisPage`, `AlertsPopulationPage`, `StatusPicturePage` | `data/alerts/` + `db/clients/alerts.py` | sanity YAML, invariants, parity (מדולג) |
-| צריכת אשראי | `CreditConsumptionPage` | `data/credit/db_sanity_purim2026.yaml` | sanity + smoke טריות |
-| ניתוח פניות הסברה | `PublicInquiriesPage` | `data/hasbara/db_sanity.yaml` | sanity + smoke |
-| הערכת מצב רשויות | `AuthoritiesStatusPage` | `data/reshuyot/db_sanity.yaml` | sanity מסך 1+2 + smoke |
-| תמ"צ חוסן | `HosenStatusPage` | `data/hosen/db_sanity.yaml` | sanity מסכים 1–4 + smoke |
+| שליטה בניוד | `pages/fleet/page.py` | `data/fleet/` + `db/clients/fleet.py` | ui smoke, sanity YAML, e2e מול SQL |
+| ניתוח התרעות (2 מסכים) | `AlertsAnalysisPage`, `AlertsPopulationPage`, `StatusPicturePage` | `data/alerts_analysis/` + `db/clients/alerts_analysis.py` | sanity YAML, invariants, parity (מדולג) |
+| צריכת אשראי | `CreditConsumptionPage` | `data/credit_consumption/db_sanity_purim2026.yaml` | sanity + smoke טריות |
+| ניתוח פניות הסברה | `PublicInquiriesPage` | `data/public_inquiries/db_sanity.yaml` | sanity + smoke |
+| הערכת מצב רשויות | `AuthoritiesStatusPage` | `data/authorities_status/db_sanity.yaml` | sanity מסך 1+2 + smoke |
+| תמ"צ חוסן | `HosenStatusPage` | `data/hosen_status/db_sanity.yaml` | sanity מסכים 1–4 + smoke |
 
 ### 15.2 בעיקר טריות / עשן
 
@@ -964,8 +965,8 @@ copy .env.example .env
 pytest -m sanity                          # עשן + זהב
 pytest -m regression                      # רגרסיית צי
 pytest -m data                            # מול DB
-pytest tests/ui/fleet_dashboard/          # שער שכבה משותפת
-pytest tests/sanity/authorities_status_dashboard/ -m sanity
+pytest tests/ui/fleet/          # שער שכבה משותפת
+pytest tests/sanity/authorities_status/ -m sanity
 pytest --reportportal                     # דיווח ל-RP (דורש RP_API_KEY + stack)
 ```
 
@@ -1018,7 +1019,7 @@ result/runs/<stamp>/
 1. יצירת `pages/<report>/page.py` שיורש `ReportShell`
 2. הגדרת מילת קטלוג + `_report_ready_locator`
 3. במידת הצורך: מימוש `_bypass_secondary_auth` דרך `secondary_auth`
-4. `tests/ui/<report>_dashboard/conftest.py` עם `bind_dashboard`
+4. `tests/ui/<report>/conftest.py` עם `bind_dashboard`
 5. טסט טריות: `dashboard.verify_freshness()`
 
 ### שלב ב — קריאה מהמסך
@@ -1030,7 +1031,7 @@ result/runs/<stamp>/
 ### שלב ג — רשומת זהב
 
 1. YAML תחת `data/<report>/` עם תרחיש (תאריכים, פילטרים, מספרים)
-2. `tests/sanity/<report>_dashboard/` שטוען YAML, מפעיל תרחיש, משווה
+2. `tests/sanity/<report>/` שטוען YAML, מפעיל תרחיש, משווה
 3. הודעות כשל בפורמט `ui=... golden=...`
 4. `skip` רק כשאין מה להשוות (עוגן לא מוצג)
 
@@ -1093,7 +1094,7 @@ R = Responsible, A = Accountable, C = Consulted.
 |--------|-----------|
 | כשל חיבור ל-DB | ODBC 17? `DB_SERVER`? הרשאות Windows? |
 | Timeout על iframe / KPI | `DEFAULT_TIMEOUT`; תוקף `auth_state.json`; מוכנות הדוח |
-| KPI לא תואם UI (צי) | ייבוא FACT (`python db.py`); פילטרים דרך DIM |
+| KPI לא תואם UI (צי) | ייבוא FACT (`python scripts/import_excel_to_sql.py`); פילטרים דרך DIM |
 | ערך פילטר לא נמצא | עדכון `data/*/filters.json` או YAML לפי הסביבה |
 | SubUnit חסר (צי) | לבחור קודם `district` (cascading) |
 | Fail אחרי שינוי BI מכוון | לעדכן YAML זהב / קטלוג — לא לכבות טסט בשקט |
@@ -1108,7 +1109,7 @@ R = Responsible, A = Accountable, C = Consulted.
 - [ ] קריאת חלק א׳ במסמך זה (מושגים)
 - [ ] התקנת venv + Playwright + `.env`
 - [ ] התחברות ידנית אחת ושמירת `auth_state.json`
-- [ ] הרצת `pytest tests/ui/fleet_dashboard/test_dashboard_smoke.py -q`
+- [ ] הרצת `pytest tests/ui/fleet/test_dashboard_smoke.py -q`
 - [ ] הרצת sanity של דוח אחד (למשל רשויות או צי)
 - [ ] פתיחת `result/runs/.../report.html` ו-CSV
 - [ ] קריאת החוקה (עקרונות I–VII)
@@ -1132,7 +1133,7 @@ R = Responsible, A = Accountable, C = Consulted.
 | לוקייטור מוכנות | `_report_ready_locator` |
 | סשן דפדפן שמור | `auth_state.json` |
 | חוקת הפרויקט | Constitution |
-| שער עשן | `tests/ui/fleet_dashboard/` |
+| שער עשן | `tests/ui/fleet/` |
 
 ---
 

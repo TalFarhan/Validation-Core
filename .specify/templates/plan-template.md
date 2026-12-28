@@ -49,7 +49,7 @@
   Generic last-refresh chrome MAY live in Layer 0 and MUST use text/regex
   inside the report iframe, never dashboard-specific CSS.
 - **Test contract**: After Layer 0, Layer 2, or page-object navigation changes, fleet
-  smoke tests (`tests/ui/fleet_dashboard/`) MUST pass at 100% via `pytest`.
+  smoke tests (`tests/ui/fleet/`) MUST pass at 100% via `pytest`.
 - **Extract shared only**: Generic last-refresh verification MAY live in
   Layer 0. Generic visual readers (slicer chrome, KPI value and scale, gauge
   scale, chart categories) MAY live in Layer 2 (`core/components/`). Report
@@ -103,9 +103,11 @@ specs/[###-feature]/
 # Validation Core (this repository) — prefer this layout when planning here:
 # core/portal/          # Layer 0 ReportShell (generic portal / SSO / iframe)
 # core/components/      # Layer 2 visual readers (slicer, KPI, gauge, chart)
-# pages/<report>/       # Domain page objects (fleet: pages/fleet_dashboard/)
-# tests/ui/<suite>/     # Smoke / sanity (test contract for Layer 0 / Layer 2)
-# tests/e2e/            # UI↔DB regression
+# pages/<report>/       # Domain page objects; main page is page.py (fleet: pages/fleet/page.py)
+# tests/ui/<report>/    # Smoke and UI (test contract for Layer 0 / Layer 2)
+# tests/sanity/<report>/ # Golden YAML validation
+# tests/e2e/<report>/   # UI↔DB regression (fleet: tests/e2e/fleet/)
+# tests/plugins/        # Pytest plugins registered by root conftest.py
 # data/<report>/        # Layer 3 catalogs (fleet JSON, alerts contract)
 # db/connection.py      # Generic engine factory
 # db/clients/<report>.py  # Report SQL, read-only
