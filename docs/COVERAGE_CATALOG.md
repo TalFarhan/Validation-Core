@@ -379,7 +379,7 @@ UI נקרא דרך Layer 2 (`KPI.number` / `KPI.read_text` / `KPI.scale` / `Char
 
 ## 13. ReportPortal launch naming & attributes (reporting convention)
 
-When a run is enabled with `--reportportal`, the root `conftest.py` enriches the
+When a run is enabled with `--reportportal`, `tests/plugins/reporting.py` enriches the
 launch from the run's target test paths (report-agnostic; derived from directory
 names, no hardcoded table). Base values stay in `pytest.ini`.
 

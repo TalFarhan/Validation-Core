@@ -444,7 +444,7 @@ Fixture היא פונקציה שמכינה משאב לבדיקה (דפדפן, ע
 
 בפרויקט:
 
-- שורש `conftest.py` — דפדפן, סשן, auth, דוחות ריצה, ReportPortal
+- שורש `conftest.py` — רושם את התוספים שב־`tests/plugins/`: דפדפן, סשן, auth, אבחון כשלים, דוחות ריצה ו־ReportPortal
 - `tests/<suite>/<dashboard>/conftest.py` — קושר Page Object ספציפי דרך `bind_dashboard`
 
 ### 2.3 Markers — תגיות סינון
@@ -752,7 +752,7 @@ Validation-Core-main/
 ├── .env / .env.example          # הגדרות סביבה (לא קומיטים ל-.env)
 ├── auth_state.json              # סשן דפדפן (gitignored)
 ├── browser_session.py           # מדיניות טאב יחיד + שמירת auth
-├── conftest.py                  # fixtures גלובליים, ארטיפקטים, RP enrichment
+├── conftest.py                  # רישום תוספי pytest
 ├── pytest.ini                   # markers, ReportPortal base config
 ├── requirements.txt
 ├── config/settings.py           # טעינת .env
@@ -779,6 +779,7 @@ Validation-Core-main/
 │   ├── connection.py
 │   └── clients/                 # fleet.py, alerts_analysis.py
 ├── tests/
+│   ├── plugins/                 # דפדפן, אבחון כשלים, דוחות ו־RP enrichment
 │   ├── helpers/
 │   ├── unit/
 │   ├── ui/<dashboard>/          # smoke / freshness / UX
@@ -798,7 +799,7 @@ Validation-Core-main/
 
 ```mermaid
 flowchart TD
-    A["pytest ...]"] --> B["conftest: דפדפן + auth_state"]
+    A["pytest ...]"] --> B["tests/plugins/browser: דפדפן + auth_state"]
     B --> C["suite conftest: bind_dashboard(PageClass)"]
     C --> D["ReportShell.navigate"]
     D --> E["קטלוג → חיפוש מוצר → iframe → ready locator"]
@@ -1055,7 +1056,7 @@ result/runs/<stamp>/
 - כבוי כברירת מחדל — אין `--reportportal` ב-`addopts`
 - הפעלה: `pytest --reportportal` עם `RP_API_KEY` ו-stack מ-`docker-compose.reportportal.yml`
 - שם launch בסיסי: `Validation-Core UI Suite`
-- בריצת דשבורד בודד, `conftest.py` מעשיר שם ו-attributes מנתיב הטסטים  
+- בריצת דשבורד בודד, `tests/plugins/reporting.py` מעשיר שם ו-attributes מנתיב הטסטים  
   (למשל `Authorities Status Dashboard - Sanity`, `dashboard:authorities_status`, `type:sanity`)
 - כשל ב-enrichment לא משנה תוצאות טסטים
 

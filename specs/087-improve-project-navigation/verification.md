@@ -64,3 +64,9 @@ fleet, alerts_analysis, credit_consumption, authorities_status, hosen_status, ma
 ## Split tests
 
 The 12 approved test functions were transferred unchanged, including decorators, markers, and docstrings. Collection after each transfer found 743 tests, and the final check placed every test at its approved destination. Offline tests: 560 passed and 3 failed, with no changes from the baseline (`result/087-navigation/split-offline.xml`).
+
+## Pytest plugins
+
+Root `conftest.py` was split into `tests/plugins/reporting.py`, `diagnostics.py`, and `browser.py`. Collection after each extraction found the same 743 tests. Root `conftest.py` now has 14 lines. Each plugin loads once, `--video` and `--sanity-tag` remain available, and the reporting configuration hook runs first. A run produces one run directory with `manifest.json`, `report.html`, `junit.xml`, and `run.csv`. Collecting `tests/ui/marsal` loads only the Marsal page. Offline tests: 560 passed and 3 failed, with no changes from the baseline (`result/087-navigation/plugins-offline.xml`).
+
+Reporting attributes portal tests to `portal` and fleet end-to-end tests to `fleet`. Status Picture tests are attributed to `alerts_analysis`. Mixed runs use `dashboard:all`.

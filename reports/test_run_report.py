@@ -84,8 +84,8 @@ TEST_CSV_COLUMNS = [
 _current_report: ContextVar[TestRunReport | None] = ContextVar(
     "current_test_run_report", default=None
 )
-# Callables invoked with the step sentence when a phase starts. The root
-# conftest registers the ReportPortal logger. This module stays free of that
+# Callables invoked with the step sentence when a phase starts. The reporting
+# plugin registers the ReportPortal logger. This module stays free of that
 # client. Listener errors are swallowed by log_step.
 _step_listeners: list[Callable[[str], None]] = []
 _run_book: ContextVar[RunReportBook | None] = ContextVar(

@@ -254,13 +254,14 @@ Dashboard pages use these public actions and supply their own titles, labels, an
 
 `db/connection.py` בונה מחרוזת `mssql+pyodbc` עם `Trusted_Connection`. הוא לא מכיל SQL עסקי.  
 `db/clients/fleet.py` ו-`db/clients/alerts_analysis.py` הם קריאה בלבד, קובץ לכל דוח.  
-`core/` לא מייבא את `db.clients`. ה-`conftest` בשורש לא מייבא עמוד של דוח ולא לקוח SQL, כדי שאיסוף בדיקות של דוח אחד לא יטען דוח אחר.
+`core/` לא מייבא את `db.clients`. ה-`conftest` בשורש והתוספים שב־`tests/plugins/` לא מייבאים עמוד של דוח ולא לקוח SQL, כדי שאיסוף בדיקות של דוח אחד לא יטען דוח אחר.
 
 ### 3.6 בדיקות ועוזרים
 
 | נתיב | תפקיד |
 |------|--------|
-| `conftest.py` | דפדפן, סשן, התחברות, דוח ריצה |
+| `conftest.py` | רישום תוספי pytest |
+| `tests/plugins/` | דפדפן, סשן, התחברות, אבחון כשלים, דוח ריצה |
 | `tests/helpers/dashboard_fixture.py` | `bind_dashboard` — פותח את מחלקת העמוד על הטאב המשותף |
 | `tests/helpers/db_parity_engine.py` | המנוע הגנרי של חוזה ה-YAML |
 | `tests/ui/<דוח>/` | עשן, פילטרים, אינווריאנטים |

@@ -1,6 +1,5 @@
-"""Unit tests for failure-screenshot capture in root conftest (no browser)."""
+"""Unit tests for failure-screenshot capture in the diagnostics plugin (no browser)."""
 
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -21,11 +20,10 @@ class _FakePage:
 
 
 def _root_conftest(request):
-    for plugin in request.config.pluginmanager.get_plugins():
-        path = Path(getattr(plugin, "__file__", "") or "")
-        if path.name == "conftest.py" and "tests" not in path.parts:
-            return plugin
-    raise AssertionError("root conftest.py plugin was not loaded")
+    plugin = request.config.pluginmanager.get_plugin("tests.plugins.diagnostics")
+    if plugin is not None:
+        return plugin
+    raise AssertionError("tests.plugins.diagnostics plugin was not loaded")
 
 
 def test_call_failure_attaches_html_and_screenshot(request, monkeypatch, tmp_path):
@@ -47,7 +45,7 @@ Expected Result: Call failure attaches html and screenshot.
             # Record the reused bytes; the helper must not take another screenshot.
             rp_pushes.append((image_bytes, name))
 
-        monkeypatch.setattr(conftest, "_push_screenshot_to_reportportal", _fake_rp_push)
+        monkeypatch.setattr(conftest, "push_screenshot_to_reportportal", _fake_rp_push)
 
         page = _FakePage()
         item = SimpleNamespace(name="test_example", funcargs={"auth_page": page})
@@ -116,12 +114,13 @@ Expected Result: A ReportPortal outage must not prevent HTML screenshot capture.
     with validation_step('A ReportPortal outage must not prevent HTML screenshot capture.'):
         conftest = _root_conftest(request)
         monkeypatch.setattr(conftest, "SCREENSHOTS_DIR", tmp_path)
-        monkeypatch.setattr(conftest, "_reportportal_enabled", lambda config: True)
+        reporting = request.config.pluginmanager.get_plugin("tests.plugins.reporting")
+        monkeypatch.setattr(reporting, "_reportportal_enabled", lambda config: True)
 
         def _boom(*args, **kwargs):
             raise RuntimeError("ReportPortal unreachable")
 
-        monkeypatch.setattr(conftest.rp_logger, "error", _boom)
+        monkeypatch.setattr(reporting.rp_logger, "error", _boom)
 
         page = _FakePage()
         item = SimpleNamespace(name="test_rp_down", funcargs={"auth_page": page}, config=None)
