@@ -21,9 +21,10 @@ def test_tab_table_row_count_matches_kpi(dashboard, tab_name):
 
     Test Steps:
     1. Select the tab and read KPI and table row count.
-    2. Skip when paginated or FACT tabs show an empty grid, otherwise assert row count.
+    2. Skip when the result set may paginate; otherwise assert the row count.
 
-    Expected Result: Table row count equals the KPI; large sets or empty FACT grids skip.
+    Expected Result: Table row count equals the KPI. A positive KPI with an
+    unreadable or empty table fails. Large sets skip because the matrix paginates.
     """
     kpi_type = TAB_KPI_MAP[tab_name]
     with validation_step("Select the tab and read KPI and table row count"):
@@ -35,12 +36,10 @@ def test_tab_table_row_count_matches_kpi(dashboard, tab_name):
         if kpi_value > 50:
             pytest.skip("Table may paginate; skipping row-count check for large result sets")
 
-        # FACT-backed tabs (זוכו / שווסתו): KPI cards are correct, but the matrix
-        # bookmark often shows an empty grid — do not fail the suite on that gap.
-        if tab_name in ("allocated", "withdrawn") and table_rows == 0 and kpi_value > 0:
-            pytest.skip(
-                f"Tab '{tab_name}' KPI={kpi_value} but table grid has 0 rows "
-                "(FACT measure not mirrored in table bookmark)"
+        if kpi_value > 0 and table_rows == 0:
+            raise AssertionError(
+                f"Tab '{tab_name}': KPI={kpi_value} but the vehicle table could not be read "
+                f"(rows={table_rows})"
             )
 
         assert table_rows == kpi_value, (

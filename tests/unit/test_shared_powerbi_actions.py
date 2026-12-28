@@ -277,13 +277,10 @@ def _input_setup(monkeypatch, module, cls):
     "module,cls,args",
     [
         ("pages.alerts_analysis.population_page", "AlertsPopulationPage", ("Start", "01/01")),
-        ("pages.alerts_analysis.status_picture_page", "StatusPicturePage", ("Start", "01/01")),
-        ("pages.credit_consumption.page", "CreditConsumptionPage", ("Start", "Begin", "01/01")),
-    ],
-    ids=[
-        "pages.alerts_analysis.population_page-AlertsPopulationPage-args0",
-        "pages.status_picture.status_picture_page-StatusPicturePage-args1",
-        "pages.credit_consumption.credit_consumption_page-CreditConsumptionPage-args2",
+        pytest.param("pages.alerts_analysis.status_picture_page", "StatusPicturePage", ("Start", "01/01"),
+                     id="pages.status_picture.status_picture_page-StatusPicturePage-args1"),
+        pytest.param("pages.credit_consumption.page", "CreditConsumptionPage", ("Start", "Begin", "01/01"),
+                     id="pages.credit_consumption.credit_consumption_page-CreditConsumptionPage-args2"),
     ],
 )
 def test_date_input_filling(monkeypatch, module, cls, args):
@@ -1508,15 +1505,8 @@ def test_required_kpi_read_failure():
         ("pages.maya_system.page", "MayaSystemPage", True),
         ("pages.public_shelters.page", "PublicSheltersPage", True),
         ("pages.public_inquiries.page", "PublicInquiriesPage", False),
-        ("pages.fleet.page", "MainDashboardPage", False),
-    ],
-    ids=[
-        "pages.mass_events.page-MassEventsPage-True",
-        "pages.life_saving_guidelines.page-LifeSavingGuidelinesPage-True",
-        "pages.maya_system.page-MayaSystemPage-True",
-        "pages.public_shelters.page-PublicSheltersPage-True",
-        "pages.public_inquiries.page-PublicInquiriesPage-False",
-        "pages.fleet_dashboard.main_dashboard_page-MainDashboardPage-False",
+        pytest.param("pages.fleet.page", "MainDashboardPage", False,
+                     id="pages.fleet_dashboard.main_dashboard_page-MainDashboardPage-False"),
     ],
 )
 @pytest.mark.parametrize("failure", [False, True])

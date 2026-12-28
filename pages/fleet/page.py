@@ -166,7 +166,9 @@ class MainDashboardPage(ReportShell):
             "withdrawn": self.withdrawn_tab,
         }
 
-        self.vehicle_table = self.dashboard.locator('[role="grid"]').first
+        # KPI cards also expose role="grid". The vehicle matrix is the grid whose
+        # header includes the row-selection column, not the first grid on the page.
+        self.vehicle_table = self._locate_vehicle_table()
 
     def _report_ready_locator(self):
         return self.total_vehicles_kpi
@@ -340,9 +342,27 @@ class MainDashboardPage(ReportShell):
         }
         self._slicer.apply(selections)
 
+    def _locate_vehicle_table(self):
+        return (
+            self.dashboard.locator('[role="grid"]')
+            .filter(has_text="בחירת שורה")
+            .first
+        )
+
+    def _wait_for_vehicle_table(self) -> None:
+        """Wait until the vehicle matrix is visible and its header has loaded."""
+        table = self.vehicle_table
+        self.wait_for_visible(table, description="vehicle table")
+        self.wait_for_visible(
+            table.get_by_text("בחירת שורה", exact=True).first,
+            description="vehicle table header",
+        )
+        header_row = table.get_by_role("row").first
+        self.wait_for_visible(header_row, description="vehicle table header row")
+
     def select_tab(self, tab_name: str) -> None:
         # Tab labels are Power BI <span class="textRun"> nodes — they never get
-        # selected/active classes. Wait for the grid to reflect the bookmark.
+        # selected/active classes. Wait for the vehicle table to reflect the bookmark.
         previous_count = self.get_table_row_count()
         self.click_tab(tab_name)
         settle_seconds = min(5.0, self.timeout / 1000)
@@ -351,9 +371,10 @@ class MainDashboardPage(ReportShell):
             if self.get_table_row_count() != previous_count:
                 return
             time.sleep(0.25)
+        self._wait_for_vehicle_table()
 
     def get_table_row_count(self) -> int:
-        expect(self.vehicle_table).to_be_visible(timeout=self.timeout)
+        self._wait_for_vehicle_table()
         rows = self.vehicle_table.get_by_role("row")
         row_count = rows.count()
         return max(0, row_count - 1)
@@ -369,7 +390,7 @@ class MainDashboardPage(ReportShell):
 
     def get_table_row_text(self, index: int = 0) -> str:
         """Return inner text of a data row (0-based, header excluded)."""
-        expect(self.vehicle_table).to_be_visible(timeout=self.timeout)
+        self._wait_for_vehicle_table()
         rows = self.vehicle_table.get_by_role("row")
         row_count = rows.count()
         if row_count <= 1:
@@ -388,7 +409,7 @@ class MainDashboardPage(ReportShell):
         Returns the row text at click time. Waits optionally for the total KPI
         to change (highlight-only selections may leave KPIs unchanged).
         """
-        expect(self.vehicle_table).to_be_visible(timeout=self.timeout)
+        self._wait_for_vehicle_table()
         rows = self.vehicle_table.get_by_role("row")
         row_count = rows.count()
         if row_count <= 1:
