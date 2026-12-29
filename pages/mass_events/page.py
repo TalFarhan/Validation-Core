@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 import re
 import time
 
@@ -84,6 +84,35 @@ _HEBREW_WEEKDAYS = (
 )
 _DISPLAY_DATE = re.compile(r"(\d{1,2})\.(\d{1,2})\.(\d{4})")
 _DEFAULT_DATE_TOKENS = {"", "today", "current", "default"}
+_ARCGIS_UPDATE_PHRASES = (
+    "הדשבורד עודכן לאחרונה ב:",
+    "עודכן לאחרונה",
+    "מועד רענון",
+    "מועד עדכון",
+    "Last updated",
+    "Last Updated",
+    "Data updated",
+    "Updated:",
+)
+_UPDATE_DATETIME = re.compile(
+    r"(\d{1,4}[./-]\d{1,2}[./-]\d{1,4}"
+    r"(?:\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp][Mm])?)?)"
+)
+_UPDATE_FORMATS = (
+    "%d/%m/%Y %H:%M:%S",
+    "%d/%m/%Y %H:%M",
+    "%d/%m/%Y %I:%M:%S %p",
+    "%d/%m/%Y %I:%M %p",
+    "%m/%d/%Y %H:%M:%S",
+    "%m/%d/%Y %H:%M",
+    "%d.%m.%Y %H:%M:%S",
+    "%d.%m.%Y %H:%M",
+    "%d.%m.%Y",
+    "%d/%m/%Y",
+    "%Y-%m-%d %H:%M:%S",
+    "%Y-%m-%dT%H:%M:%S",
+    "%Y-%m-%d",
+)
 
 
 def _plain(raw) -> str:
@@ -1506,3 +1535,146 @@ class MassEventsPage(ReportShell):
         if current:
             self.open_screen(current)
         return {"text": " ".join(item for item in texts if item)}
+
+    def _require_visible(self, locator: Locator, target: str) -> None:
+        try:
+            expect(locator.first).to_be_visible(timeout=self.timeout)
+        except (PlaywrightError, PlaywrightTimeoutError, AssertionError) as exc:
+            raise AssertionError(
+                f"{target}: העוגן לא נמצא ולכן הבלוק לא נבדק"
+            ) from exc
+
+    def _assert_key_content_visible(self) -> None:
+        """Fail unless the loaded ArcGIS dashboard paints its key content."""
+        frame = self._content_frame()
+        if frame is None:
+            raise LoadTimeoutError(
+                "report ready",
+                steps_ms=[settings.LOAD_TIMEOUT_MS],
+                cause=AssertionError(self._page_debug_summary()),
+            )
+        title = self.read_title()
+        if not any(variant in title for variant in self._title_variants()):
+            raise AssertionError(
+                f"dashboard.title: ui={title!r} golden={self.DASHBOARD_SEARCH_TERM!r}"
+            )
+        for tab_name in ("אירועים המוניים", "פעילויות מוקד טבע"):
+            self._require_visible(
+                frame.get_by_role("tab", name=tab_name),
+                f"tab {tab_name}",
+            )
+        notice = self.read_notice()
+        if not _plain(notice):
+            raise AssertionError("dashboard.notice: העוגן לא נמצא ולכן הבלוק לא נבדק")
+        self._require_visible(
+            frame.get_by_role("article", name="בחר תאריך התחלה"),
+            "date",
+        )
+        painted_date = self._read_filter_value("date")
+        if not _plain(painted_date):
+            raise AssertionError("date: העוגן לא נמצא ולכן הבלוק לא נבדק")
+        texts = self._indicator_texts()
+        if not any(
+            marker in text
+            for text in texts
+            for marker in ("אירועים תוכננו", "פעילויות שתוכננו", "אירועים המוניים")
+        ):
+            raise AssertionError(
+                "dashboard.summary: העוגן לא נמצא ולכן הבלוק לא נבדק"
+            )
+        legend = frame.get_by_role("region", name="מקרא מפה")
+        self._require_visible(legend, "dashboard.map_legend")
+        legend_text = self._legend_text()
+        if not _plain(legend_text) or "אין מקרא" in legend_text:
+            raise AssertionError(
+                "dashboard.map_legend: העוגן לא נמצא ולכן הבלוק לא נבדק"
+            )
+        self._require_visible(
+            frame.get_by_role("region", name="מפה"),
+            "dashboard.map",
+        )
+
+    def _parse_update_datetime(self, raw: str) -> datetime | None:
+        candidate = re.sub(r"\s+", " ", _plain(raw))
+        if not candidate:
+            return None
+        token_match = _UPDATE_DATETIME.search(candidate)
+        snippets = [candidate]
+        if token_match:
+            snippets.insert(0, token_match.group(1))
+        for snippet in snippets:
+            text = snippet.strip(" .,-;")
+            for fmt in _UPDATE_FORMATS:
+                try:
+                    return datetime.strptime(text, fmt)
+                except ValueError:
+                    continue
+        return None
+
+    def _caption_window(self, snapshot: str, phrase: str) -> str:
+        lines = [line.strip() for line in (snapshot or "").splitlines() if line.strip()]
+        needle = phrase.lower()
+        for index, line in enumerate(lines):
+            if needle in line.lower():
+                return " ".join(lines[index:index + 3])
+        return ""
+
+    def _arcgis_last_update_caption(self) -> str:
+        """Return ArcGIS last-update text when the dashboard paints it."""
+        frame = self._content_frame()
+        hosts = [host for host in (frame, self.page) if host is not None]
+        for host in hosts:
+            snapshot = ""
+            try:
+                snapshot = host.locator("body").aria_snapshot(timeout=2000)
+            except (PlaywrightError, PlaywrightTimeoutError, ValueError, TypeError, KeyError) as read_error:
+                self._raise_read(
+                    "_arcgis_last_update_caption",
+                    "last-update caption",
+                    read_error,
+                )
+            for phrase in _ARCGIS_UPDATE_PHRASES:
+                locator = host.get_by_text(phrase, exact=False)
+                try:
+                    visible = locator.count() > 0 and locator.first.is_visible()
+                except (PlaywrightError, PlaywrightTimeoutError, ValueError, TypeError, KeyError) as read_error:
+                    self._raise_read(
+                        "_arcgis_last_update_caption",
+                        phrase,
+                        read_error,
+                    )
+                if not visible:
+                    continue
+                painted = self._visible_text(locator.first)
+                window = self._caption_window(snapshot, phrase)
+                caption = " ".join(part for part in (painted, window) if part)
+                if caption:
+                    return caption
+        return ""
+
+    def verify_freshness(self, max_hours: int = 24) -> None:
+        """Assert the ArcGIS Mass Events report loaded and key content is visible.
+
+        ArcGIS does not paint the Power BI last-refresh caption. When the
+        dashboard paints its own last-update text, that timestamp must be
+        within ``max_hours``. A missing report still fails.
+        """
+        if not self._mass_events_ready():
+            self._wait_until_mass_events_ready()
+        self.wait_for_screen_idle(self.DASHBOARD_SEARCH_TERM)
+        self._assert_key_content_visible()
+        caption = self._arcgis_last_update_caption()
+        if not caption:
+            return
+        parsed = self._parse_update_datetime(caption)
+        if parsed is None:
+            raise AssertionError(
+                "Last-update timestamp could not be parsed from ArcGIS caption "
+                f"{caption!r}"
+            )
+        age = datetime.now() - parsed
+        print(f"\n---> EXTRACTED DASHBOARD DATE: {caption} <---\n")
+        assert age <= timedelta(hours=max_hours), (
+            f"Report last-update is older than {max_hours} hours: "
+            f"parsed={parsed.isoformat()}, age={age}, now={datetime.now().isoformat()}."
+        )

@@ -424,7 +424,7 @@ Disabled runs (no `--reportportal`) compute nothing and are unchanged. See
 
 ## 15. דשבורד אירועים המוניים — UI Sanity (רשומת זהב)
 
-בדיקות מול `data/mass_events/dashboard_mass_events.yaml` במפתח `dashboard`. אין לקוח מחסן. המקור הוא תצורה סטטית ב-YAML והמסך החי, לא SQL. הפתיחה היא `MassEventsPage.navigate`. `title` של מסך מאתר את הלשונית. תאריך ברירת המחדל הוא תאריך ההתחלה הנוכחי של הדשבורד. יום מפורש נבחר ביומן. אחרי `אילת` ממתינים לרענון ומשווים ספירות חיות. עשן הטריות נשאר `verify_freshness()`.
+בדיקות מול `data/mass_events/dashboard_mass_events.yaml` במפתח `dashboard`. אין לקוח מחסן. המקור הוא תצורה סטטית ב-YAML והמסך החי, לא SQL. הפתיחה היא `MassEventsPage.navigate`. `title` של מסך מאתר את הלשונית. תאריך ברירת המחדל הוא תאריך ההתחלה הנוכחי של הדשבורד. יום מפורש נבחר ביומן. אחרי `אילת` ממתינים לרענון ומשווים ספירות חיות. עשן המוכנות בודק שהדוח נטען ותוכן המפתח גלוי; אם ArcGIS מצייר טקסט עדכון משלו, החותמת חייבת להיות בתוך 24 שעות.
 
 | מפתח ב-YAML | שיטה בדף | טסט |
 |-------------|----------|------|
@@ -451,5 +451,5 @@ Disabled runs (no `--reportportal`) compute nothing and are unchanged. See
 - עוזר השוואה: `tests/sanity/mass_events/yaml_screen.py`
 - טסטים: `tests/sanity/mass_events/test_screen1_sanity.py`, `tests/sanity/mass_events/test_screen2_sanity.py`
 - רשומת זהב: `data/mass_events/dashboard_mass_events.yaml`
-- עשן טריות (לא חלק מהרשומה): `tests/ui/mass_events/test_dashboard_smoke.py`
+- עשן מוכנות (לא חלק מהרשומה): `tests/ui/mass_events/test_dashboard_smoke.py`
 
