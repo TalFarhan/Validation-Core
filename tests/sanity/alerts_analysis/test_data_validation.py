@@ -148,7 +148,7 @@ def test_alerted_population_by_settlement_matches_db(population_dashboard):
     2. Read settlement warned values and compare each golden key to the UI.
 
     Expected Result: Each golden settlement count matches the UI. An empty chart
-    triggers pytest.skip for the settlement population visual.
+    fails the settlement population visual.
     """
     with validation_step("Apply the golden date range on the population screen"):
         screen = _apply_golden_range(population_dashboard)
@@ -157,7 +157,9 @@ def test_alerted_population_by_settlement_matches_db(population_dashboard):
     ):
         actual = population_dashboard.read_settlement_warned()
         if not actual:
-            pytest.skip("Settlement population visual returned no values (chart empty or not rendered)")
+            raise AssertionError(
+                "Settlement population visual returned no values (chart empty or not rendered)"
+            )
         expected = screen["metrics"]["alerted_population_by_settlement"]["values"]
         _assert_golden_keys(actual, expected)
 
@@ -174,7 +176,7 @@ def test_hierarchy_mahoz_sum_matches_db(population_dashboard):
     2. Set Sum aggregation, read district labels, and compare to golden mahoz sums.
 
     Expected Result: Each golden district sum matches the UI. An empty district
-    chart triggers pytest.skip for התרעות לפי מחוז.
+    chart fails for התרעות לפי מחוז.
     """
     with validation_step("Apply the golden date range on the population screen"):
         screen = _apply_golden_range(population_dashboard)
@@ -184,7 +186,9 @@ def test_hierarchy_mahoz_sum_matches_db(population_dashboard):
         population_dashboard.set_district_aggregation("sum")
         actual = population_dashboard.read_district_labels()
         if not actual:
-            pytest.skip("District chart 'התרעות לפי מחוז' returned no rows (chart empty or not rendered)")
+            raise AssertionError(
+                "District chart 'התרעות לפי מחוז' returned no rows (chart empty or not rendered)"
+            )
         expected = screen["metrics"]["alerts_by_hierarchy"]["mahoz"]["sum"]
         _assert_golden_keys(actual, expected)
 
@@ -201,7 +205,7 @@ def test_hierarchy_mahoz_daily_avg_matches_db(population_dashboard):
     2. Set daily-average aggregation, read district labels, and compare to golden values.
 
     Expected Result: Each golden district daily average matches the UI. An empty
-    district chart triggers pytest.skip for התרעות לפי מחוז.
+    district chart fails for התרעות לפי מחוז.
     """
     with validation_step("Apply the golden date range on the population screen"):
         screen = _apply_golden_range(population_dashboard)
@@ -211,7 +215,9 @@ def test_hierarchy_mahoz_daily_avg_matches_db(population_dashboard):
         population_dashboard.set_district_aggregation("average")
         actual = population_dashboard.read_district_labels()
         if not actual:
-            pytest.skip("District chart 'התרעות לפי מחוז' returned no rows (chart empty or not rendered)")
+            raise AssertionError(
+                "District chart 'התרעות לפי מחוז' returned no rows (chart empty or not rendered)"
+            )
         expected = screen["metrics"]["alerts_by_hierarchy"]["mahoz"]["daily_avg"]
         _assert_golden_keys(actual, expected)
 
@@ -228,7 +234,7 @@ def test_alerts_by_date_matches_db(population_dashboard):
     2. Read alerts-by-date counts and compare each golden date to the UI.
 
     Expected Result: Each golden date count matches the UI. An empty table
-    triggers pytest.skip for the alerts-by-date table.
+    fails for the alerts-by-date table.
     """
     with validation_step("Apply the golden date range on the population screen"):
         screen = _apply_golden_range(population_dashboard)
@@ -237,7 +243,9 @@ def test_alerts_by_date_matches_db(population_dashboard):
     ):
         actual = population_dashboard.read_date_counts()
         if not actual:
-            pytest.skip("Alerts-by-date table returned no rows (table empty or not rendered)")
+            raise AssertionError(
+                "Alerts-by-date table returned no rows (table empty or not rendered)"
+            )
         expected = screen["metrics"]["alerts_by_date"]["values"]
         _assert_golden_keys(actual, expected, normalize=_normalize_date_key)
 
@@ -254,14 +262,16 @@ def test_alerts_by_hour_sum_matches_db(population_dashboard):
     2. Read hour-chart sum buckets and compare to the golden record.
 
     Expected Result: Each golden hour sum matches the UI. An empty hour chart
-    triggers pytest.skip for sum buckets.
+    fails for sum buckets.
     """
     with validation_step("Apply the golden date range on the population screen"):
         screen = _apply_golden_range(population_dashboard)
     with validation_step("Read hour-chart sum buckets and compare to the golden record"):
         actual = population_dashboard.read_hour_buckets()
         if not actual:
-            pytest.skip("Hour chart returned no sum buckets (chart empty or not rendered)")
+            raise AssertionError(
+                "Hour chart returned no sum buckets (chart empty or not rendered)"
+            )
         expected = screen["metrics"]["alerts_by_hour"]["sum"]
         _assert_golden_keys(actual, expected)
 
@@ -278,7 +288,7 @@ def test_alerts_by_hour_daily_avg_matches_db(population_dashboard):
     2. Read hour-chart daily-average buckets and compare to the golden record.
 
     Expected Result: Each golden hour daily average matches the UI. An empty hour
-    chart triggers pytest.skip for daily-average buckets.
+    chart fails for daily-average buckets.
     """
     with validation_step("Apply the golden date range on the population screen"):
         screen = _apply_golden_range(population_dashboard)
@@ -287,7 +297,9 @@ def test_alerts_by_hour_daily_avg_matches_db(population_dashboard):
     ):
         actual = population_dashboard.read_hour_daily_avg()
         if not actual:
-            pytest.skip("Hour chart returned no daily-average buckets (chart empty or not rendered)")
+            raise AssertionError(
+                "Hour chart returned no daily-average buckets (chart empty or not rendered)"
+            )
         expected = screen["metrics"]["alerts_by_hour"]["daily_avg"]
         _assert_golden_keys(actual, expected)
 
@@ -295,20 +307,22 @@ def test_alerts_by_hour_daily_avg_matches_db(population_dashboard):
 def _assert_hierarchy_sum(page, level: str, expected: dict) -> None:
     """Compare one hierarchy level in Sum mode.
 
-    A level that is not selected fails the test. An empty chart still skips.
+    A level that is not selected fails the test. An empty chart also fails.
     """
     assert page.set_hierarchy_level(level), f"Hierarchy level {level!r} was not selected"
     page.set_district_aggregation("sum")
     actual = page.read_district_labels()
     if not actual:
-        pytest.skip(f"District chart returned no rows for level {level!r} (chart empty or not rendered)")
+        raise AssertionError(
+            f"District chart returned no rows for level {level!r} (chart empty or not rendered)"
+        )
     _assert_golden_keys(actual, expected, normalize=_normalize_hierarchy_key)
 
 
 def _assert_hierarchy_daily_avg(page, level: str, expected: dict) -> None:
     """Compare one hierarchy level in daily-average mode.
 
-    A level that is not selected fails the test. An empty chart still skips.
+    A level that is not selected fails the test. An empty chart also fails.
     """
     # A failed selection is a test failure. Playwright timeouts propagate.
     assert page.set_hierarchy_level(level), f"Hierarchy level {level!r} was not selected"
@@ -316,7 +330,9 @@ def _assert_hierarchy_daily_avg(page, level: str, expected: dict) -> None:
     page.set_district_aggregation("average")
     actual = page.read_district_labels()
     if not actual:
-        pytest.skip(f"District chart returned no rows for level {level!r} (chart empty or not rendered)")
+        raise AssertionError(
+            f"District chart returned no rows for level {level!r} (chart empty or not rendered)"
+        )
     _assert_golden_keys(actual, expected, normalize=_normalize_hierarchy_key)
 
 
@@ -331,7 +347,7 @@ def test_hierarchy_nafa_matches_db(population_dashboard):
     1. Apply the golden date range on the population screen.
     2. Select nafa in Sum mode and compare district labels to golden nafa sums.
 
-    Expected Result: Each golden nafa sum matches the UI, or pytest.skip when the
+    Expected Result: Each golden nafa sum matches the UI, or a failure when the
     district chart returns no rows for the level.
     """
     with validation_step("Apply the golden date range on the population screen"):
@@ -357,7 +373,7 @@ def test_hierarchy_rashut_matches_db(population_dashboard):
     1. Apply the golden date range on the population screen.
     2. Select rashut in Sum mode and compare district labels to golden rashut sums.
 
-    Expected Result: Each golden rashut sum matches the UI, or pytest.skip when the
+    Expected Result: Each golden rashut sum matches the UI, or a failure when the
     district chart returns no rows for the level.
     """
     with validation_step("Apply the golden date range on the population screen"):
@@ -383,7 +399,7 @@ def test_hierarchy_yeshuv_matches_db(population_dashboard):
     1. Apply the golden date range on the population screen.
     2. Select yeshuv in Sum mode and compare district labels to golden yeshuv sums.
 
-    Expected Result: Each golden yeshuv sum matches the UI, or pytest.skip when the
+    Expected Result: Each golden yeshuv sum matches the UI, or a failure when the
     district chart returns no rows for the level.
     """
     with validation_step("Apply the golden date range on the population screen"):
@@ -409,7 +425,7 @@ def test_hierarchy_nafa_daily_avg_matches_db(population_dashboard):
     1. Apply the golden date range on the population screen.
     2. Select nafa in daily-average mode and compare labels to golden nafa averages.
 
-    Expected Result: Each golden nafa daily average matches the UI, or pytest.skip
+    Expected Result: Each golden nafa daily average matches the UI, or a failure
     when the district chart returns no rows for the level.
     """
     with validation_step("Apply the golden date range on the population screen"):
@@ -435,7 +451,7 @@ def test_hierarchy_rashut_daily_avg_matches_db(population_dashboard):
     1. Apply the golden date range on the population screen.
     2. Select rashut in daily-average mode and compare labels to golden rashut averages.
 
-    Expected Result: Each golden rashut daily average matches the UI, or pytest.skip
+    Expected Result: Each golden rashut daily average matches the UI, or a failure
     when the district chart returns no rows for the level.
     """
     with validation_step("Apply the golden date range on the population screen"):
@@ -461,7 +477,7 @@ def test_hierarchy_yeshuv_daily_avg_matches_db(population_dashboard):
     1. Apply the golden date range on the population screen.
     2. Select yeshuv in daily-average mode and compare labels to golden yeshuv averages.
 
-    Expected Result: Each golden yeshuv daily average matches the UI, or pytest.skip
+    Expected Result: Each golden yeshuv daily average matches the UI, or a failure
     when the district chart returns no rows for the level.
     """
     with validation_step("Apply the golden date range on the population screen"):

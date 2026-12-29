@@ -7,6 +7,10 @@ import pytest
 import yaml
 
 from reports.test_run_report import validation_step
+from tests.helpers.sanity_yaml.sections import (
+    missing_expected_sections,
+    require_expected_sections,
+)
 from tests.sanity.authorities_status.conftest import (
     authorities_status_dashboard,
 )
@@ -17,6 +21,14 @@ _GOLDEN_RECORD = (
 _BIDI_MARKS = ("\u200f", "\u200e", "\u202a", "\u202b", "\u202c")
 _ROOT = "dashboard"
 BLOCK = "screen_1_national_status"
+_SECTIONS = (
+    "date",
+    "filters",
+    "survey_status",
+    "authorities_status",
+    "facilities",
+    "missing_daily_report",
+)
 
 
 def load_sanity_data() -> dict:
@@ -134,8 +146,8 @@ def test_authorities_screen1_matches_golden(authorities_status_dashboard):
     2. Wait for Screen 1 idle and live filter labels, then read metrics from the UI.
     3. Compare each visible section anchor to the golden block.
 
-    Expected Result: Visible sections match the golden YAML. When every anchor
-    is missing, pytest.skip with the Screen 1 anchors are not rendered message.
+    Expected Result: Every section the golden record contains matches the UI.
+    Any missing expected section fails, and the message lists every missing section.
     """
     page = authorities_status_dashboard
     expected = load_sanity_data().get(BLOCK) or {}
@@ -168,16 +180,13 @@ def test_authorities_screen1_matches_golden(authorities_status_dashboard):
     with validation_step("Read Screen 1 metrics from the UI"):
         actual = page.read_screen_1_metrics()
     with validation_step("Compare visible section anchors to the golden block"):
-        skipped: list[str] = []
-        checked: list[str] = []
-        for key, value in expected.items():
-            path = f"{_ROOT}.{BLOCK}.{key}"
-            if not page.section_anchor_visible(key):
-                skipped.append(key)
+        require_expected_sections(
+            f"{_ROOT}.{BLOCK}",
+            missing_expected_sections(
+                expected, _SECTIONS, page.section_anchor_visible
+            ),
+        )
+        for key in _SECTIONS:
+            if key not in expected:
                 continue
-            checked.append(key)
-            _assert_tree(path, actual.get(key), value)
-        if expected and skipped and not checked:
-            pytest.skip(
-                "Screen 1 anchors are not rendered: " + ", ".join(skipped)
-            )
+            _assert_tree(f"{_ROOT}.{BLOCK}.{key}", actual.get(key), expected[key])

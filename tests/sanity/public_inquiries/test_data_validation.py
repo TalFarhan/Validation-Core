@@ -372,7 +372,7 @@ def test_hasbara_screen1_kpi_match_golden(public_inquiries_dashboard):
     1. Open Screen 1 and apply the golden date range.
     2. Read KPI cards and compare title, data source, and kpi_metrics to the golden block.
 
-    Expected Result: KPI cards and phrases match the golden YAML, or pytest.skip when
+    Expected Result: KPI cards and phrases match the golden YAML, or a failure when
     Screen 1 KPI cards are not rendered.
     """
     page = public_inquiries_dashboard
@@ -384,7 +384,7 @@ def test_hasbara_screen1_kpi_match_golden(public_inquiries_dashboard):
         "Compare Screen 1 KPI cards and dashboard info to the golden block"
     ):
         if not page.kpi_cards_rendered():
-            pytest.skip("Screen 1 KPI cards are not rendered")
+            raise AssertionError("Screen 1 KPI cards are not rendered")
         info = _dashboard_info(screen)
         _assert_info_fields(page, prefix, info, ("title", "data_source"))
         _assert_tree(f"{prefix}.kpi_metrics", page.read_kpi_metrics(), screen["kpi_metrics"])
@@ -402,7 +402,7 @@ def test_hasbara_screen1_charts_match_golden(public_inquiries_dashboard):
     2. Read Screen 1 charts and compare each golden chart block to the UI.
 
     Expected Result: Each rendered chart matches the golden YAML. The hourly trend
-    compares series names and x_axis_labels only. pytest.skip when no charts render.
+    compares series names and x_axis_labels only. The test fails when no charts render.
     """
     page = public_inquiries_dashboard
     screen = _screen("screen_1_written_response")
@@ -412,7 +412,7 @@ def test_hasbara_screen1_charts_match_golden(public_inquiries_dashboard):
     with validation_step("Compare Screen 1 charts to the golden block"):
         rendered = [key for key in screen["charts"] if page.chart_is_rendered(key)]
         if not rendered:
-            pytest.skip("Screen 1 charts are not rendered")
+            raise AssertionError("Screen 1 charts are not rendered")
         actual = page.read_screen1_charts()
         for key, expected in screen["charts"].items():
             path = f"{prefix}.{key}"
@@ -447,7 +447,7 @@ def test_hasbara_screen2_investigation_rows_match_golden(public_inquiries_dashbo
     1. Open Screen 2 and apply the golden date range.
     2. Read investigation rows and compare each golden row to the UI grid.
 
-    Expected Result: Investigation table rows match the golden YAML, or pytest.skip
+    Expected Result: Investigation table rows match the golden YAML, or a failure
     when the Screen 2 investigation grid is not rendered.
     """
     page = public_inquiries_dashboard
@@ -459,7 +459,7 @@ def test_hasbara_screen2_investigation_rows_match_golden(public_inquiries_dashbo
         "Compare Screen 2 investigation rows to the golden table data"
     ):
         if not page.grid_is_rendered("screen_2"):
-            pytest.skip("Screen 2 investigation grid is not rendered")
+            raise AssertionError("Screen 2 investigation grid is not rendered")
         info = _dashboard_info(screen)
         _assert_info_fields(page, prefix, info, ("title", "platforms_included"))
         assert_rows(
@@ -482,7 +482,7 @@ def test_hasbara_screen3_surveys_match_golden(public_inquiries_dashboard):
     2. Read satisfaction surveys_summary and compare to the golden block.
 
     Expected Result: Survey summary and dashboard info phrases match the golden YAML,
-    or pytest.skip when Screen 3 survey cards are not rendered.
+    or a failure when Screen 3 survey cards are not rendered.
     """
     page = public_inquiries_dashboard
     screen = _screen("screen_3_satisfaction_feedback")
@@ -493,7 +493,7 @@ def test_hasbara_screen3_surveys_match_golden(public_inquiries_dashboard):
         "Compare Screen 3 survey summary cards to the golden block"
     ):
         if not page.phrase_is_visible("מוקד טלפוני") and not page.phrase_is_visible("בקרת איכות"):
-            pytest.skip("Screen 3 survey cards are not rendered")
+            raise AssertionError("Screen 3 survey cards are not rendered")
         info = _dashboard_info(screen)
         _assert_info_fields(
             page, prefix, info, ("title", "data_source", "platforms_included")
@@ -517,7 +517,7 @@ def test_hasbara_screen3_distributions_match_golden(public_inquiries_dashboard):
     2. Read distribution charts and compare message, service, channel, and platform data to golden.
 
     Expected Result: Distribution rows and questions match the golden YAML, or
-    pytest.skip when Screen 3 distribution charts are not rendered.
+    a failure when Screen 3 distribution charts are not rendered.
     """
     page = public_inquiries_dashboard
     screen = _screen("screen_3_satisfaction_feedback")
@@ -538,7 +538,7 @@ def test_hasbara_screen3_distributions_match_golden(public_inquiries_dashboard):
             if page.chart_is_rendered(key)
         ]
         if not rendered:
-            pytest.skip("Screen 3 distribution charts are not rendered")
+            raise AssertionError("Screen 3 distribution charts are not rendered")
         message = screen["message_reception"]
         _assert_phrase(page, f"{prefix}.message_reception.question", message["question"])
         assert_rows(
@@ -591,7 +591,7 @@ def test_hasbara_screen4_feedback_rows_match_golden(public_inquiries_dashboard):
     2. Confirm the live date range matches the golden YAML.
     3. Read feedback rows and compare each golden row to the UI grid.
 
-    Expected Result: Feedback table rows match the golden YAML, or pytest.skip when
+    Expected Result: Feedback table rows match the golden YAML, or a failure when
     the Screen 4 feedback grid is not rendered.
     """
     page = public_inquiries_dashboard
@@ -608,7 +608,7 @@ def test_hasbara_screen4_feedback_rows_match_golden(public_inquiries_dashboard):
             )
     with validation_step("Compare Screen 4 feedback rows to the golden table data"):
         if not page.grid_is_rendered("screen_4"):
-            pytest.skip("Screen 4 feedback grid is not rendered")
+            raise AssertionError("Screen 4 feedback grid is not rendered")
         info = _dashboard_info(screen)
         _assert_info_fields(page, prefix, info, ("title", "platforms_included"))
         _assert_feedback_rows(

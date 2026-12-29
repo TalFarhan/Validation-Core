@@ -4,7 +4,8 @@ Simple rules:
 - הסתעפות = go down one level (Unit → SubUnit)
 - כינוס = opposite — go back up (SubUnit → Unit)
 - Header forked arrows for expand (not the single down arrow)
-- If absent / disabled / click has no effect → skip (not fail)
+- Skip only when the warehouse confirms there are no SubUnits.
+- If the warehouse has SubUnits and the expand or collapse control is missing, fail.
 """
 
 from __future__ import annotations
@@ -14,7 +15,6 @@ from playwright.sync_api import Error as PlaywrightError
 
 from core.errors import LoadTimeoutError, ReadError, redact_read_error
 
-from pages.fleet.page import ExpandHierarchyUnavailable
 from reports.test_run_report import validation_step
 from tests.ui.fleet.dashboard_validation import (
     DRILLDOWN_DB_CHART_KEY,
@@ -25,47 +25,46 @@ from tests.ui.fleet.dashboard_validation import (
     labels_cover_segments,
 )
 
-def _skip_unless_expand_enabled(
+def _skip_unless_subunits(children, db_filters) -> None:
+    """Skip only after a successful warehouse read found no SubUnits."""
+    if not children:
+        pytest.skip(f"No SubUnits under filters={db_filters}")
+
+
+def _require_expand_enabled(
     dashboard,
     *,
     chart_key: str = DRILLDOWN_DB_CHART_KEY,
     segment_label: str | None = None,
     expected_value: int | None = None,
 ) -> None:
+    """Fail when SubUnits exist and the expand control is not enabled."""
     state = dashboard.probe_expand_hierarchy(
         chart_key,
         segment_label=segment_label,
         expected_value=expected_value,
     )
     if state != "enabled":
-        pytest.skip(
-            f"הסתעפות header icon not found on chart '{chart_key}' "
-            f"(state={state})"
+        raise AssertionError(
+            f"Warehouse has SubUnits but הסתעפות is not available on chart "
+            f"'{chart_key}' (state={state})"
         )
 
-def _skip_if_expand_absent(exc: ExpandHierarchyUnavailable) -> None:
-    """Skip only when a successful probe confirmed that expansion is unavailable."""
-    if exc.reason in {"control absent", "control disabled"}:
-        pytest.skip(str(exc))
-    raise exc
 
-
-def expand_or_skip(
+def expand_or_fail(
     dashboard,
     *,
     segment_label: str,
     expected_value: int | None,
     expected_children: dict[str, int],
 ) -> list[str]:
-    try:
-        return dashboard.expand_chart_hierarchy(
-            DRILLDOWN_DB_CHART_KEY,
-            segment_label=segment_label,
-            expected_value=expected_value,
-            expected_child_labels=list(expected_children),
-        )
-    except ExpandHierarchyUnavailable as exc:
-        _skip_if_expand_absent(exc)
+    """Expand the hierarchy. A missing control fails when SubUnits were expected."""
+    return dashboard.expand_chart_hierarchy(
+        DRILLDOWN_DB_CHART_KEY,
+        segment_label=segment_label,
+        expected_value=expected_value,
+        expected_child_labels=list(expected_children),
+    )
 
 @pytest.fixture
 def unit_chart_ready(dashboard, filter_data, db_client):
@@ -97,19 +96,24 @@ def unit_chart_ready(dashboard, filter_data, db_client):
 @pytest.mark.sanity
 @pytest.mark.regression
 def test_unit_expand_control_enabled_or_skip(dashboard, unit_chart_ready):
-    """Objective: Probe only: icon found → continue; missing → skip.
+    """Objective: Probe the expand control after the warehouse SubUnit read.
 
     Preconditions / Active Filters: unit_chart_ready has cleared filters,
     selected district מחוז דן, and loaded warehouse parent and child counts.
 
     Test Steps:
-    1. Probe whether the expand hierarchy control is enabled for the district segment.
+    1. Skip only when the warehouse has no SubUnits.
+    2. Probe whether the expand hierarchy control is enabled for the district segment.
 
-    Expected Result: The test continues when the הסתעפות header icon is enabled;
-    pytest.skip when the control is missing or disabled.
+    Expected Result: The test continues when the הסתעפות header icon is enabled.
+    It skips only when the warehouse has no SubUnits, and fails when SubUnits
+    exist and the control is missing or disabled.
     """
     with validation_step("Probe whether the expand hierarchy control is enabled"):
-        _skip_unless_expand_enabled(
+        _skip_unless_subunits(
+            unit_chart_ready["children"], unit_chart_ready["db_filters"]
+        )
+        _require_expand_enabled(
             dashboard,
             segment_label=unit_chart_ready["district"],
             expected_value=unit_chart_ready["expected_value"],
@@ -129,23 +133,21 @@ def test_expand_hierarchy_changes_unit_chart_labels(dashboard, unit_chart_ready)
     3. Compare the new labels to the warehouse SubUnits.
 
     Expected Result: At least one SubUnit label from the warehouse is present
-    after expand; missing control or empty child map skips the test.
+    after expand. An empty child map skips the test. A missing control fails.
     """
     children = unit_chart_ready["children"]
     with validation_step(
         "Skip when there are no SubUnits or probe the expand hierarchy control"
     ):
-        if not children:
-            pytest.skip(f"No SubUnits under filters={unit_chart_ready['db_filters']}")
-
-        _skip_unless_expand_enabled(
+        _skip_unless_subunits(children, unit_chart_ready["db_filters"])
+        _require_expand_enabled(
             dashboard,
             segment_label=unit_chart_ready["district"],
             expected_value=unit_chart_ready["expected_value"],
         )
     with validation_step("Extract UI labels and trigger drilldown on the unit chart"):
         before = dashboard.get_chart_segment_labels(DRILLDOWN_DB_CHART_KEY)
-        after = expand_or_skip(
+        after = expand_or_fail(
             dashboard,
             segment_label=unit_chart_ready["district"],
             expected_value=unit_chart_ready["expected_value"],
@@ -173,23 +175,19 @@ def test_tooltip_expand_shows_sub_unit_children(dashboard, unit_chart_ready):
     3. Compare the new labels to the warehouse SubUnits.
 
     Expected Result: SubUnit labels from the warehouse appear after tooltip
-    הסתעפות; empty child map or unavailable expand skips the test.
+    הסתעפות. An empty child map skips the test. Unavailable expand fails.
     """
     children = unit_chart_ready["children"]
     with validation_step("Skip when there are no SubUnits under the active filters"):
-        if not children:
-            pytest.skip(f"No SubUnits under filters={unit_chart_ready['db_filters']}")
+        _skip_unless_subunits(children, unit_chart_ready["db_filters"])
 
     with validation_step("Extract UI labels and trigger drilldown via the tooltip"):
         before = dashboard.get_chart_segment_labels(DRILLDOWN_DB_CHART_KEY)
-        try:
-            after = dashboard.expand_via_tooltip_drilldown(
-                DRILLDOWN_DB_CHART_KEY,
-                unit_chart_ready["district"],
-                expected_value=unit_chart_ready["expected_value"],
-            )
-        except ExpandHierarchyUnavailable as exc:
-            _skip_if_expand_absent(exc)
+        after = dashboard.expand_via_tooltip_drilldown(
+            DRILLDOWN_DB_CHART_KEY,
+            unit_chart_ready["district"],
+            expected_value=unit_chart_ready["expected_value"],
+        )
 
     with validation_step("Compare chart labels to the warehouse SubUnits"):
         matched, missing = labels_cover_segments(after, children)
@@ -212,22 +210,20 @@ def test_unit_drilldown_sub_units_match_db(dashboard, unit_chart_ready, db_clien
     3. Query the warehouse and compare chart labels to SubUnit counts.
 
     Expected Result: Sampled chart segments match warehouse SubUnits after expand;
-    missing expand control or empty child map skips the test.
+    an empty child map skips the test, and a missing expand control fails.
     """
     children = unit_chart_ready["children"]
     with validation_step(
         "Skip when there are no SubUnits or probe the expand hierarchy control"
     ):
-        if not children:
-            pytest.skip(f"No SubUnits under filters={unit_chart_ready['db_filters']}")
-
-        _skip_unless_expand_enabled(
+        _skip_unless_subunits(children, unit_chart_ready["db_filters"])
+        _require_expand_enabled(
             dashboard,
             segment_label=unit_chart_ready["district"],
             expected_value=unit_chart_ready["expected_value"],
         )
     with validation_step("Trigger drilldown on the unit chart"):
-        expand_or_skip(
+        expand_or_fail(
             dashboard,
             segment_label=unit_chart_ready["district"],
             expected_value=unit_chart_ready["expected_value"],
@@ -252,22 +248,20 @@ def test_unit_drilldown_children_sum_to_parent(dashboard, unit_chart_ready, db_c
     3. Query the warehouse and compare SubUnit sums to the parent in_use total.
 
     Expected Result: Summed SubUnit in_use equals the parent in_use for the filter
-    scope; missing expand control or empty child map skips the test.
+    scope. An empty child map skips the test. A missing expand control fails.
     """
     children = unit_chart_ready["children"]
     with validation_step(
         "Skip when there are no SubUnits or probe the expand hierarchy control"
     ):
-        if not children:
-            pytest.skip(f"No SubUnits under filters={unit_chart_ready['db_filters']}")
-
-        _skip_unless_expand_enabled(
+        _skip_unless_subunits(children, unit_chart_ready["db_filters"])
+        _require_expand_enabled(
             dashboard,
             segment_label=unit_chart_ready["district"],
             expected_value=unit_chart_ready["expected_value"],
         )
     with validation_step("Trigger drilldown on the unit chart"):
-        expand_or_skip(
+        expand_or_fail(
             dashboard,
             segment_label=unit_chart_ready["district"],
             expected_value=unit_chart_ready["expected_value"],
@@ -291,7 +285,7 @@ def test_unit_drilldown_respects_active_filters(dashboard, filter_data, db_clien
     4. Query the warehouse and compare labels and SubUnit sums.
 
     Expected Result: Chart labels match filtered SubUnits and children sum to parent;
-    empty SubUnit map or missing expand control skips the test.
+    an empty SubUnit map skips the test, and a missing expand control fails.
     """
     with validation_step("Clear filters and apply district and source filters"):
         try:
@@ -312,18 +306,17 @@ def test_unit_drilldown_respects_active_filters(dashboard, filter_data, db_clien
     with validation_step("Read warehouse parent and SubUnit counts"):
         db_filters = db_filter_kwargs(resolved)
         children = db_client.count_by_sub_unit(**db_filters)
-        if not children:
-            pytest.skip(f"No SubUnits for filtered scope {db_filters}")
+        _skip_unless_subunits(children, db_filters)
         parent = db_client.count_by_unit(**db_filters)
 
     with validation_step("Probe whether the expand hierarchy control is enabled"):
-        _skip_unless_expand_enabled(
+        _require_expand_enabled(
             dashboard,
             segment_label=resolved["district"],
             expected_value=parent.get(resolved["district"]),
         )
     with validation_step("Trigger drilldown on the unit chart"):
-        expand_or_skip(
+        expand_or_fail(
             dashboard,
             segment_label=resolved["district"],
             expected_value=parent.get(resolved["district"]),
@@ -347,17 +340,21 @@ def test_drill_up_returns_to_unit_level(dashboard, unit_chart_ready, db_client):
     3. Compare restored labels to warehouse Units or the original top-level set.
 
     Expected Result: After כינוס, Unit labels from the warehouse or the original
-    top labels are restored; unavailable drill-up skips the test.
+    top labels are restored. Missing Unit rows or unavailable drill-up fail
+    when the warehouse has SubUnits. No SubUnits skips the test.
     """
     children = unit_chart_ready["children"]
     parent_units = db_client.count_by_unit(**unit_chart_ready["db_filters"])
     with validation_step(
         "Skip when Unit or SubUnit data is missing or probe the expand control"
     ):
-        if not children or not parent_units:
-            pytest.skip("Need both Unit and SubUnit rows")
-
-        _skip_unless_expand_enabled(
+        _skip_unless_subunits(children, unit_chart_ready["db_filters"])
+        if not parent_units:
+            raise AssertionError(
+                "Warehouse has SubUnits but no Unit rows for "
+                f"filters={unit_chart_ready['db_filters']}"
+            )
+        _require_expand_enabled(
             dashboard,
             segment_label=unit_chart_ready["district"],
             expected_value=unit_chart_ready["expected_value"],
@@ -366,21 +363,13 @@ def test_drill_up_returns_to_unit_level(dashboard, unit_chart_ready, db_client):
         "Extract UI labels, trigger drilldown, then drill up on the unit chart"
     ):
         top_labels = dashboard.get_chart_segment_labels(DRILLDOWN_DB_CHART_KEY)
-        expand_or_skip(
+        expand_or_fail(
             dashboard,
             segment_label=unit_chart_ready["district"],
             expected_value=unit_chart_ready["expected_value"],
             expected_children=children,
         )
-        try:
-            restored = dashboard.drill_up_chart(DRILLDOWN_DB_CHART_KEY)
-        except (ReadError, LoadTimeoutError):
-            raise
-        except AssertionError as exc:
-            # Only a successful search that found no drill-up control permits a skip.
-            if "Drill-up not available on chart" in str(exc):
-                pytest.skip(f"Drill-up not available: {exc}")
-            raise
+        restored = dashboard.drill_up_chart(DRILLDOWN_DB_CHART_KEY)
 
     with validation_step("Compare restored labels to warehouse Units or top-level labels"):
         matched, missing = labels_cover_segments(restored, parent_units)

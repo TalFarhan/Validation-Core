@@ -43,17 +43,15 @@ def assert_chart_matches(dashboard, chart_key: str, expected: dict) -> None:
     visible = {
         normalize_label(label): value for label, value in segments.items()
     }
-    matched = [
-        name for name in expected if normalize_label(str(name)) in visible
+    missing = [
+        name for name in expected if normalize_label(str(name)) not in visible
     ]
-    if not matched:
-        pytest.skip(f"chart {chart_key} exposed no golden labels")
+    if missing:
+        raise AssertionError(
+            f"chart {chart_key} missing golden labels: {missing!r}"
+        )
     for name, count in expected.items():
         key = normalize_label(str(name))
-        if key not in visible:
-            raise AssertionError(
-                f"chart {chart_key} segment {name!r}: ui='missing' golden={count!r}"
-            )
         ui_value = visible[key]
         if ui_value == count:
             continue
@@ -98,8 +96,8 @@ def test_ui_unit_breakdown_matches_golden(dashboard):
     1. Reset dashboard filters.
     2. Read the unit chart and compare segments to golden unit counts.
 
-    Expected Result: Each golden unit segment matches the UI, or pytest.skip when
-    the chart exposes no golden labels.
+    Expected Result: Each golden unit segment matches the UI, and the test fails when
+    the chart is missing any golden label.
     """
     with validation_step("Reset dashboard filters"):
         dashboard.reset_dashboard_filters()
@@ -118,8 +116,8 @@ def test_ui_pull_source_matches_golden(dashboard):
     1. Reset dashboard filters.
     2. Read the pull-source chart and compare segments to golden source counts.
 
-    Expected Result: Each golden source segment matches the UI, or pytest.skip when
-    the chart exposes no golden labels.
+    Expected Result: Each golden source segment matches the UI, and the test fails when
+    the chart is missing any golden label.
     """
     with validation_step("Reset dashboard filters"):
         dashboard.reset_dashboard_filters()
@@ -142,8 +140,8 @@ def test_ui_credit_reasons_match_golden(dashboard):
     1. Reset dashboard filters.
     2. Read the credit-reason chart and compare segments to golden reason counts.
 
-    Expected Result: Each golden reason segment matches the UI, or pytest.skip when
-    the chart exposes no golden labels.
+    Expected Result: Each golden reason segment matches the UI, and the test fails when
+    the chart is missing any golden label.
     """
     with validation_step("Reset dashboard filters"):
         dashboard.reset_dashboard_filters()
@@ -166,8 +164,8 @@ def test_ui_category_actuals_match_golden(dashboard):
     1. Reset dashboard filters.
     2. Read the category chart and compare each golden actual count to the UI.
 
-    Expected Result: Each golden category actual matches the UI, or pytest.skip when
-    the chart exposes no golden labels.
+    Expected Result: Each golden category actual matches the UI, and the test fails when
+    the chart is missing any golden label.
     """
     with validation_step("Reset dashboard filters"):
         dashboard.reset_dashboard_filters()

@@ -200,7 +200,7 @@ def assert_chart_tooltip_segment_matches_db(
             raise
         raise ReadError(f"page.assert_chart_tooltip_segment_matches_db: read for segment_label={redact_read_error(segment_label)}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
     if not has_title and section.get_by_text(segment_label, exact=True).count() == 0:
-        pytest.skip(
+        raise AssertionError(
             f"Segment '{segment_label}' not shown on chart '{chart_key}' UI "
             f"(DB count={expected})"
         )
@@ -295,7 +295,7 @@ def assert_chart_tooltips_match_db_sample(
         )
         return
     if not candidates:
-        pytest.skip(
+        raise AssertionError(
             f"No DB segments for chart '{chart_key}' appear as labels on the UI "
             f"(filters={db_filters})"
         )

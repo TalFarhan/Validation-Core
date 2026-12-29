@@ -7,6 +7,10 @@ import pytest
 import yaml
 
 from reports.test_run_report import validation_step
+from tests.helpers.sanity_yaml.sections import (
+    missing_expected_sections,
+    require_expected_sections,
+)
 from tests.sanity.authorities_status.conftest import (
     authorities_status_dashboard,
 )
@@ -17,7 +21,7 @@ _GOLDEN_RECORD = (
 _BIDI_MARKS = ("\u200f", "\u200e", "\u202a", "\u202b", "\u202c")
 _ROOT = "dashboard"
 _BLOCK = "screen_3_reference_yaklar"
-_ANCHORS = ("table_data", "show_as_table_summary")
+_SECTIONS = ("date", "filters", "table_data", "show_as_table_summary")
 
 
 def load_sanity_data() -> dict:
@@ -153,8 +157,9 @@ def test_authorities_screen3_matches_golden(authorities_status_dashboard):
     2. Wait for Screen 3 idle and read metrics from the UI.
     3. Compare each visible section to the golden block.
 
-    Expected Result: Visible sections match the golden YAML. title is navigation
-    only. Required anchors table_data and show_as_table_summary fail when absent.
+    Expected Result: Every section the golden record contains matches the UI.
+    title is navigation only. Any missing expected section fails, and the
+    message lists every missing section.
     """
     page = authorities_status_dashboard
     expected = load_sanity_data().get(_BLOCK) or {}
@@ -178,17 +183,13 @@ def test_authorities_screen3_matches_golden(authorities_status_dashboard):
     with validation_step("Read Screen 3 metrics from the UI"):
         actual = page.read_screen_3_metrics()
     with validation_step("Compare visible sections to the golden block"):
-        checked: list[str] = []
-        for key, value in expected.items():
-            path = f"{_ROOT}.{_BLOCK}.{key}"
-            if key == "title":
+        require_expected_sections(
+            f"{_ROOT}.{_BLOCK}",
+            missing_expected_sections(
+                expected, _SECTIONS, page.screen_3_section_visible
+            ),
+        )
+        for key in _SECTIONS:
+            if key not in expected:
                 continue
-            if not page.screen_3_section_visible(key):
-                continue
-            checked.append(key)
-            _assert_tree(path, actual.get(key), value)
-        for key in _ANCHORS:
-            if key in expected and key not in checked:
-                raise AssertionError(
-                    f"{_ROOT}.{_BLOCK}.{key}: העוגן לא נמצא ולכן הבלוק לא נבדק"
-                )
+            _assert_tree(f"{_ROOT}.{_BLOCK}.{key}", actual.get(key), expected[key])

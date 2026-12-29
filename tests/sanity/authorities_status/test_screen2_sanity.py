@@ -7,6 +7,10 @@ import pytest
 import yaml
 
 from reports.test_run_report import validation_step
+from tests.helpers.sanity_yaml.sections import (
+    missing_expected_sections,
+    require_expected_sections,
+)
 from tests.sanity.authorities_status.conftest import (
     authorities_status_dashboard,
 )
@@ -17,6 +21,16 @@ _GOLDEN_RECORD = (
 _BIDI_MARKS = ("\u200f", "\u200e", "\u202a", "\u202b", "\u202c")
 _ROOT = "dashboard"
 _BLOCK = "screen_2_service_targets"
+_SECTIONS = (
+    "date",
+    "filters",
+    "sector_profile",
+    "protection_data",
+    "service_targets",
+    "data",
+    "final_grade_trend",
+    "table_data",
+)
 
 
 def load_sanity_data() -> dict:
@@ -150,9 +164,8 @@ def test_authorities_screen2_matches_golden(authorities_status_dashboard):
     2. Wait for Screen 2 idle and read metrics from the UI.
     3. Compare each visible section to the golden block.
 
-    Expected Result: Visible sections match the golden YAML. Required anchors
-    final_grade_trend and table_data fail when absent. When every anchor is
-    missing, pytest.skip with the Screen 2 anchors are not rendered message.
+    Expected Result: Every section the golden record contains matches the UI.
+    Any missing expected section fails, and the message lists every missing section.
     """
     page = authorities_status_dashboard
     expected = load_sanity_data().get(_BLOCK) or {}
@@ -176,21 +189,13 @@ def test_authorities_screen2_matches_golden(authorities_status_dashboard):
     with validation_step("Read Screen 2 metrics from the UI"):
         actual = page.read_screen_2_metrics()
     with validation_step("Compare visible sections to the golden block"):
-        skipped: list[str] = []
-        checked: list[str] = []
-        for key, value in expected.items():
-            path = f"{_ROOT}.{_BLOCK}.{key}"
-            if not page.screen_2_section_visible(key):
-                skipped.append(key)
+        require_expected_sections(
+            f"{_ROOT}.{_BLOCK}",
+            missing_expected_sections(
+                expected, _SECTIONS, page.screen_2_section_visible
+            ),
+        )
+        for key in _SECTIONS:
+            if key not in expected:
                 continue
-            checked.append(key)
-            _assert_tree(path, actual.get(key), value)
-        for key in ("final_grade_trend", "table_data"):
-            if key in expected and key not in checked:
-                raise AssertionError(
-                    f"{_ROOT}.{_BLOCK}.{key}: העוגן לא נמצא ולכן הבלוק לא נבדק"
-                )
-        if expected and skipped and not checked:
-            pytest.skip(
-                "Screen 2 anchors are not rendered: " + ", ".join(skipped)
-            )
+            _assert_tree(f"{_ROOT}.{_BLOCK}.{key}", actual.get(key), expected[key])

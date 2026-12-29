@@ -324,7 +324,7 @@ Expected Result: Successful values are preserved and failed reads raise contextu
         with pytest.raises(AssertionError, match='section unreadable'):
             screen.test_authorities_screen1_matches_golden(page)
     else:
-        with pytest.raises(pytest.skip.Exception):
+        with pytest.raises(AssertionError, match="missing expected sections: facilities"):
             screen.test_authorities_screen1_matches_golden(page)
 
 @pytest.mark.parametrize('scenario', ['success', 'transient', 'exhausted'])
@@ -977,7 +977,7 @@ Expected Result: Successful values are preserved and failed reads raise contextu
     page.dismiss_tooltip = Mock()
     page._segment_label_target = Mock(return_value=SimpleNamespace(click=Mock()))
     with pytest.raises(AssertionError, match='drilldown unreadable'):
-        drilldown.expand_or_skip(page, segment_label='segment', expected_value=1, expected_children={})
+        drilldown.expand_or_fail(page, segment_label='segment', expected_value=1, expected_children={})
 
 def test_fleet_dismiss_tooltip_cleanup():
     """Objective: Verify fleet dismiss tooltip cleanup.

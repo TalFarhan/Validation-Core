@@ -8,6 +8,7 @@ import pytest
 from core.text import TRIM_QUOTED_TEXT, TRIM_TEXT
 from reports.test_run_report import validation_step
 from tests.helpers.sanity_yaml.compare import ComparisonRules, RowRules, assert_matches, has_data, is_empty, lookup
+from tests.helpers.sanity_yaml.sections import require_expected_sections
 from tests.helpers.sanity_yaml.loader import load_yaml
 
 _GOLDEN_RECORD = (
@@ -59,8 +60,8 @@ def test_hosen_screen3_matches_golden(hosen_status_dashboard):
     2. Wait for Screen 3 idle and read metrics from the UI.
     3. Compare each visible chart or table section to the golden block.
 
-    Expected Result: Visible sections match the golden YAML. When every anchor is
-    missing, pytest.skip with the Screen 3 anchors are not rendered message.
+    Expected Result: Every section the golden record contains matches the UI.
+    Any missing expected section fails, and the message lists every missing section.
     """
     page = hosen_status_dashboard
     expected = load_sanity_data().get("screen_3_geographic_investigation") or {}
@@ -83,16 +84,19 @@ def test_hosen_screen3_matches_golden(hosen_status_dashboard):
         page.wait_for_screen_3_idle()
         actual = page.read_screen_3_metrics()
     with validation_step("Compare visible sections to the golden block"):
-        skipped: list[str] = []
-        checked: list[str] = []
+        missing = [
+            section
+            for path, section in _BLOCKS
+            if lookup(expected, path) is not None
+            and not page.screen_3_section_visible(section)
+        ]
+        require_expected_sections(_ROOT, missing)
         for path, section in _BLOCKS:
             golden = lookup(expected, path)
+            if golden is None:
+                continue
             reading = lookup(actual, path)
             yaml_path = f"{_ROOT}.{path}"
-            if not page.screen_3_section_visible(section):
-                skipped.append(section)
-                continue
-            checked.append(section)
             if has_data(golden) and is_empty(reading):
                 raise AssertionError(f"{yaml_path}: ui={reading!r} golden={golden!r}")
             assert_matches(
@@ -105,5 +109,3 @@ def test_hosen_screen3_matches_golden(hosen_status_dashboard):
                     text=_QUOTED_TEXT if path == "title" else _TEXT,
                 ),
             )
-        if expected and skipped and not checked:
-            pytest.skip("Screen 3 anchors are not rendered: " + ", ".join(skipped))

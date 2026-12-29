@@ -56,10 +56,12 @@ def test_table_row_click_cross_filters_dashboard(dashboard, filter_data):
 
     Test Steps:
     1. Apply filters and select the in_use tab.
-    2. Skip when no rows exist; click a row and assert KPIs do not increase.
+    2. Skip only when the in_use KPI is 0; otherwise fail when no rows exist,
+       then click a row and assert KPIs do not increase.
     3. Skip when cross-filter has no effect; assert charts remain visible.
 
-    Expected Result: Row click does not increase KPIs; narrowed KPIs or skip when highlight-only;
+    Expected Result: A positive in_use KPI with no table rows fails. A zero KPI
+    skips. Row click does not increase KPIs; narrowed KPIs or skip when highlight-only;
     source, unit, category, and withdrawal charts stay visible.
     """
     with validation_step("Apply filters and select the in_use tab"):
@@ -67,8 +69,18 @@ def test_table_row_click_cross_filters_dashboard(dashboard, filter_data):
         dashboard.select_tab("in_use")
 
     with validation_step("Click a table row and assert KPIs do not increase"):
-        if dashboard.get_table_row_count() < 1:
-            pytest.skip("No table rows available to click under dan+truck")
+        kpi_value = dashboard.get_kpi_value("in_use")
+        table_rows = dashboard.get_table_row_count()
+        if table_rows < 1:
+            if kpi_value == 0:
+                pytest.skip(
+                    "KPI in_use is 0 under dan+truck; no table row to click"
+                )
+            raise AssertionError(
+                "dan+truck: KPI in_use="
+                f"{kpi_value} but the vehicle table has no rows to click "
+                f"(rows={table_rows})"
+            )
 
         baseline = {kpi: dashboard.get_kpi_value(kpi) for kpi in KPI_TYPES}
         row_text = dashboard.click_table_row(0)
