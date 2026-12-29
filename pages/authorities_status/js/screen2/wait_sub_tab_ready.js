@@ -10,6 +10,15 @@
                     const rect = el.getBoundingClientRect();
                     return rect.width >= 8 && rect.height >= 8;
                   };
+                  const trendChart = (text) => (
+                    text.includes('מגמות ציונים')
+                    && (
+                      text.includes('פגיעה בסביבה')
+                      || text.includes('סניטצייה')
+                      || text.includes('סניטציה')
+                      || /\d{2}\/\d{2}\/2025/.test(text)
+                    )
+                  );
                   if (tabName === 'מגמת ציון סופי') {
                     for (const svg of document.querySelectorAll('svg, canvas')) {
                       if (!shown(svg)) continue;
@@ -39,17 +48,13 @@
                     return false;
                   }
                   if (tabName === 'מגמות ציונים') {
-                    for (const el of document.querySelectorAll('[role="document"], span, div')) {
-                      if (!shown(el)) continue;
-                      if (plain(el.textContent || '') === 'מגמת ציון מחוזי') return true;
-                    }
-                    for (const el of document.querySelectorAll('[class*="visualContainer"]')) {
+                    for (const el of document.querySelectorAll('[class*="visualContainer"], visual-modern')) {
                       if (!shown(el)) continue;
                       const rect = el.getBoundingClientRect();
                       if (rect.width < 400 || rect.height < 180) continue;
                       if (!el.querySelector('svg, canvas')) continue;
                       const text = plain(el.innerText || el.textContent || '');
-                      if (text.includes('מגמות ציונים') && text.includes('פגיעה בסביבה')) return true;
+                      if (trendChart(text)) return true;
                     }
                     return false;
                   }

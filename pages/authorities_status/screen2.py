@@ -334,6 +334,31 @@ class AuthoritiesStatusScreen2(AuthoritiesStatusCommon):
             return title.rsplit(" - ", 1)[-1].strip()
         return title
 
+    def _screen2_frames(self) -> list:
+        """Report document and nested visual frames. Other page frames stay out."""
+        found: list = []
+        try:
+            report = self._report_content_frame()
+        except (PlaywrightError, ReadError, LoadTimeoutError, AssertionError):
+            return [self._report_frame()]
+        found.append(report)
+        for child in report.child_frames:
+            found.append(child)
+            if len(found) >= 8:
+                break
+        return found
+
+    def _trends_tab_ready(self) -> bool:
+        """True when the live grade-trends chart is painted."""
+        try:
+            return bool(
+                self._report_content_frame().evaluate(
+                    WAIT_SUB_TAB_READY_JS, "מגמות ציונים"
+                )
+            )
+        except (PlaywrightError, ReadError, LoadTimeoutError, AssertionError):
+            return False
+
     def _screen_2_ready_locator(self) -> Locator:
         """Exact page-name text, including quote variants."""
         frame = self._report_frame()
@@ -633,19 +658,13 @@ class AuthoritiesStatusScreen2(AuthoritiesStatusCommon):
         """Leaf text grouped by visual container, including nested visual frames."""
         script = PAINTED_CHART_GROUPS_JS
         found: list[list[dict]] = []
-        frames = [self._report_frame()]
-        for frame in self.page.frames:
-            try:
-                frames.append(frame)
-            except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
-                if isinstance(read_error, (ReadError, LoadTimeoutError)):
-                    raise
-                raise ReadError(f"AuthoritiesStatusPage._painted_chart_groups: read for _painted_chart_groups: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
+        frames = self._screen2_frames()
         seen = 0
         for frame in frames:
             groups = self.retry_with_backoff(
-                lambda _retry_step: (frame.locator("body").evaluate(script)),
+                lambda _retry_step, current=frame: (current.locator("body").evaluate(script)),
                 description="AuthoritiesStatusPage._painted_chart_groups: read for frame.locator('body')",
+                timeout_ms=4000,
                 retry_on=(PlaywrightError,),
             )
             if not isinstance(groups, list):
@@ -1058,13 +1077,12 @@ class AuthoritiesStatusScreen2(AuthoritiesStatusCommon):
                     }
                 )
 
-        frames: list = [self._report_frame()]
-        for frame in self.page.frames:
-            frames.append(frame)
-        for frame in frames[:12]:
+        frames = self._screen2_frames()
+        for frame in frames:
             blob = self.retry_with_backoff(
-                lambda _retry_step: (plain(frame.locator("body").inner_text(timeout=1500) or "")),
+                lambda _retry_step, current=frame: (plain(current.locator("body").inner_text(timeout=1500) or "")),
                 description="AuthoritiesStatusPage._service_targets_from_locators: read for frame.locator('body')",
+                timeout_ms=4000,
                 retry_on=(PlaywrightError,),
             )
             if blob:
@@ -1150,12 +1168,13 @@ class AuthoritiesStatusScreen2(AuthoritiesStatusCommon):
     def _service_targets_from_aria(self) -> list[dict[str, str]]:
         """Bar values exposed on img/visual aria-labels, including nested frames."""
         best: list[dict[str, str]] = []
-        for frame in self.page.frames:
+        for frame in self._screen2_frames():
             blobs = self.retry_with_backoff(
-                lambda _retry_step: (frame.locator("body").evaluate(
+                lambda _retry_step, current=frame: (current.locator("body").evaluate(
                     SERVICE_TARGETS_FROM_ARIA_JS
                 )),
                 description="AuthoritiesStatusPage._service_targets_from_aria: read for frame.locator('body')",
+                timeout_ms=4000,
                 retry_on=(PlaywrightError,),
             )
             for blob in blobs or []:
@@ -1192,22 +1211,23 @@ class AuthoritiesStatusScreen2(AuthoritiesStatusCommon):
     def _nested_frame_text(self, host: Locator) -> str:
         """Visible text of iframes mounted inside this visual."""
         chunks: list[str] = []
-        for frame in self.page.frames:
+        for frame in self._screen2_frames():
             if False:  # Keep callback assignments local to the enclosing function.
                 inside = None
-            def _read_attempt_E132(_retry_step):
+            def _read_attempt_E132(_retry_step, current=frame):
                 nonlocal inside
-                element = frame.frame_element()
+                element = current.frame_element()
                 inside = host.evaluate(
                     "(node, nested) => Boolean(nested && node.contains(nested))",
                     element,
                 )
-            self.retry_with_backoff(_read_attempt_E132, description=f"AuthoritiesStatusPage._nested_frame_text: read for host={redact_read_error(host)}", retry_on=(PlaywrightError,))
+            self.retry_with_backoff(_read_attempt_E132, description=f"AuthoritiesStatusPage._nested_frame_text: read for host={redact_read_error(host)}", timeout_ms=4000, retry_on=(PlaywrightError,))
             if not inside:
                 continue
             self.retry_with_backoff(
-                lambda _retry_step: (chunks.append(plain(frame.locator("body").inner_text(timeout=2000) or ""))),
+                lambda _retry_step, current=frame: (chunks.append(plain(current.locator("body").inner_text(timeout=2000) or ""))),
                 description=f"AuthoritiesStatusPage._nested_frame_text: read for host={redact_read_error(host)}",
+                timeout_ms=4000,
                 retry_on=(PlaywrightError,),
             )
         return "\n".join(chunk for chunk in chunks if chunk)
@@ -1697,28 +1717,40 @@ class AuthoritiesStatusScreen2(AuthoritiesStatusCommon):
         except (PlaywrightError, ReadError, LoadTimeoutError) as cleanup_error:
             handle_cleanup_error(cleanup_error, f"AuthoritiesStatusPage.select_sub_tab: cleanup for tab_name={redact_read_error(tab_name)}")
         self._leave_show_as_table()
-        if self._locator_visible(self._sub_tab_signal(tab_name)):
+        already_open = (
+            self._trends_tab_ready()
+            if tab_name == "מגמות ציונים"
+            else self._locator_visible(self._sub_tab_signal(tab_name))
+        )
+        if already_open:
             self.wait_for_screen_2_idle()
             return
-        control = self._mark_sub_tab(tab_name)
-        if control is None:
-            raise AssertionError(f"Screen 2 sub-tab {tab_name!r} was not visible")
-        try:
-            self.retry_with_backoff(
-                lambda _retry_step: (control.scroll_into_view_if_needed(timeout=self.timeout)),
-                description=f"AuthoritiesStatusPage.select_sub_tab: read for tab_name={redact_read_error(tab_name)}",
-                retry_on=(PlaywrightError,),
-            )
-            control.click(force=True, timeout=self.timeout)
-        finally:
-            self._clear_sub_tab_mark()
-        self.retry_with_backoff(
-            lambda _retry_step: (self.wait_for_screen_2_idle()),
-            description=f"AuthoritiesStatusPage.select_sub_tab: read for tab_name={redact_read_error(tab_name)}",
-            retry_on=(PlaywrightError,),
-        )
-        self._wait_sub_tab_ready(tab_name)
-        self.wait_for_screen_2_idle()
+        last_error: Exception | None = None
+        for attempt in range(2):
+            control = self._mark_sub_tab(tab_name)
+            if control is None:
+                raise AssertionError(f"Screen 2 sub-tab {tab_name!r} was not visible")
+            try:
+                self.retry_with_backoff(
+                    lambda _retry_step: (control.scroll_into_view_if_needed(timeout=self.timeout)),
+                    description=f"AuthoritiesStatusPage.select_sub_tab: read for tab_name={redact_read_error(tab_name)}",
+                    timeout_ms=self.timeout,
+                    retry_on=(PlaywrightError,),
+                )
+                control.click(force=True, timeout=self.timeout)
+            finally:
+                self._clear_sub_tab_mark()
+            self.wait_for_screen_2_idle()
+            try:
+                self._wait_sub_tab_ready(tab_name)
+                self.wait_for_screen_2_idle()
+                return
+            except ReadError as exc:
+                last_error = exc
+                if attempt == 1:
+                    raise
+        if last_error is not None:
+            raise last_error
 
     def _wait_sub_tab_ready(self, tab_name: str) -> None:
         """Wait until this sub-tab's visual has a laid-out box.
@@ -1726,21 +1758,12 @@ class AuthoritiesStatusScreen2(AuthoritiesStatusCommon):
         Power BI paints chart dates in hidden SVG titles, so a text locator
         stays hidden after the bookmark has already switched.
         """
-        iframe = self.page.locator("main iframe").or_(self.page.locator("iframe")).first
-        try:
-            handle = iframe.element_handle(timeout=self.timeout)
-            frame = handle.content_frame() if handle is not None else None
-        except (PlaywrightError, AssertionError, ValueError, TypeError, KeyError) as exc:
-            if isinstance(exc, (ReadError, LoadTimeoutError)):
-                raise
-            raise ReadError("Screen 2 report frame is not available") from exc
-        if frame is None:
-            raise AssertionError("Screen 2 report frame is not available")
+        frame = self._report_content_frame()
         try:
             frame.wait_for_function(
                 WAIT_SUB_TAB_READY_JS,
                 arg=tab_name,
-                timeout=max(self.timeout, 30_000),
+                timeout=self.timeout,
             )
         except (PlaywrightError, AssertionError, ValueError, TypeError, KeyError) as exc:
             if isinstance(exc, (ReadError, LoadTimeoutError)):
@@ -1774,11 +1797,7 @@ class AuthoritiesStatusScreen2(AuthoritiesStatusCommon):
                 visible=True
             )
         if tab_name == "מגמות ציונים":
-            return (
-                frame.get_by_text("מגמת ציון מחוזי", exact=False)
-                .or_(frame.get_by_text("פגיעה בסביבה", exact=True))
-                .filter(visible=True)
-            )
+            return frame.get_by_text("פגיעה בסביבה", exact=True).filter(visible=True)
         return frame.get_by_role(
             "columnheader", name=re.compile(r"ציון סופי")
         ).filter(visible=True)
