@@ -93,7 +93,7 @@ def load_catalog() -> list[dict]:
 def test_portal_login_and_shell_navigation(auth_page):
     """Objective: Login, the landing button, the five tabs, and each shell section.
 
-    Preconditions: The shared auth_page is the portal session.
+    Preconditions / Active Filters: The shared auth_page is the portal session.
     PORTAL_PERSONAL_AREA_LABEL and PORTAL_FAQ_LABEL name the Personal Area
     and FAQ tabs. The landing label is PORTAL_ALL_PRODUCTS_LABEL.
 
@@ -133,7 +133,7 @@ def test_portal_login_and_shell_navigation(auth_page):
 def test_all_dashboards_load_from_catalog(auth_page):
     """Objective: Every configured catalog product launches and renders.
 
-    Preconditions: The shared auth_page is the portal session. The catalog
+    Preconditions / Active Filters: The shared auth_page is the portal session. The catalog
     file lists the products, including which ones use secondary auth.
     internal_title is optional and is checked only when a row sets it.
 

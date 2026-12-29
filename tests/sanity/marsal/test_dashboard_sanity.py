@@ -26,7 +26,7 @@ from tests.sanity.marsal.yaml_screen import (
 def test_marsal_dashboard_matches_golden(dashboard):
     """Objective: Marsal dashboard matches dashboard in data/marsal/db_sanity.yaml.
 
-    Preconditions: The MarsalPage fixture opened the report through bind_dashboard.
+    Preconditions / Active Filters: The MarsalPage fixture opened the report through bind_dashboard.
 
     Test Steps:
     1. Open the report with navigate.

@@ -82,7 +82,7 @@ def _expected(screen: dict, section: str):
 def test_rescue_screen_matches_golden(dashboard, section, tab, tags):
     """Objective: Rescue screen_1 matches data/rescue_capabilities/db_sanity.yaml.
 
-    Preconditions: The RescueCapabilitiesPage fixture opened the report.
+    Preconditions / Active Filters: The RescueCapabilitiesPage fixture opened the report. Null golden filters are not applied.
 
     Test Steps:
     1. Open the report with navigate.

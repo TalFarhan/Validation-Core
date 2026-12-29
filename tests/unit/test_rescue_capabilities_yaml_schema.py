@@ -26,7 +26,7 @@ _GOLDEN = Path(__file__).resolve().parents[2] / "data" / "rescue_capabilities" /
 def test_rescue_yaml_schema():
     """Objective: Rescue golden YAML matches the sanity schema.
 
-    Preconditions: data/rescue_capabilities/db_sanity.yaml is on disk. No browser session.
+    Preconditions / Active Filters: data/rescue_capabilities/db_sanity.yaml is on disk. No browser session.
 
     Test Steps:
     1. Load the dashboard mapping.
