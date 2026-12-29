@@ -1533,7 +1533,11 @@ def test_secondary_authentication_dispatch(monkeypatch, module, cls, gated, fail
         return retry_page
 
     monkeypatch.setattr(auth, "retry_owner", owner)
-    monkeypatch.setattr(auth, "arcgis_root", lambda page, retry_page=None: None)
+    monkeypatch.setattr(
+        auth,
+        "arcgis_root",
+        lambda page, timeout_ms=4000, retry_page=None: None,
+    )
     if failure and gated:
         with pytest.raises(ReadError, match="authentication failed"):
             obj._bypass_secondary_auth()

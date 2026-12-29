@@ -23,7 +23,7 @@
 | תמ"צ חוסן | `hosen_status` | אין | פעיל | [pages](pages/hosen_status/) | [data](data/hosen_status/) | [ui](tests/ui/hosen_status/), [sanity](tests/sanity/hosen_status/) |
 | כשירויות חילוץ במרחב האזרחי | `rescue_capabilities` | אין | פעיל | [pages](pages/rescue_capabilities/) | [data](data/rescue_capabilities/) | [ui](tests/ui/rescue_capabilities/), [sanity](tests/sanity/rescue_capabilities/) |
 | ניתוח פניות הסברה | `public_inquiries` | אין | פעיל | [pages](pages/public_inquiries/) | [data](data/public_inquiries/) | [ui](tests/ui/public_inquiries/), [sanity](tests/sanity/public_inquiries/) |
-| אירועים המוניים | `mass_events` | אין | אין | [pages](pages/mass_events/) | — | [ui](tests/ui/mass_events/) |
+| אירועים המוניים | `mass_events` | אין | פעיל | [pages](pages/mass_events/) | [data](data/mass_events/) | [ui](tests/ui/mass_events/), [sanity](tests/sanity/mass_events/) |
 | תמ"צ שליטה - סטטוס הנחיות מצילות חיים | `life_saving_guidelines` | אין | אין | [pages](pages/life_saving_guidelines/) | — | [ui](tests/ui/life_saving_guidelines/) |
 | מערכת המאי"ה | `maya_system` | אין | אין | [pages](pages/maya_system/) | — | [ui](tests/ui/maya_system/) |
 | תמ"צ מחסים ציבוריים | `public_shelters` | אין | אין | [pages](pages/public_shelters/) | — | [ui](tests/ui/public_shelters/) |
