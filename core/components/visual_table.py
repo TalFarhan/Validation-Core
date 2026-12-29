@@ -177,11 +177,20 @@ def _paren_percent_int(text: str) -> int | None:
 
 
 def _category_label(cells: Sequence[str]) -> str:
-    """First non-numeric cell, with a trailing count or percent stripped."""
+    """First non-numeric cell, with a painted measure suffix stripped.
+
+    A trailing code stays when the row already has its own integer cell.
+    Fleet SubUnit names end with that code, and it is not the measure.
+    """
+    has_measure = any(_pure_int(cell) is not None for cell in cells)
     for cell in cells:
         if not cell or _is_pure_number(cell) or _is_percent_only(cell):
             continue
-        name = _dedupe_doubled(_TRAILING_COUNT.sub("", cell).strip())
+        if has_measure:
+            text = _PAREN_PERCENT.sub("", cell).strip()
+        else:
+            text = _TRAILING_COUNT.sub("", cell).strip()
+        name = _dedupe_doubled(text)
         if name and not _is_pure_number(name) and not _is_percent_only(name):
             return name
     return ""

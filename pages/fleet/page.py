@@ -98,6 +98,8 @@ class MainDashboardPage(ReportShell):
         r"Go to the next level|"
         r"עבור לרמה הבאה|"
         r"הפעל מצב פירוט|"
+        r"לחץ כדי להפעיל הסתעפות|"
+        r"להפעיל הסתעפות|"
         r"הפעל.*drill|"
         r"כינוס",
         re.I,
@@ -1410,9 +1412,30 @@ class MainDashboardPage(ReportShell):
             retry_on=(PlaywrightError,),
         )
 
+    def _is_drill_mode_toggle(self, label: str) -> bool:
+        """True for the drill-mode button, which does not expand the hierarchy."""
+        return bool(
+            label
+            and re.search(
+                r"לחץ כדי להפעיל הסתעפות|Click to turn on Drill Down|הפעל מצב פירוט",
+                label,
+                re.I,
+            )
+        )
+
+    def _ui_label_shows_child(self, ui_label: str, child_label: str) -> bool:
+        """True when the rendered label is the child, not merely its parent prefix."""
+        ui = (ui_label or "").replace("\u200f", "")
+        child = (child_label or "").replace("\u200f", "")
+        if not ui or not child:
+            return False
+        return ui == child or child in ui
+
     def _label_matches_expand_hierarchy(self, label: str) -> bool:
         """True only for forked-arrow הסתעפות — never single/double down-arrow."""
         if not label:
+            return False
+        if self._is_drill_mode_toggle(label):
             return False
         if self._NOT_EXPAND_HIERARCHY_PATTERN.search(label):
             # Allow only if the expand-all / הסתעפות phrase is also present.
@@ -1526,6 +1549,9 @@ class MainDashboardPage(ReportShell):
             "[aria-label*='Expand all down']",
             "[title*='הסתעפות']",
             "[aria-label*='הסתעפות']",
+            "[title*='הרחב הכל']",
+            "[aria-label*='הרחב הכל']",
+            "[class*='inline-drill']",
             "[class*='expandAll']",
             "[class*='ExpandAll']",
             "button.expandAll",
@@ -1550,10 +1576,12 @@ class MainDashboardPage(ReportShell):
                         re.I,
                     ):
                         continue
+                    if self._is_drill_mode_toggle(label):
+                        continue
                     if label and not self._label_matches_expand_hierarchy(label):
                         # class/title selector already targeted expandAll — accept.
                         if "expandall" not in (node.get_attribute("class") or "").lower():
-                            if "Expand all" not in label and "הסתעפות" not in label:
+                            if "Expand all" not in label and "הרחב הכל" not in label:
                                 continue
                     return node
 
@@ -1566,7 +1594,8 @@ class MainDashboardPage(ReportShell):
         header_btns = self.dashboard.locator(
             ".visual-header button, .visual-header-item button, "
             ".visual-header-item, [class*='visual-header'] button, "
-            "button[class*='menu'], button[class*='Menu']"
+            "button[class*='menu'], button[class*='Menu'], "
+            "button.drillDownLevelGrouped, [aria-label*='הרחב הכל']"
         )
         total = self.retry_with_backoff(
             lambda _retry_step: (min(header_btns.count(), 60)),
@@ -1598,6 +1627,8 @@ class MainDashboardPage(ReportShell):
                 ):
                     continue
             label = self._control_label(node)
+            if self._is_drill_mode_toggle(label):
+                continue
             if self._label_matches_expand_hierarchy(label):
                 return node
             near.append((node, label, box))
@@ -1607,6 +1638,8 @@ class MainDashboardPage(ReportShell):
         if len(near) >= 4:
             candidate = near[3][0]
             label = near[3][1]
+            if self._is_drill_mode_toggle(label):
+                return None
             if not re.search(r"Drill up|כינוס|Focus|Filter|מסנן", label or "", re.I):
                 return candidate
         return None
@@ -1659,8 +1692,40 @@ class MainDashboardPage(ReportShell):
             ),
         )
 
-    def _find_visible_drilldown_action(self):
-        """Return visible forked-arrow / הסתעפות control, never plain Drill down."""
+    def _node_center_inside(self, node, host) -> bool:
+        """True when the node center sits inside the host box."""
+        try:
+            box = node.bounding_box(timeout=500)
+            host_box = host.bounding_box(timeout=500)
+        except (PlaywrightError, ValueError, TypeError, KeyError):
+            return False
+        if box is None or host_box is None:
+            return False
+        cx = box["x"] + box["width"] / 2
+        cy = box["y"] + box["height"] / 2
+        return (
+            host_box["x"] <= cx <= host_box["x"] + host_box["width"]
+            and host_box["y"] <= cy <= host_box["y"] + host_box["height"]
+        )
+
+    def _drilldown_action_on_other_chart(self, node, chart_key: str) -> bool:
+        """True when this הסתעפות control belongs to a different chart."""
+        for other_key in self._CHART_TITLES:
+            if other_key == chart_key:
+                continue
+            try:
+                section = self.chart_section(other_key)
+            except (PlaywrightError, ReadError, LoadTimeoutError, AssertionError, ValueError):
+                continue
+            if self._node_center_inside(node, section):
+                return True
+        return False
+
+    def _find_visible_drilldown_action(self, chart_key: str | None = None):
+        """Return visible forked-arrow / הסתעפות control, never plain Drill down.
+
+        When ``chart_key`` is set, skip header controls that belong to another chart.
+        """
         for group in self._drilldown_action_locators():
             total = self.retry_with_backoff(
                 lambda _retry_step: (min(group.count(), 12)),
@@ -1671,7 +1736,10 @@ class MainDashboardPage(ReportShell):
                 node = group.nth(i)
                 if self.retry_with_backoff(lambda _retry_step: (not node.is_visible()), description='MainDashboardPage._find_visible_drilldown_action: read for node', retry_on=(PlaywrightError,)):
                     continue
-                if self._label_matches_expand_hierarchy(self._control_label(node)):
+                if chart_key and self._drilldown_action_on_other_chart(node, chart_key):
+                    continue
+                label = self._control_label(node)
+                if self._label_matches_expand_hierarchy(label):
                     return node
                 # Plain visible text node "הסתעפות" (tooltip row) has little aria-label.
                 text = self.retry_with_backoff(
@@ -1679,7 +1747,7 @@ class MainDashboardPage(ReportShell):
                     description='MainDashboardPage._find_visible_drilldown_action: read for node',
                     retry_on=(PlaywrightError,),
                 )
-                if text == "הסתעפות" or "הסתעפות" in text:
+                if self._label_matches_expand_hierarchy(text) or text == "הסתעפות":
                     return node
         return None
 
@@ -1687,8 +1755,8 @@ class MainDashboardPage(ReportShell):
         """True when forked הסתעפות is available (header or tooltip)."""
         return self._find_visible_drilldown_action() is not None
 
-    def _click_tooltip_drilldown_action(self) -> bool:
-        action = self._find_visible_drilldown_action()
+    def _click_tooltip_drilldown_action(self, chart_key: str | None = None) -> bool:
+        action = self._find_visible_drilldown_action(chart_key)
         if action is None:
             return False
         try:
@@ -1867,7 +1935,7 @@ class MainDashboardPage(ReportShell):
                 kids = {label.replace("\u200f", "") for label in expected_child_labels}
                 ui = {label.replace("\u200f", "") for label in after}
                 if any(
-                    kid == label or kid in label or label in kid
+                    self._ui_label_shows_child(label, kid)
                     for kid in kids
                     for label in ui
                 ):
@@ -2114,7 +2182,7 @@ class MainDashboardPage(ReportShell):
             current = self.get_chart_segment_labels(chart_key)
             ui = {label.replace("\u200f", "") for label in current}
             if expected and any(
-                exp == label or exp in label or label in exp
+                self._ui_label_shows_child(label, exp)
                 for exp in expected
                 for label in ui
             ):
@@ -2172,27 +2240,35 @@ class MainDashboardPage(ReportShell):
                     f"hover did not land on '{segment_label}'. Tooltip:\n{last_tooltip!r}",
                 )
 
-        deadline = time.monotonic() + 4.0
-        while time.monotonic() < deadline:
-            if self._click_tooltip_drilldown_action():
-                after = self.wait_for_chart_labels_change(
-                    chart_key, before, required=False
-                )
-                if set(after) != set(before):
-                    return after
-                raise ExpandHierarchyUnavailable(
-                    chart_key,
-                    f"tooltip הסתעפות click had no effect (labels still {before})",
-                )
-            time.sleep(0.15)
-            last_tooltip = self._read_visible_tooltip_text() or last_tooltip
+        try:
+            self.dashboard.get_by_text("הסתעפות", exact=False).first.wait_for(
+                state="visible", timeout=4000
+            )
+        except (PlaywrightError, AssertionError):
+            pass
+        last_tooltip = self._read_visible_tooltip_text() or last_tooltip
+        if self._click_tooltip_drilldown_action(chart_key):
+            after = self.wait_for_chart_labels_change(
+                chart_key, before, required=False
+            )
+            if set(after) != set(before):
+                return after
+            raise ExpandHierarchyUnavailable(
+                chart_key,
+                f"tooltip הסתעפות click had no effect (labels still {before})",
+            )
 
         # Fallback: right-click the segment label target for Power BI context drill.
         try:
             target = self._segment_label_target(chart_key, segment_label)
             target.click(button="right", force=True, timeout=3000)
-            time.sleep(0.4)
-            if self._click_tooltip_drilldown_action():
+            try:
+                self.dashboard.get_by_text("הסתעפות", exact=True).first.wait_for(
+                    state="visible", timeout=2000
+                )
+            except (PlaywrightError, AssertionError):
+                pass
+            if self._click_tooltip_drilldown_action(chart_key):
                 after = self.wait_for_chart_labels_change(
                     chart_key, before, required=False
                 )
