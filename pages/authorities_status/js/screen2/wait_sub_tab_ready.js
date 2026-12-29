@@ -43,6 +43,14 @@
                       if (!shown(el)) continue;
                       if (plain(el.textContent || '') === 'מגמת ציון מחוזי') return true;
                     }
+                    for (const el of document.querySelectorAll('[class*="visualContainer"]')) {
+                      if (!shown(el)) continue;
+                      const rect = el.getBoundingClientRect();
+                      if (rect.width < 400 || rect.height < 180) continue;
+                      if (!el.querySelector('svg, canvas')) continue;
+                      const text = plain(el.innerText || el.textContent || '');
+                      if (text.includes('מגמות ציונים') && text.includes('פגיעה בסביבה')) return true;
+                    }
                     return false;
                   }
                   for (const el of document.querySelectorAll('span, div, p')) {

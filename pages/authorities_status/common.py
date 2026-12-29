@@ -1288,7 +1288,15 @@ class AuthoritiesStatusCommon(ReportShell):
             retry_on=(PlaywrightError,),
         )
         for index in range(count):
-            label = plain(headers.nth(index).inner_text(timeout=500) or "")
+            label = plain(
+                self.retry_with_backoff(
+                    lambda _retry_step, header=headers.nth(index): (
+                        header.inner_text(timeout=500) or ""
+                    ),
+                    description=f"AuthoritiesStatusPage._header_index: read for grid={redact_read_error(grid)}, name={redact_read_error(name)}",
+                    retry_on=(PlaywrightError,),
+                )
+            )
             if name in label:
                 return index
         return -1

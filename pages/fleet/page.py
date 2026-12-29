@@ -11,7 +11,7 @@ from core.portal.page import ReportShell
 from reports.test_run_report import get_current_report
 from playwright.sync_api import Error as PlaywrightError
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
-from core.errors import ReadError, redact_read_error, restore_read_state, save_read_state, handle_cleanup_error
+from core.errors import ReadError, redact_read_error, handle_cleanup_error
 from core.portal.page import ESCAPE_OVERLAY
 from core.components.visual import ALL_VISUAL_CONTAINERS, VISUAL_GROUP_ANCESTOR, VISUAL_HOST_ANCESTORS, VisualContainerOptions, find_visual_container
 
@@ -556,44 +556,22 @@ class MainDashboardPage(ReportShell):
         """Exclusive visual host for a chart: own title, real bars, no sibling charts."""
         title = self._chart_title_locator(chart_key)
         other_titles = self._other_chart_titles(chart_key)
-        candidates = []
 
-        visuals = self.dashboard.locator(
-            ".visualContainerHost, .visual-container-host, "
-            "[class*='visualContainerHost'], "
-            ".visualContainer, .visual-container, "
-            ".visual-container-component, "
-            "[class*='visualContainer'], [class*='visual-container']"
-        ).filter(has=title)
-        _read_state_E510 = {}
-        def _read_attempt_E510(_retry_step):
-            nonlocal candidates
-            if _read_state_E510:
-                if 'candidates' in _read_state_E510:
-                    candidates = restore_read_state(_read_state_E510['candidates'])
-            else:
-                _read_state_E510['__saved__'] = True
-                try:
-                    _read_state_E510['candidates'] = save_read_state(candidates)
-                except NameError:
-                    pass  # The variable is initialized by this read.
+        # Prefer: exclusive host with the most bar glyphs, then smallest area.
+        # Re-resolve the host on every attempt and wait until it has a layout
+        # box. A detached or still-rendering host is not treated as missing.
+        def _select_host(_retry_step):
+            candidates = []
+            visuals = self.dashboard.locator(
+                ".visualContainerHost, .visual-container-host, "
+                "[class*='visualContainerHost'], "
+                ".visualContainer, .visual-container, "
+                ".visual-container-component, "
+                "[class*='visualContainer'], [class*='visual-container']"
+            ).filter(has=title)
             for i in range(visuals.count()):
                 candidates.append(visuals.nth(i))
-        self.retry_with_backoff(_read_attempt_E510, description=f"MainDashboardPage.chart_section: read for chart_key={redact_read_error(chart_key)}", retry_on=(PlaywrightError,))
-
-        for xpath in VISUAL_HOST_ANCESTORS + (VISUAL_GROUP_ANCESTOR,):
-            _read_state_E511 = {}
-            def _read_attempt_E511(_retry_step):
-                nonlocal candidates, node
-                if _read_state_E511:
-                    if 'candidates' in _read_state_E511:
-                        candidates = restore_read_state(_read_state_E511['candidates'])
-                else:
-                    _read_state_E511['__saved__'] = True
-                    try:
-                        _read_state_E511['candidates'] = save_read_state(candidates)
-                    except NameError:
-                        pass  # The variable is initialized by this read.
+            for xpath in VISUAL_HOST_ANCESTORS + (VISUAL_GROUP_ANCESTOR,):
                 node = find_visual_container(
                     None,
                     anchor=title,
@@ -601,38 +579,49 @@ class MainDashboardPage(ReportShell):
                 )
                 if node is not None:
                     candidates.append(node)
-            self.retry_with_backoff(_read_attempt_E511, description=f"MainDashboardPage.chart_section: read for chart_key={redact_read_error(chart_key)}", retry_on=(PlaywrightError,))
 
-        # Prefer: exclusive host with the most bar glyphs, then smallest area.
-        best = None
-        best_key: tuple[int, float] | None = None
-        weak = None
-        weak_key: tuple[int, float] | None = None
-        for node in candidates:
-            box = self.retry_with_backoff(
-                lambda _retry_step: (node.bounding_box(timeout=1000)),
-                description=f"MainDashboardPage.chart_section: read for chart_key={redact_read_error(chart_key)}",
-                retry_on=(PlaywrightError,),
-            )
-            if box is None or box["width"] < 80 or box["height"] < 80:
-                continue
-            if other_titles and self._node_contains_any_title(node, other_titles):
-                continue
-            bars = self._count_interactive_bars(node)
-            area = box["width"] * box["height"]
-            key = (bars, -area)
-            if bars >= 1:
-                if best_key is None or key > best_key:
-                    best_key = key
-                    best = node
-            elif weak_key is None or key > weak_key:
-                weak_key = key
-                weak = node
-        if best is not None:
-            return best
-        if weak is not None:
-            return weak
-        return title.locator('xpath=ancestor::*[@role="group"][1]')
+            best = None
+            best_key: tuple[int, float] | None = None
+            weak = None
+            weak_key: tuple[int, float] | None = None
+            unmeasured = False
+            last_measure_error = None
+            for node in candidates:
+                try:
+                    box = node.bounding_box(timeout=1000)
+                except PlaywrightError as exc:
+                    unmeasured = True
+                    last_measure_error = exc
+                    continue
+                if box is None or box["width"] < 80 or box["height"] < 80:
+                    continue
+                if other_titles and self._node_contains_any_title(node, other_titles):
+                    continue
+                bars = self._count_interactive_bars(node)
+                area = box["width"] * box["height"]
+                key = (bars, -area)
+                if bars >= 1:
+                    if best_key is None or key > best_key:
+                        best_key = key
+                        best = node
+                elif weak_key is None or key > weak_key:
+                    weak_key = key
+                    weak = node
+            if best is not None:
+                return best
+            if unmeasured:
+                raise PlaywrightError(
+                    f"chart '{chart_key}' host has no layout box yet"
+                ) from last_measure_error
+            if weak is not None:
+                return weak
+            return title.locator('xpath=ancestor::*[@role="group"][1]')
+
+        return self.retry_with_backoff(
+            _select_host,
+            description=f"MainDashboardPage.chart_section: read for chart_key={redact_read_error(chart_key)}",
+            retry_on=(PlaywrightError,),
+        )
 
     def chart_plot(self, chart_key: str):
         """Interactive plot area inside a chart visual (SVG / canvas / plot div)."""

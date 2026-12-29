@@ -217,7 +217,10 @@ def test_tooltip_sample_fails_when_no_warehouse_segment_is_on_the_chart(monkeypa
         locator=lambda *_args, **_kwargs: titles,
         get_by_text=lambda *_args, **_kwargs: SimpleNamespace(count=lambda: 0),
     )
-    dashboard = SimpleNamespace(chart_section=lambda _key: section)
+    dashboard = SimpleNamespace(
+        chart_section=lambda _key: section,
+        assert_chart_visible=lambda _key: None,
+    )
     monkeypatch.setattr(validation, "get_chart_breakdown", lambda *args, **kwargs: {"דן": 2})
     with pytest.raises(AssertionError, match="appear as labels"):
         assert_chart_tooltips_match_db_sample(dashboard, object(), "unit")

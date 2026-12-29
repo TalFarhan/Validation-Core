@@ -312,9 +312,26 @@ class AuthoritiesStatusScreen3(AuthoritiesStatusCommon):
             f"(menus={getattr(self, '_screen3_menu_samples', [])})"
         )
 
+    def _wait_for_screen3_authority_headers(self) -> None:
+        """Wait until the authority grid headers can be read."""
+
+        def _headers_ready(_retry_step):
+            if self._screen3_authority_grid() is None:
+                raise PlaywrightError(
+                    "Screen 3 authority grid headers are not readable"
+                )
+            return True
+
+        self.retry_with_backoff(
+            _headers_ready,
+            description="AuthoritiesStatusPage.read_screen_3_metrics: read for authority grid headers",
+            retry_on=(PlaywrightError,),
+        )
+
     def read_screen_3_metrics(self) -> dict:
         """Screen 3 date, filters, authority table, and Show-as-a-table summary."""
         expect(self._screen_3_ready_locator().first).to_be_visible(timeout=self.timeout)
+        self._wait_for_screen3_authority_headers()
         return {
             "date": self._read_date(),
             "filters": {

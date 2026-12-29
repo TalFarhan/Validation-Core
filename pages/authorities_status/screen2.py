@@ -316,6 +316,7 @@ READ_DISTRICT_GRID_JS = load_script("screen2/read_district_grid.js")
 WAIT_SUB_TAB_READY_JS = load_script("screen2/wait_sub_tab_ready.js")
 MARK_SUB_TAB_JS = load_script("screen2/mark_sub_tab.js")
 MARK_SCREEN2_VISUAL_JS = load_script("screen2/mark_screen2_visual.js")
+MARK_TRENDS_VISUAL_JS = load_script("screen2/mark_trends_visual.js")
 SELECTED_OPTION_DATE_JS = load_script("screen2/selected_option_date.js")
 CHART_SCORE_LABEL_JS = load_script("screen2/chart_score_label.js")
 SCORES_FOR_AXIS_DATES_JS = load_script("screen2/scores_for_axis_dates.js")
@@ -430,7 +431,8 @@ class AuthoritiesStatusScreen2(AuthoritiesStatusCommon):
                     return ("return", (True))
                 return ("return", (self._phrase_visible(_SCREEN_2_SECTION_LABELS["service_targets"])))
             if section == "data":
-                return ("return", (self._trends_heading() is not None))
+                self.select_sub_tab("מגמות ציונים")
+                return ("return", (self._trends_heading() is not None or self._trends_chart_host() is not None))
             if section == "final_grade_trend":
                 return ("return", (self._final_grade_node() is not None))
             if section == "table_data":
@@ -1210,6 +1212,20 @@ class AuthoritiesStatusScreen2(AuthoritiesStatusCommon):
             )
         return "\n".join(chunk for chunk in chunks if chunk)
 
+    def _trends_chart_host(self) -> Locator | None:
+        """Chart visual on the grade-trends tab, titled with that tab name."""
+        found = self.retry_with_backoff(
+            lambda _retry_step: (self._report_frame().locator("body").evaluate(
+                MARK_TRENDS_VISUAL_JS,
+                "data-authorities-s2-trend",
+            )),
+            description="AuthoritiesStatusPage._trends_chart_host: read for trends visual",
+            retry_on=(PlaywrightError,),
+        )
+        if not found:
+            return None
+        return self._report_frame().locator('[data-authorities-s2-trend="active"]').first
+
     def _trends_heading(self) -> Locator | None:
         """Trends heading when it is not the service-targets bar visual."""
         trends = self._first_visible_phrase(_SCREEN_2_SECTION_LABELS["data"])
@@ -1360,10 +1376,13 @@ class AuthoritiesStatusScreen2(AuthoritiesStatusCommon):
         return parsed
 
     def _read_grade_trends(self) -> list[dict]:
+        self.select_sub_tab("מגמות ציונים")
         heading = self._trends_heading()
-        if heading is None:
-            return []
-        host = self._chart_host(heading, "data-authorities-s2-trend")
+        host = (
+            self._chart_host(heading, "data-authorities-s2-trend")
+            if heading is not None
+            else self._trends_chart_host()
+        )
         if host is None:
             return []
         try:
@@ -1755,8 +1774,10 @@ class AuthoritiesStatusScreen2(AuthoritiesStatusCommon):
                 visible=True
             )
         if tab_name == "מגמות ציונים":
-            return frame.get_by_text("מגמת ציון מחוזי", exact=False).filter(
-                visible=True
+            return (
+                frame.get_by_text("מגמת ציון מחוזי", exact=False)
+                .or_(frame.get_by_text("פגיעה בסביבה", exact=True))
+                .filter(visible=True)
             )
         return frame.get_by_role(
             "columnheader", name=re.compile(r"ציון סופי")
@@ -2652,9 +2673,7 @@ class AuthoritiesStatusScreen2(AuthoritiesStatusCommon):
             "protection_data": self._read_protection_data(),
             "service_targets": self._read_service_targets(),
             "grade_trends": None,
-            "data": self._read_grade_trends()
-            if self.screen_2_section_visible("data")
-            else [],
+            "data": self._read_grade_trends(),
             "final_grade_trend": self._read_final_grade_trend(),
             "table_data": self._read_table_data(),
         }

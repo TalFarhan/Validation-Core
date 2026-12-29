@@ -265,6 +265,7 @@ def assert_chart_tooltips_match_db_sample(
     if not breakdown:
         raise AssertionError(f"No DB segments for chart '{chart_key}' (filters={db_filters})")
 
+    dashboard.assert_chart_visible(chart_key)
     section = dashboard.chart_section(chart_key)
     visible_ranked: list[tuple[str, int]] = []
     for label, count in top_segments(breakdown, len(breakdown)):

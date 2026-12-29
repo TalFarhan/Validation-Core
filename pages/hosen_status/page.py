@@ -1524,10 +1524,44 @@ class HosenStatusPage(ReportShell):
         return False
 
     def _summary_label_visible(self) -> bool:
+        """True when the breakdown grid or a sibling summary visual shows the totals row."""
+        grid = self._breakdown_grid()
+        if grid is not None:
+            for row in self._visible_breakdown_rows(grid):
+                label = row.get("authority", "")
+                metrics = [
+                    row.get(field, "")
+                    for field, _header in _SCREEN2_HEADERS
+                    if field != "authority"
+                ]
+                # The live total row can paint with a blank authority cell.
+                if _is_summary_label(label) or (not label and any(metrics)):
+                    return True
         frame = self._report_frame()
         for token in _SUMMARY_LABELS:
-            if self._node_visible(frame.get_by_text(token, exact=True)):
-                return True
+            nodes = frame.get_by_text(token, exact=False)
+            count = self.retry_with_backoff(
+                lambda _retry_step: (min(nodes.count(), 8)),
+                description="HosenStatusPage._summary_label_visible: read for token",
+                retry_on=(PlaywrightError,),
+            )
+            for index in range(count):
+                node = nodes.nth(index)
+                if self.retry_with_backoff(
+                    lambda _retry_step: (not node.is_visible()),
+                    description="HosenStatusPage._summary_label_visible: read for node",
+                    retry_on=(PlaywrightError,),
+                ):
+                    continue
+                text = self.retry_with_backoff(
+                    lambda _retry_step: (node.inner_text(timeout=500) or ""),
+                    description="HosenStatusPage._summary_label_visible: read for node text",
+                    retry_on=(PlaywrightError,),
+                )
+                folded = normalize_text(text, rules=_PAGE_QUOTED_TEXT)
+                first_line = folded.split("\n")[0].strip()
+                if _is_summary_label(folded) or _is_summary_label(first_line):
+                    return True
         return False
 
     def screen_2_section_visible(self, section: str) -> bool:

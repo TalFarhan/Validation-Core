@@ -933,7 +933,11 @@ Expected Result: Successful values are preserved and failed reads raise contextu
     error = PlaywrightError('title unreadable') if failure == 'title' else LoadTimeoutError('tooltip unreadable', steps_ms=[1])
     titles = SimpleNamespace(count=Mock(side_effect=error) if failure == 'title' else Mock(return_value=0))
     section = SimpleNamespace(locator=lambda *a: titles, get_by_text=lambda *a, **k: SimpleNamespace(count=lambda: 1))
-    dashboard = SimpleNamespace(chart_section=lambda key: section, dismiss_tooltip=Mock())
+    dashboard = SimpleNamespace(
+        chart_section=lambda key: section,
+        dismiss_tooltip=Mock(),
+        assert_chart_visible=Mock(),
+    )
     monkeypatch.setattr(validation, 'get_chart_breakdown', lambda *a, **k: {'segment': 1})
     monkeypatch.setattr(validation, 'top_segments', lambda *a: [('segment', 1)])
     monkeypatch.setattr(validation, 'assert_chart_tooltip_segment_matches_db', Mock(side_effect=error))
