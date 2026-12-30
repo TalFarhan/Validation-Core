@@ -14,6 +14,7 @@ from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 from core.errors import ReadError, redact_read_error, handle_cleanup_error
 from core.portal.page import ESCAPE_OVERLAY
 from core.components.visual import ALL_VISUAL_CONTAINERS, VISUAL_GROUP_ANCESTOR, VISUAL_HOST_ANCESTORS, VisualContainerOptions, find_visual_container
+from core.text import RLM
 
 
 class ExpandHierarchyUnavailable(AssertionError):
@@ -661,7 +662,7 @@ class MainDashboardPage(ReportShell):
             text = (tip.inner_text() or "").strip()
             if not text:
                 return ("return", (False))
-            lowered = text.lower().replace("\u200f", "")
+            lowered = text.lower().replace(RLM, "")
             if any(noise in lowered for noise in self._TOOLTIP_NOISE):
                 return ("return", (False))
             return ("return", (True))
@@ -808,7 +809,7 @@ class MainDashboardPage(ReportShell):
                         continue
                     if label is None:
                         return ("return", (True))
-                    text = self._read_visible_tooltip_text().replace("\u200f", "")
+                    text = self._read_visible_tooltip_text().replace(RLM, "")
                     if label in text:
                         return ("return", (True))
                     break
@@ -884,7 +885,7 @@ class MainDashboardPage(ReportShell):
         def _accept(text: str) -> str | None:
             if not text:
                 return None
-            normalized = text.replace("\u200f", "").replace(",", "")
+            normalized = text.replace(RLM, "").replace(",", "")
             if label in normalized:
                 return text
             if expected_value is not None and str(expected_value) in normalized:
@@ -959,7 +960,7 @@ class MainDashboardPage(ReportShell):
             text = self._read_visible_tooltip_text()
             if not text:
                 return None
-            normalized = text.replace("\u200f", "").replace(",", "")
+            normalized = text.replace(RLM, "").replace(",", "")
             if label in normalized:
                 return text
             if expected_value is not None and str(expected_value) in normalized:
@@ -1130,7 +1131,7 @@ class MainDashboardPage(ReportShell):
                 return False
             if label is None:
                 return True
-            text = (self.tooltip().inner_text() or "").replace("\u200f", "")
+            text = (self.tooltip().inner_text() or "").replace(RLM, "")
             return label in text
 
         if label is not None:
@@ -1235,7 +1236,7 @@ class MainDashboardPage(ReportShell):
             ).first
             if title.count() and value.count():
                 label = (title.inner_text() or "").strip()
-                raw = (value.inner_text() or "").strip().replace(",", "").replace("\u200f", "")
+                raw = (value.inner_text() or "").strip().replace(",", "").replace(RLM, "")
                 if label and re.fullmatch(r"-?\d+", raw):
                     entries[label] = int(raw)
 
@@ -1244,7 +1245,7 @@ class MainDashboardPage(ReportShell):
 
         # Fallback: alternate non-empty lines → label, number
         lines = [
-            line.strip().replace("\u200f", "")
+            line.strip().replace(RLM, "")
             for line in self.get_tooltip_text().splitlines()
             if line.strip()
         ]
@@ -1289,7 +1290,7 @@ class MainDashboardPage(ReportShell):
 
     def assert_tooltip_contains(self, *parts: str | int) -> None:
         text = self.get_tooltip_text()
-        normalized = text.replace(",", "").replace("\u200f", "")
+        normalized = text.replace(",", "").replace(RLM, "")
         missing = []
         for part in parts:
             needle = str(part).replace(",", "")
@@ -1425,8 +1426,8 @@ class MainDashboardPage(ReportShell):
 
     def _ui_label_shows_child(self, ui_label: str, child_label: str) -> bool:
         """True when the rendered label is the child, not merely its parent prefix."""
-        ui = (ui_label or "").replace("\u200f", "")
-        child = (child_label or "").replace("\u200f", "")
+        ui = (ui_label or "").replace(RLM, "")
+        child = (child_label or "").replace(RLM, "")
         if not ui or not child:
             return False
         return ui == child or child in ui
@@ -1932,8 +1933,8 @@ class MainDashboardPage(ReportShell):
                 expected_labels=expected_child_labels,
             )
             if expected_child_labels:
-                kids = {label.replace("\u200f", "") for label in expected_child_labels}
-                ui = {label.replace("\u200f", "") for label in after}
+                kids = {label.replace(RLM, "") for label in expected_child_labels}
+                ui = {label.replace(RLM, "") for label in after}
                 if any(
                     self._ui_label_shows_child(label, kid)
                     for kid in kids
@@ -2109,7 +2110,7 @@ class MainDashboardPage(ReportShell):
             labels.append(text)
 
         def _add(raw: str | None) -> None:
-            text = (raw or "").strip().replace("\u200f", "")
+            text = (raw or "").strip().replace(RLM, "")
             if not text:
                 return
             # Power BI sometimes concatenates the same tick twice: מחוז דןמחוז דן
@@ -2176,11 +2177,11 @@ class MainDashboardPage(ReportShell):
         prev = set(previous_labels)
         current = previous_labels
         expected = [
-            label.replace("\u200f", "") for label in (expected_labels or []) if label
+            label.replace(RLM, "") for label in (expected_labels or []) if label
         ]
         while time.monotonic() < deadline:
             current = self.get_chart_segment_labels(chart_key)
-            ui = {label.replace("\u200f", "") for label in current}
+            ui = {label.replace(RLM, "") for label in current}
             if expected and any(
                 self._ui_label_shows_child(label, exp)
                 for exp in expected
@@ -2232,8 +2233,8 @@ class MainDashboardPage(ReportShell):
                 raise
             raise ReadError(f"MainDashboardPage.expand_via_tooltip_drilldown: read for chart_key={redact_read_error(chart_key)}, segment_label={redact_read_error(segment_label)}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
 
-        normalized = last_tooltip.replace("\u200f", "")
-        if segment_label.replace("\u200f", "") not in normalized:
+        normalized = last_tooltip.replace(RLM, "")
+        if segment_label.replace(RLM, "") not in normalized:
             if expected_value is None or str(expected_value) not in normalized.replace(",", ""):
                 raise ExpandHierarchyUnavailable(
                     chart_key,

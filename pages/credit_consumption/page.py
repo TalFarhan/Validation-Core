@@ -26,6 +26,7 @@ from core.portal.page import OverlayOptions
 from core.components.input import InputOptions, fill_input, find_input
 from core.components.visual import VISUAL_ANCESTOR, VisualContainerOptions, find_visual_container
 from core.components.kpi import KPIReadOptions
+from core.text import TextRules, normalize_text, text_normalizer
 
 _POPUP_CLOSE_NAME = re.compile(r"Close|סגור|סגירה|Dismiss|×|✕|^X$", re.I)
 _VISUAL_CONTAINER = (
@@ -42,7 +43,8 @@ _CLOSE_VISUAL_SELECTOR = (
     f"{_VISUAL_CONTAINER}:has(img), {_VISUAL_CONTAINER}:has(svg), "
     "iframe.visual-sandbox"
 )
-_BIDI_MARKS = ("\u200f", "\u200e", "\u202a", "\u202b", "\u202c")
+CELL_TEXT = TextRules(quotes=(), input="falsy", dedupe_min_length=2)
+LABEL_TEXT = TextRules(input="falsy")
 _WEEKDAYS = {"ראשון", "שני", "שלישי", "רביעי", "חמישי", "שישי", "שבת"}
 _DATE_TOKEN = re.compile(r"\d{1,2}/\d{1,2}/\d{4}")
 _NUMBER_TOKEN = re.compile(r"-?\d[\d,]*(?:\.\d+)?")
@@ -54,22 +56,9 @@ _PERIOD_ROLE_NAMES = ("PeriodName", "תקופה")
 _SUMMARY_NAV_TOKEN = "תמ״צ"
 
 
-def _plain_cell(raw: str) -> str:
-    """Cell text with nbsp folded, a doubled Power BI label collapsed to one copy."""
-    text = (raw or "").strip()
-    for mark in _BIDI_MARKS:
-        text = text.replace(mark, "")
-    # Power BI Hebrew cells often store a non-breaking space between words.
-    text = text.replace("\u00a0", " ")
-    text = " ".join(text.split())
-    if len(text) >= 2 and len(text) % 2 == 0 and text[: len(text) // 2] == text[len(text) // 2 :]:
-        return text[: len(text) // 2]
-    return text
-
-
 def _parse_number(raw: str) -> int | float | None:
     """Parse one numeric cell. None when the text has no number."""
-    text = _plain_cell(raw).replace(",", "").replace("\u00a0", "").strip()
+    text = normalize_text(raw, rules=CELL_TEXT).replace(",", "").replace("\u00a0", "").strip()
     if not text:
         return None
     match = _NUMBER_TOKEN.search(text)
@@ -283,14 +272,6 @@ class CreditConsumptionPage(ReportShell):
         self._on_export_page = True
         self._bind_readers()
 
-    def _fold_label(self, raw: str) -> str:
-        """Strip bidi marks and collapse whitespace. Gershayim fold to quotes."""
-        text = raw or ""
-        for mark in _BIDI_MARKS:
-            text = text.replace(mark, "")
-        text = text.replace("\u05f4", '"').replace("\u05f3", "'")
-        return " ".join(text.split())
-
     def _control_labels(self, node: Locator) -> list[str]:
         """aria-label, title, and inner text for one control, in that order."""
         raw = self.retry_with_backoff(
@@ -306,7 +287,7 @@ class CreditConsumptionPage(ReportShell):
         )
         labels: list[str] = []
         for value in raw or []:
-            folded = self._fold_label(value or "")
+            folded = normalize_text(value or "", rules=LABEL_TEXT)
             if folded:
                 labels.append(folded)
         return labels
@@ -318,10 +299,10 @@ class CreditConsumptionPage(ReportShell):
         not the export item. Each name is checked on its own.
         """
         export_needles = (
-            self._fold_label(_EXPORT_NAV_LABEL),
-            self._fold_label(self.SCREEN_2_TITLE),
+            normalize_text(_EXPORT_NAV_LABEL, rules=LABEL_TEXT),
+            normalize_text(self.SCREEN_2_TITLE, rules=LABEL_TEXT),
         )
-        summary = self._fold_label(_SUMMARY_NAV_TOKEN)
+        summary = normalize_text(_SUMMARY_NAV_TOKEN, rules=LABEL_TEXT)
         export_short = export_needles[0]
         for label in labels:
             if not any(needle in label for needle in export_needles):
@@ -488,7 +469,7 @@ class CreditConsumptionPage(ReportShell):
             description=f"CreditConsumptionPage._period_restatement: read for control={redact_read_error(control)}",
             retry_on=(PlaywrightError,),
         )
-        return self._fold_label(text)
+        return normalize_text(text, rules=LABEL_TEXT)
 
     def _open_period_menu(self, control: Locator) -> Locator:
         """Open the period list once. A second click on the arrow closes it."""
@@ -541,7 +522,7 @@ class CreditConsumptionPage(ReportShell):
             if not title:
                 title = option.inner_text(timeout=500)
         self.retry_with_backoff(_read_attempt_N013, description=f"CreditConsumptionPage._option_title: read for option={redact_read_error(option)}", retry_on=(PlaywrightError,))
-        return self._fold_label(title)
+        return normalize_text(title, rules=LABEL_TEXT)
 
     def _option_checked(self, option: Locator) -> bool:
         """Checked state is on the row or on the checkbox inside it."""
@@ -614,7 +595,7 @@ class CreditConsumptionPage(ReportShell):
         The dropdown is multi-select. The checked flag lives on the inner
         checkbox, so a row whose container has no aria-checked still counts.
         """
-        folded = self._fold_label(value)
+        folded = normalize_text(value, rules=LABEL_TEXT)
         for _ in range(8):
             options = popup.locator(".slicerItemContainer[role='option']")
             count = self.retry_with_backoff(
@@ -639,7 +620,7 @@ class CreditConsumptionPage(ReportShell):
         return popup.locator(f".slicerItemContainer[title='{value}']")
 
     def _period_shows(self, dropdown: Locator, value: str) -> bool:
-        return self._period_restatement(dropdown) == self._fold_label(value)
+        return self._period_restatement(dropdown) == normalize_text(value, rules=LABEL_TEXT)
 
     def _select_period(self, value: str) -> None:
         """Select one period on the slicer named PeriodName or תקופה.
@@ -781,7 +762,7 @@ class CreditConsumptionPage(ReportShell):
             if _read_signal_N025 is not None:
                 if _read_signal_N025[0] == 'continue':
                     continue
-            text = _plain_cell(raw)
+            text = normalize_text(raw, rules=CELL_TEXT)
             if text:
                 labels.append(text)
         return labels
@@ -927,7 +908,7 @@ class CreditConsumptionPage(ReportShell):
                 },
                 retry_page=self,
                 context=context,
-                normalize=_plain_cell,
+                normalize=text_normalizer(CELL_TEXT),
                 parse_number=_parse_number,
                 remove_characters=("₪",),
             ),
@@ -1078,8 +1059,8 @@ class CreditConsumptionPage(ReportShell):
             for key, value in row.items():
                 if _parse_number(value) is not None and amount is None:
                     amount = _parse_number(value)
-                elif _plain_cell(value) and _parse_number(value) is None:
-                    authority = _plain_cell(value)
+                elif normalize_text(value, rules=CELL_TEXT) and _parse_number(value) is None:
+                    authority = normalize_text(value, rules=CELL_TEXT)
             if authority and amount is not None:
                 result.append({"authority": authority, "amount": amount})
         return result
@@ -1096,7 +1077,7 @@ class CreditConsumptionPage(ReportShell):
             count = None
             for value in row.values():
                 number = _parse_number(value)
-                if number is not None and _DATE_TOKEN.search(_plain_cell(value)) is None:
+                if number is not None and _DATE_TOKEN.search(normalize_text(value, rules=CELL_TEXT)) is None:
                     count = int(number) if isinstance(number, int) else number
             if date and count is not None:
                 item: dict[str, Any] = {"date": date, "alerts_count": count}
@@ -1154,9 +1135,9 @@ class CreditConsumptionPage(ReportShell):
                 item[yaml_key] = int(number)
             elif yaml_key == "amount":
                 # Keep comma thousands separators; fold nbsp only.
-                item[yaml_key] = _plain_cell(raw)
+                item[yaml_key] = normalize_text(raw, rules=CELL_TEXT)
             else:
-                item[yaml_key] = _plain_cell(raw)
+                item[yaml_key] = normalize_text(raw, rules=CELL_TEXT)
         return item
 
     def _cell_by_aliases(self, row: dict[str, str], aliases: tuple[str, ...]) -> str | None:
@@ -1165,7 +1146,7 @@ class CreditConsumptionPage(ReportShell):
         Exact headers win. A shorter alias such as קטגוריה must not steal
         תת קטגוריה.
         """
-        cleaned_rows = [(_plain_cell(header), value) for header, value in row.items()]
+        cleaned_rows = [(normalize_text(header, rules=CELL_TEXT), value) for header, value in row.items()]
         for alias in aliases:
             for cleaned, value in cleaned_rows:
                 if cleaned == alias:
@@ -1242,7 +1223,7 @@ class CreditConsumptionPage(ReportShell):
         """Painted weekday labels for a Screen 1 visual, in axis order."""
         found: list[str] = []
         for token in self._visual_axis_text(title).split():
-            cleaned = _plain_cell(token)
+            cleaned = normalize_text(token, rules=CELL_TEXT)
             if cleaned in _WEEKDAYS:
                 found.append(cleaned)
         return found
@@ -1273,8 +1254,8 @@ class CreditConsumptionPage(ReportShell):
         day = self._row_day(row) or fallback_day
         raw_numbers: list[int | float] = []
         for key, value in row.items():
-            cleaned = _plain_cell(value)
-            header = _plain_cell(key)
+            cleaned = normalize_text(value, rules=CELL_TEXT)
+            header = normalize_text(key, rules=CELL_TEXT)
             if _DATE_TOKEN.search(cleaned) or cleaned in _WEEKDAYS:
                 continue
             if "ממוצע" in cleaned or "ממוצע" in header:
@@ -1306,14 +1287,14 @@ class CreditConsumptionPage(ReportShell):
 
     def _row_date(self, row: dict[str, str]) -> str | None:
         for value in row.values():
-            match = _DATE_TOKEN.search(_plain_cell(value))
+            match = _DATE_TOKEN.search(normalize_text(value, rules=CELL_TEXT))
             if match:
                 return match.group(0)
         return None
 
     def _row_day(self, row: dict[str, str]) -> str | None:
         for value in row.values():
-            cleaned = _plain_cell(value)
+            cleaned = normalize_text(value, rules=CELL_TEXT)
             if cleaned in _WEEKDAYS:
                 return cleaned
             tokens = cleaned.replace(",", " ").split()
@@ -1457,7 +1438,7 @@ class CreditConsumptionPage(ReportShell):
             description=f"CreditConsumptionPage._table_header_text: read for table={redact_read_error(table)}",
             retry_on=(PlaywrightError,),
         )
-        return " ".join(_plain_cell(text) for text in headers)
+        return " ".join(normalize_text(text, rules=CELL_TEXT) for text in headers)
 
     def _is_authority_matrix(self, table: Locator) -> bool:
         """True when the Screen 1 authority matrix is the painted table."""
@@ -1469,7 +1450,7 @@ class CreditConsumptionPage(ReportShell):
         if self._table_header_text(table):
             return False
         text = self.retry_with_backoff(
-            lambda _retry_step: (_plain_cell(table.inner_text(timeout=400) or "")),
+            lambda _retry_step: (normalize_text(table.inner_text(timeout=400) or "", rules=CELL_TEXT)),
             description=f"CreditConsumptionPage._is_kpi_grid: read for table={redact_read_error(table)}",
             retry_on=(PlaywrightError,),
         )
@@ -1555,7 +1536,7 @@ class CreditConsumptionPage(ReportShell):
         """Map each visible data row of ``table`` to header → cell text."""
         headers = self.retry_with_backoff(
             lambda _retry_step: ([
-                _plain_cell(text)
+                normalize_text(text, rules=CELL_TEXT)
                 for text in table.get_by_role("columnheader").evaluate_all(
                     "nodes => nodes.map(node => (node.textContent || '').trim())"
                 )
@@ -1580,13 +1561,13 @@ class CreditConsumptionPage(ReportShell):
                 if not row.is_visible():
                     return ("continue", None)
                 rowheaders = [
-                    _plain_cell(text)
+                    normalize_text(text, rules=CELL_TEXT)
                     for text in row.get_by_role("rowheader").evaluate_all(
                         "nodes => nodes.map(node => (node.textContent || '').trim())"
                     )
                 ]
                 cells = rowheaders + [
-                    _plain_cell(text)
+                    normalize_text(text, rules=CELL_TEXT)
                     for text in row.get_by_role("gridcell").or_(
                         row.get_by_role("cell")
                     ).evaluate_all(

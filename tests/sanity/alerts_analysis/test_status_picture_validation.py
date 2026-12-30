@@ -1,13 +1,14 @@
 """Status-picture checks against the golden record."""
 
-from datetime import datetime
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
-import yaml
 
 from reports.test_run_report import validation_step
 from tests.sanity.alerts_analysis.conftest import status_picture_dashboard
+from tests.helpers.sanity_yaml.loader import load_yaml
+from tests.helpers.sanity_yaml.compare import ComparisonRules, assert_matches
 
 _GOLDEN_RECORD = (
     Path(__file__).resolve().parents[3]
@@ -19,14 +20,7 @@ _GOLDEN_RECORD = (
 
 def load_sanity_data() -> dict:
     """Load the alerts golden record from the repository data directory."""
-    with _GOLDEN_RECORD.open(encoding="utf-8") as handle:
-        return yaml.safe_load(handle)
-
-
-def to_page_date(iso_date: str) -> str:
-    """Turn a golden YYYY-MM-DD date into the page's DD/MM/YYYY format."""
-    parsed = datetime.strptime(iso_date, "%Y-%m-%d")
-    return parsed.strftime("%d/%m/%Y")
+    return load_yaml(_GOLDEN_RECORD)
 
 
 def _screen_record() -> dict:
@@ -50,12 +44,13 @@ def require_card(cards: dict, key: str):
     return cards[key]
 
 
-def _assert_golden_entries(actual: dict, expected: dict) -> None:
-    """Every golden key is present and equal. Extra UI keys are ignored."""
-    missing = [key for key in expected if key not in actual]
-    assert not missing, f"missing golden keys: {missing}"
-    for key, value in expected.items():
-        assert actual[key] == value, f"{key}: ui={actual[key]} golden={value}"
+EXACT_RULES = ComparisonRules(value_mode="exact", root="scalar")
+COMPARISON_RULES = ComparisonRules(
+    value_mode="exact",
+    root="mapping",
+    empty_mode="allow",
+    mapping_access="direct",
+)
 
 
 def _tie_value(expected: dict) -> int:
@@ -98,11 +93,17 @@ def test_screen_1_global_metrics(status_picture_dashboard):
     with validation_step(
         "Compare global warning-zone and population cards to the golden record"
     ):
-        assert require_card(cards, "total_warning_zones") == (
-            metrics["total_warning_zones_all_time"]["expected_value"]
+        assert_matches(
+            require_card(cards, "total_warning_zones"),
+            metrics["total_warning_zones_all_time"]["expected_value"],
+            {},
+            rules=replace(EXACT_RULES, path="total_warning_zones"),
         )
-        assert require_card(cards, "total_alerted_population") == (
-            metrics["total_alerted_population_all_time"]["expected_value"]
+        assert_matches(
+            require_card(cards, "total_alerted_population"),
+            metrics["total_alerted_population_all_time"]["expected_value"],
+            {},
+            rules=replace(EXACT_RULES, path="total_alerted_population"),
         )
 
 
@@ -127,11 +128,17 @@ def test_screen_1_filtered_metrics(status_picture_dashboard):
     ):
         metrics = screen["metrics"]
         cards = status_picture_dashboard.read_cards()
-        assert require_card(cards, "warning_zones_under_fire") == (
-            metrics["warning_zones_under_fire"]["expected_value"]
+        assert_matches(
+            require_card(cards, "warning_zones_under_fire"),
+            metrics["warning_zones_under_fire"]["expected_value"],
+            {},
+            rules=replace(EXACT_RULES, path="warning_zones_under_fire"),
         )
-        assert require_card(cards, "alerted_population") == (
-            metrics["alerted_population_selected_range"]["expected_value"]
+        assert_matches(
+            require_card(cards, "alerted_population"),
+            metrics["alerted_population_selected_range"]["expected_value"],
+            {},
+            rules=replace(EXACT_RULES, path="alerted_population"),
         )
 
 
@@ -158,7 +165,7 @@ def test_screen_1_alerts_by_category(status_picture_dashboard):
         if not actual:
             raise AssertionError("StatusPicturePage.read_alerts_by_category: read failed for alerts_by_category: no values")
         expected = screen["metrics"]["alerts_by_category"]["values"]
-        _assert_golden_entries(actual, expected)
+        assert_matches(actual, expected, {}, rules=COMPARISON_RULES)
 
 
 @pytest.mark.sanity
@@ -187,14 +194,19 @@ def test_screen_1_top_settlements(status_picture_dashboard):
         tie = _tie_value(expected)
         # Settlements above the tie keep their exact names and counts.
         stable = _stable_rankings(expected, tie)
-        for name, count in stable.items():
-            assert name in actual, f"{name}: missing from ui"
-            assert actual[name] == count, f"{name}: ui={actual[name]} golden={count}"
+        assert_matches(actual, stable, {}, rules=COMPARISON_RULES)
         # The remaining UI rows are the tie slots; verify their exact names as a set.
         remaining = {name: count for name, count in actual.items() if name not in stable}
         golden_tie_names = _golden_tie_names(expected, tie)
-        assert set(remaining) == golden_tie_names, (
-            f"tie names: ui={sorted(remaining)} golden={sorted(golden_tie_names)}"
+        assert_matches(
+            set(remaining),
+            golden_tie_names,
+            {},
+            rules=replace(EXACT_RULES, path="tie names"),
         )
-        for name, count in remaining.items():
-            assert count == tie, f"{name}: ui={count} golden tie={tie}"
+        assert_matches(
+            remaining,
+            {name: tie for name in remaining},
+            {},
+            rules=replace(COMPARISON_RULES, path="golden tie"),
+        )

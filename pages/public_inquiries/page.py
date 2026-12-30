@@ -25,17 +25,20 @@ from core.portal.page import OverlayOptions
 from core.components.input import InputOptions, fill_input, find_input
 from core.components.visual import TITLED_VISUAL_CONTAINERS, VISUAL_HOST_ANCESTORS, VisualContainerOptions, find_visual_container
 from core.components.kpi import KPIReadOptions
+from core.text import TextRules, normalize_text, render_bidi_patterns
 
-_BIDI_MARKS = ("\u200f", "\u200e", "\u202a", "\u202b", "\u202c")
+CELL_TEXT = TextRules(quotes=(), collapse_whitespace=False, input="falsy", dedupe_min_length=4)
+SPACE_TEXT = TextRules(bidi=(), quotes=(), input="falsy")
+QUOTE_TEXT = TextRules(bidi=(), collapse_whitespace=False, trim=False)
 _DATE_RANGE = re.compile(r"(\d{2}/\d{2}/\d{4})\s*-\s*(\d{2}/\d{2}/\d{4})")
 _DURATION = re.compile(r"\d{2}:\d{2}:\d{2}:\d{2}")
 _HOUR_LABEL = re.compile(r"\d{1,2}:\d{2}")
 _SHOW_TABLE_PATTERN = re.compile(r"הצג\s*כ?\s*טבלה|Show as a table", re.IGNORECASE)
 _BACK_TO_REPORT_PATTERN = re.compile(r"חזרה\s*לדוח|Back to report")
-_GRID_DATA_JS = """
+_GRID_DATA_JS = render_bidi_patterns("""
 (el) => {
   const textOf = (node) => (node.innerText || "")
-    .replace(/[\\u200e\\u200f\\u202a-\\u202c]/g, "")
+    .replace(/[{{bidi:standard}}]/g, "")
     .replace(/\\s+/g, " ")
     .trim();
   const headers = el.querySelectorAll("[role='columnheader']").length;
@@ -59,11 +62,11 @@ _GRID_DATA_JS = """
   }
   return {headers, data: false};
 }
-"""
-_GRID_PAINT_JS = """
+""")
+_GRID_PAINT_JS = render_bidi_patterns("""
 (el) => {
   const textOf = (node) => (node.innerText || "")
-    .replace(/[\\u200e\\u200f\\u202a-\\u202c]/g, "")
+    .replace(/[{{bidi:standard}}]/g, "")
     .replace(/\\s+/g, " ")
     .trim();
   const mid = el.querySelector(".mid-viewport");
@@ -84,7 +87,7 @@ _GRID_PAINT_JS = """
   }
   return false;
 }
-"""
+""")
 _GRID_CELLS_JS = """
 (el) => {
   const rawText = (node) => ((node.innerText || node.textContent || "").split("\\n")[0]);
@@ -208,8 +211,8 @@ _CANVAS_COUNT_PERCENT = re.compile(
 _COUNT_TOKEN = re.compile(r"^\d[\d,]*$")
 # Runs in the report iframe. Returns the visible total|open token only when
 # two polls see the same numbers. Tooltips and hidden nodes are ignored.
-_INQUIRY_SETTLED_JS = """() => {
-    const norm = (value) => (value || "").replace(/[\\u200e\\u200f\\u202a\\u202b\\u202c]/g, "").replace(/\\s+/g, " ").trim();
+_INQUIRY_SETTLED_JS = render_bidi_patterns("""() => {
+    const norm = (value) => (value || "").replace(/[{{bidi:standard}}]/g, "").replace(/\\s+/g, " ").trim();
     const visible = (el) => {
         if (!el || el.getAttribute("aria-hidden") === "true") return false;
         if (el.getAttribute("role") === "tooltip" || (el.closest && el.closest("[role='tooltip']"))) return false;
@@ -270,11 +273,11 @@ _INQUIRY_SETTLED_JS = """() => {
     if (window.__vcInquiryToken === token) return true;
     window.__vcInquiryToken = token;
     return false;
-}"""
+}""")
 # Runs in the report iframe. Returns one state per survey section. A spinner
 # counts only inside the card that does not also contain another section title.
-_SURVEY_REGION_JS = """() => {
-    const norm = (value) => (value || "").replace(/[\\u200e\\u200f\\u202a\\u202b\\u202c]/g, "").replace(/\\s+/g, " ").trim();
+_SURVEY_REGION_JS = render_bidi_patterns("""() => {
+    const norm = (value) => (value || "").replace(/[{{bidi:standard}}]/g, "").replace(/\\s+/g, " ").trim();
     const visible = (el) => {
         if (!el || el.getAttribute("aria-hidden") === "true") return false;
         if (el.getAttribute("role") === "tooltip" || el.closest("[role='tooltip']")) return false;
@@ -376,7 +379,7 @@ _SURVEY_REGION_JS = """() => {
         result[key] = metric ? ("settled:" + metric) : "empty";
     }
     return result;
-}"""
+}""")
 _VISUAL_HOST_SELECTOR = (
     "[class*='visualContainerHost'], [class*='visual-container-host'], "
     "[class*='visualContainer'], [class*='visual-container']"
@@ -389,11 +392,6 @@ def _looks_like_metric(line: str) -> bool:
     if text in ("לא ידוע", "אין מידע"):
         return True
     return bool(re.search(r"\d", text))
-
-
-def _collapse_ws(raw: str) -> str:
-    """Collapse whitespace so a split title still matches its alias."""
-    return re.sub(r"\s+", " ", raw or "").strip()
 
 
 def chart_host_matches(
@@ -412,17 +410,17 @@ def chart_host_matches(
     """
     if not text_known:
         return False
-    title = _collapse_ws(own_title)
-    body = _collapse_ws(body_text)
+    title = normalize_text(own_title, rules=SPACE_TEXT)
+    body = normalize_text(body_text, rules=SPACE_TEXT)
     aliases = tuple(
-        _collapse_ws(str(alias))
+        normalize_text(str(alias), rules=SPACE_TEXT)
         for alias in requested_aliases
-        if _collapse_ws(str(alias))
+        if normalize_text(str(alias), rules=SPACE_TEXT)
     )
     others = tuple(
         collapsed
         for other in other_titles
-        if (collapsed := _collapse_ws(str(other)))
+        if (collapsed := normalize_text(str(other), rules=SPACE_TEXT))
         and len(collapsed) >= 8
         and collapsed not in aliases
     )
@@ -434,19 +432,6 @@ def chart_host_matches(
     if longest and longest in body:
         return True
     return bool(not title and geometric)
-
-
-def _plain(raw: str) -> str:
-    """Trim one cell and drop the bidi marks Power BI inserts."""
-    text = raw or ""
-    for mark in _BIDI_MARKS:
-        text = text.replace(mark, "")
-    text = text.strip()
-    if len(text) >= 4 and len(text) % 2 == 0:
-        half = len(text) // 2
-        if text[:half] == text[half:]:
-            return text[:half]
-    return text
 
 
 # Seen by virtual_grid._store as already filled: strip() keeps this, and a later
@@ -461,7 +446,7 @@ def normalize_cell(raw: str) -> str:
     if text == LOCKED_EMPTY:
         return ""
     text = text.replace("\u00a0", " ").replace("&nbsp;", " ").replace("&NBSP;", " ")
-    return _plain(text)
+    return normalize_text(text, rules=CELL_TEXT)
 
 
 def content_band(scroll_top: float, row_top: float) -> int:
@@ -475,13 +460,13 @@ def content_band(scroll_top: float, row_top: float) -> int:
 
 def _column_key(*, query_ref: str, column_index: str, aria_col: str) -> str:
     """Column id from query ref, then column-index, then aria-colindex."""
-    query = _plain(str(query_ref or ""))
+    query = normalize_text(str(query_ref or ""), rules=CELL_TEXT)
     if query:
         return "q:" + query
-    index = _plain(str(column_index or ""))
+    index = normalize_text(str(column_index or ""), rules=CELL_TEXT)
     if index:
         return "i:" + index
-    aria = _plain(str(aria_col or ""))
+    aria = normalize_text(str(aria_col or ""), rules=CELL_TEXT)
     if aria.isdigit() and int(aria) > 0:
         return "a:" + str(int(aria))
     return ""
@@ -501,7 +486,7 @@ class RowKeyState:
 
     def row_key(self, aria: str, band: int) -> str:
         ykey = f"y:{int(band)}"
-        text = _plain(str(aria or ""))
+        text = normalize_text(str(aria or ""), rules=CELL_TEXT)
         if text.isdigit():
             text = str(int(text))
         else:
@@ -666,7 +651,7 @@ def project_bound_row(row: dict) -> dict[str, str]:
 def _match_header_field(
     header: str, header_map: dict[str, tuple[str, ...]]
 ) -> str | None:
-    text = _plain(header)
+    text = normalize_text(header, rules=CELL_TEXT)
     if not text:
         return None
     for field, aliases in header_map.items():
@@ -706,7 +691,7 @@ def map_bound_rows(
         item = {field: "" for field in fields}
         bound: set[str] = set()
         for header, cell in data:
-            key = _plain(str(header).split("\x00", 1)[0])
+            key = normalize_text(str(header).split("\x00", 1)[0], rules=CELL_TEXT)
             field = _match_header_field(key, header_map)
             if field and field not in bound:
                 item[field] = "" if cell == LOCKED_EMPTY else normalize_cell(str(cell))
@@ -1029,7 +1014,7 @@ class PublicInquiriesPage(ReportShell):
         if control is None:
             return ""
         return self.retry_with_backoff(
-            lambda _retry_step: (_plain(control.inner_text(timeout=self.timeout))),
+            lambda _retry_step: (normalize_text(control.inner_text(timeout=self.timeout), rules=CELL_TEXT)),
             description=f"PublicInquiriesPage.read_slicer_text: read for slicer_id={redact_read_error(slicer_id)}",
             retry_on=(PlaywrightError,),
         )
@@ -1131,8 +1116,8 @@ class PublicInquiriesPage(ReportShell):
         trailing sentence period are display variants of the same comment.
         """
         item = dict(row)
-        comments = _plain(item.get("comments", ""))
-        comments = comments.replace("״", '"').replace("׳", "'")
+        comments = normalize_text(item.get("comments", ""), rules=CELL_TEXT)
+        comments = normalize_text(comments, rules=QUOTE_TEXT)
         if comments.endswith("."):
             comments = comments[:-1].rstrip()
         item["comments"] = comments
@@ -1430,14 +1415,14 @@ class PublicInquiriesPage(ReportShell):
             hosted = ""
         else:
             hosted = self.retry_with_backoff(
-                lambda _retry_step: _plain(container.inner_text(timeout=self.timeout)),
+                lambda _retry_step: normalize_text(container.inner_text(timeout=self.timeout), rules=CELL_TEXT),
                 description=f"PublicInquiriesPage._duration_source_text: read for title={redact_read_error(title)}",
                 retry_on=(PlaywrightError,),
             )
         if _DURATION.search(self._duration_window(hosted, title, titles)):
             return hosted
         return self.retry_with_backoff(
-            lambda _retry_step: (_plain(self._report_frame().locator("body").inner_text(timeout=self.timeout))),
+            lambda _retry_step: (normalize_text(self._report_frame().locator("body").inner_text(timeout=self.timeout), rules=CELL_TEXT)),
             description=f"PublicInquiriesPage._duration_source_text: read for title={redact_read_error(title)}, titles={redact_read_error(titles)}",
             retry_on=(PlaywrightError,),
         )
@@ -1575,7 +1560,7 @@ class PublicInquiriesPage(ReportShell):
             host = hosts.nth(index)
             if not self._node_is_paintable(host):
                 continue
-            text, box = self.retry_with_backoff(lambda _retry_step: ((_plain(host.inner_text(timeout=500))), (host.bounding_box(timeout=500))), description='PublicInquiriesPage._inquiries_container: read for host', retry_on=(PlaywrightError,))
+            text, box = self.retry_with_backoff(lambda _retry_step: ((normalize_text(host.inner_text(timeout=500), rules=CELL_TEXT)), (host.bounding_box(timeout=500))), description='PublicInquiriesPage._inquiries_container: read for host', retry_on=(PlaywrightError,))
             if not self._contains_inquiry_pair(text):
                 continue
             if box is None or box["width"] < 40 or box["height"] < 40:
@@ -1598,7 +1583,7 @@ class PublicInquiriesPage(ReportShell):
                 host = self._ancestor_visual_host(title_node)
                 if not self._node_is_paintable(host):
                     return ("continue", None)
-                text = _plain(host.inner_text(timeout=500))
+                text = normalize_text(host.inner_text(timeout=500), rules=CELL_TEXT)
                 box = host.bounding_box(timeout=500)
             _read_signal_N022 = self.retry_with_backoff(_read_attempt_N022, description='PublicInquiriesPage._inquiries_container: read for named', retry_on=(PlaywrightError,))
             if _read_signal_N022 is not None:
@@ -1652,7 +1637,7 @@ class PublicInquiriesPage(ReportShell):
         if found:
             return found
         body = self.retry_with_backoff(
-            lambda _retry_step: (_plain(container.inner_text(timeout=1_000))),
+            lambda _retry_step: (normalize_text(container.inner_text(timeout=1_000), rules=CELL_TEXT)),
             description=f"PublicInquiriesPage._visible_card_count: read for titles={redact_read_error(titles)}",
             retry_on=(PlaywrightError,),
         )
@@ -1673,7 +1658,7 @@ class PublicInquiriesPage(ReportShell):
             if not self._node_is_paintable(node):
                 continue
             raw = self.retry_with_backoff(
-                lambda _retry_step: (_plain(node.text_content(timeout=300) or "")),
+                lambda _retry_step: (normalize_text(node.text_content(timeout=300) or "", rules=CELL_TEXT)),
                 description=f"PublicInquiriesPage._visible_svg_runs: read for container={redact_read_error(container)}",
                 retry_on=(PlaywrightError,),
             )
@@ -1718,7 +1703,7 @@ class PublicInquiriesPage(ReportShell):
             if not self._node_is_paintable(image):
                 continue
             label = self.retry_with_backoff(
-                lambda _retry_step: (_plain(image.get_attribute("aria-label") or "")),
+                lambda _retry_step: (normalize_text(image.get_attribute("aria-label") or "", rules=CELL_TEXT)),
                 description=f"PublicInquiriesPage._visible_measure_text: read for measure_id={redact_read_error(measure_id)}",
                 retry_on=(PlaywrightError,),
             )
@@ -1770,7 +1755,7 @@ class PublicInquiriesPage(ReportShell):
         try:
             container = self._visual_container(title, charts_only=True)
             canvas = self.retry_with_backoff(
-                lambda _retry_step: _plain(container.inner_text(timeout=2_000)),
+                lambda _retry_step: normalize_text(container.inner_text(timeout=2_000), rules=CELL_TEXT),
                 description=f"PublicInquiriesPage._read_category_chart: read for title={redact_read_error(title)}",
                 retry_on=(PlaywrightError,),
             )
@@ -1809,8 +1794,8 @@ class PublicInquiriesPage(ReportShell):
         for header, value in row.items():
             field = self._field_for_header(header, header_map)
             if field and not item[field]:
-                item[field] = _plain(value)
-        cells = [_plain(value) for value in row.values() if _plain(value)]
+                item[field] = normalize_text(value, rules=CELL_TEXT)
+        cells = [normalize_text(value, rules=CELL_TEXT) for value in row.values() if normalize_text(value, rules=CELL_TEXT)]
         for cell in cells:
             combined = re.search(
                 r"(\d[\d,]*)\s*\(\s*(\d+(?:[.,]\d+)?%)\s*\)",
@@ -1884,7 +1869,7 @@ class PublicInquiriesPage(ReportShell):
         time_header = None
         for header in headers:
             hits = sum(
-                1 for row in rows if _HOUR_LABEL.fullmatch(_plain(row.get(header, "")))
+                1 for row in rows if _HOUR_LABEL.fullmatch(normalize_text(row.get(header, ""), rules=CELL_TEXT))
             )
             if hits and hits >= max(1, len(rows) // 2):
                 time_header = header
@@ -1892,7 +1877,7 @@ class PublicInquiriesPage(ReportShell):
         labels: list[str] = []
         if time_header is not None:
             for row in rows:
-                label = _plain(row.get(time_header, ""))
+                label = normalize_text(row.get(time_header, ""), rules=CELL_TEXT)
                 if _HOUR_LABEL.fullmatch(label):
                     hour, minute = label.split(":", 1)
                     label = f"{int(hour):02d}:{minute}"
@@ -1901,7 +1886,7 @@ class PublicInquiriesPage(ReportShell):
             series = [
                 header
                 for header in headers
-                if header and header != time_header and not _HOUR_LABEL.fullmatch(_plain(header))
+                if header and header != time_header and not _HOUR_LABEL.fullmatch(normalize_text(header, rules=CELL_TEXT))
             ]
         else:
             series = []
@@ -2180,7 +2165,7 @@ class PublicInquiriesPage(ReportShell):
         )
         count = 0
         for text in raw:
-            if self._field_for_header(_plain(str(text).split("\n", 1)[0]), header_map):
+            if self._field_for_header(normalize_text(str(text).split("\n", 1)[0], rules=CELL_TEXT), header_map):
                 count += 1
         return count
 
@@ -2252,7 +2237,7 @@ class PublicInquiriesPage(ReportShell):
         A repeated aria-rowindex, chat id, or other cell text is not a row id.
         An empty id is skipped by the collector instead of joining another row.
         """
-        return _plain(str(row.get("\x00row") or ""))
+        return normalize_text(str(row.get("\x00row") or ""), rules=CELL_TEXT)
 
     def _read_via_show_as_table(self, host: Locator, name: str) -> list[dict[str, str]]:
         """Open Show as a table, read it, and always return to the report."""
@@ -2773,7 +2758,7 @@ class PublicInquiriesPage(ReportShell):
         not count.
         """
         text = self.retry_with_backoff(
-            lambda _retry_step: (_plain(host.inner_text(timeout=1_000))),
+            lambda _retry_step: (normalize_text(host.inner_text(timeout=1_000), rules=CELL_TEXT)),
             description=f"PublicInquiriesPage._hosts_another_chart: read for title={redact_read_error(title)}",
             retry_on=(PlaywrightError,),
         )
@@ -2790,7 +2775,7 @@ class PublicInquiriesPage(ReportShell):
     def _is_title_chip(self, host: Locator, title: str) -> bool:
         """True when the host is a title with no measure digits."""
         text = self.retry_with_backoff(
-            lambda _retry_step: (_plain(host.inner_text(timeout=1_000))),
+            lambda _retry_step: (normalize_text(host.inner_text(timeout=1_000), rules=CELL_TEXT)),
             description=f"PublicInquiriesPage._is_title_chip: read for title={redact_read_error(title)}",
             retry_on=(PlaywrightError,),
         )
@@ -2807,14 +2792,14 @@ class PublicInquiriesPage(ReportShell):
                 requested = aliases
                 break
         own = self.retry_with_backoff(
-            lambda _retry_step: (_collapse_ws(displayed_title_text(host, retry_page=self))),
+            lambda _retry_step: (normalize_text(displayed_title_text(host, retry_page=self), rules=SPACE_TEXT)),
             description=f"PublicInquiriesPage._displayed_title_is: read for title={redact_read_error(title)}",
             retry_on=(PlaywrightError,),
         )
         if not own:
             return False
         for alias in requested:
-            text = _collapse_ws(alias)
+            text = normalize_text(alias, rules=SPACE_TEXT)
             if not text:
                 continue
             if own == text or (len(text) >= 8 and text in own):
@@ -2969,7 +2954,7 @@ class PublicInquiriesPage(ReportShell):
             if isinstance(read_error, (ReadError, LoadTimeoutError)):
                 raise
             raise ReadError(f"PublicInquiriesPage._read_platform_below_title: read for title={redact_read_error(title)}, label_field={redact_read_error(label_field)}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
-        self._fill_percentages_from_canvas(mapped, label_field, _plain(str(canvas or "")))
+        self._fill_percentages_from_canvas(mapped, label_field, normalize_text(str(canvas or ""), rules=CELL_TEXT))
         ratings = {"במידה רבה", "במידה בינונית", "במידה מועטה"}
         labels = {str(item.get(label_field)) for item in mapped}
         if not mapped or labels <= ratings:
@@ -3026,7 +3011,7 @@ class PublicInquiriesPage(ReportShell):
                 if box["width"] > 900 or box["height"] > 700:
                     break
                 text = self.retry_with_backoff(
-                    lambda _retry_step: (_plain(parent.inner_text(timeout=800))),
+                    lambda _retry_step: (normalize_text(parent.inner_text(timeout=800), rules=CELL_TEXT)),
                     description=f"PublicInquiriesPage._platform_plot: read for title={redact_read_error(title)}",
                     retry_on=(PlaywrightError,),
                 )
@@ -3311,7 +3296,7 @@ class PublicInquiriesPage(ReportShell):
             description=f"PublicInquiriesPage._visible_block_text: read for node={redact_read_error(node)}",
             retry_on=(PlaywrightError,),
         )
-        return _plain(str(raw or ""))
+        return normalize_text(str(raw or ""), rules=CELL_TEXT)
 
     def _survey_section_text(self, title: str) -> str:
         """Card text for one survey block, including both metric lines."""
@@ -3482,7 +3467,7 @@ class PublicInquiriesPage(ReportShell):
             description=f"PublicInquiriesPage._body_contains: read for phrase={redact_read_error(phrase)}",
             retry_on=(PlaywrightError,),
         )
-        collapsed = re.sub(r"\s+", " ", _plain(text))
+        collapsed = re.sub(r"\s+", " ", normalize_text(text, rules=CELL_TEXT))
         return phrase in collapsed
 
     def _date_input(self, hebrew: str, english: str) -> Locator | None:
@@ -3496,7 +3481,7 @@ class PublicInquiriesPage(ReportShell):
         if field is None:
             return ""
         return self.retry_with_backoff(
-            lambda _retry_step: (_plain(field.input_value(timeout=1_000))),
+            lambda _retry_step: (normalize_text(field.input_value(timeout=1_000), rules=CELL_TEXT)),
             description=f"PublicInquiriesPage._input_value: read for hebrew={redact_read_error(hebrew)}, english={redact_read_error(english)}",
             retry_on=(PlaywrightError,),
         )
@@ -3505,5 +3490,5 @@ class PublicInquiriesPage(ReportShell):
     def _normalize_range(date_range: str) -> str:
         match = _DATE_RANGE.search(date_range or "")
         if match is None:
-            return _plain(date_range)
+            return normalize_text(date_range, rules=CELL_TEXT)
         return f"{match.group(1)} - {match.group(2)}"

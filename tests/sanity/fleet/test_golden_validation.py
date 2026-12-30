@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
-import re
+from dataclasses import replace
 
 import pytest
 
 from reports.test_run_report import validation_step
 from tests.sanity.fleet.contract import load_sanity_record
 from tests.ui.fleet.conftest import dashboard
+from tests.helpers.sanity_yaml.compare import ComparisonRules, assert_matches
+from core.text import TextRules, normalize_text
 
 SUMMARY_KPI = {
     "total_vehicles_received": "total",
@@ -26,38 +28,29 @@ _LEDGER_ROW_FIELDS = (
 )
 
 
-def normalize_label(text: str) -> str:
-    """Fold quotation marks and collapse whitespace for a UI comparison."""
-    folded = (
-        text.replace("\u05f4", '"')
-        .replace("\u201c", '"')
-        .replace("\u201d", '"')
-        .replace("\u201e", '"')
-    )
-    return re.sub(r"\s+", " ", folded).strip()
+# Curly and Hebrew double quotes fold together. BiDi marks are kept.
+LABEL_TEXT = TextRules(
+    bidi=(),
+    quotes=("hebrew_double", "curly_double", "low_double"),
+    input="strict",
+)
+EXACT_RULES = ComparisonRules(value_mode="exact", root="scalar")
+CONTAINS_RULES = ComparisonRules(value_mode="contains", root="scalar")
+CHART_RULES = ComparisonRules(
+    value_mode="exact",
+    root="mapping",
+    empty_mode="allow",
+    mapping_access="direct",
+    key_text=LABEL_TEXT,
+    raw_actual_keys=True,
+    missing_keys_message="missing golden labels",
+)
 
 
 def assert_chart_matches(dashboard, chart_key: str, expected: dict) -> None:
     """Compare one chart to a golden name-to-count mapping from Show as a table."""
     segments = dashboard.read_chart_segments(chart_key)
-    visible = {
-        normalize_label(label): value for label, value in segments.items()
-    }
-    missing = [
-        name for name in expected if normalize_label(str(name)) not in visible
-    ]
-    if missing:
-        raise AssertionError(
-            f"chart {chart_key} missing golden labels: {missing!r}"
-        )
-    for name, count in expected.items():
-        key = normalize_label(str(name))
-        ui_value = visible[key]
-        if ui_value == count:
-            continue
-        raise AssertionError(
-            f"chart {chart_key} segment {name!r}: ui={ui_value!r} golden={count!r}"
-        )
+    assert_matches(segments, expected, {}, rules=replace(CHART_RULES, path=f"chart {chart_key}"))
 
 
 @pytest.mark.sanity
@@ -82,7 +75,7 @@ def test_ui_summary_kpis_match_golden(dashboard):
         for key, role in SUMMARY_KPI.items():
             ui_value = dashboard.get_kpi_value(role)
             golden = summary[key]
-            assert ui_value == golden, f"summary.{key}: ui={ui_value!r} golden={golden!r}"
+            assert_matches(ui_value, golden, {}, rules=replace(EXACT_RULES, path=f"summary.{key}"))
 
 
 @pytest.mark.sanity
@@ -186,12 +179,12 @@ def _credited_row_text(dashboard, vehicle: int) -> str:
     token = str(vehicle)
     count = dashboard.get_table_row_count()
     for index in range(count):
-        text = normalize_label(dashboard.get_table_row_text(index))
+        text = normalize_text(dashboard.get_table_row_text(index), rules=LABEL_TEXT)
         if token in text:
             return text
     dashboard.search_vehicle(token)
     try:
-        return normalize_label(dashboard.get_table_row_text())
+        return normalize_text(dashboard.get_table_row_text(), rules=LABEL_TEXT)
     finally:
         dashboard.clear_vehicle_search()
 
@@ -220,7 +213,10 @@ def test_ui_credited_ledger_rows(dashboard):
             vehicle = row["מספר רכב"]
             text = _credited_row_text(dashboard, vehicle)
             for field in _LEDGER_ROW_FIELDS:
-                expected = normalize_label(str(row[field]))
-                assert expected in text, (
-                    f"credited_vehicles_details.{vehicle}: missing {field}"
+                expected = normalize_text(str(row[field]), rules=LABEL_TEXT)
+                assert_matches(
+                    text,
+                    expected,
+                    {},
+                    rules=replace(CONTAINS_RULES, path=f"credited_vehicles_details.{vehicle}.{field}"),
                 )

@@ -23,11 +23,11 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-import yaml
 
 from config.settings import settings
 from pages.portal.page import PortalPage
 from reports.test_run_report import validation_step
+from tests.helpers.sanity_yaml.loader import load_yaml
 
 _CATALOG = Path(__file__).resolve().parents[3] / "data" / "portal" / "catalog.yaml"
 _TAB_TOOLS = "כלים נוספים"
@@ -38,7 +38,7 @@ _TAB_CATALOG = "קטלוג"
 def load_catalog() -> list[dict]:
     """Catalog rows. The page does not open this file."""
     try:
-        loaded = yaml.safe_load(_CATALOG.read_text(encoding="utf-8"))
+        loaded = load_yaml(_CATALOG)
     except Exception as exc:
         raise AssertionError(
             f"data/portal/catalog.yaml could not be loaded: {exc}"

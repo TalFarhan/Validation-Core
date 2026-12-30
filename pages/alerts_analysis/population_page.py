@@ -25,6 +25,7 @@ from core.errors import LoadTimeoutError, ReadError, redact_read_error, handle_c
 from playwright.sync_api import Error as PlaywrightError
 from core.components.input import InputOptions, fill_input, find_input
 from core.components.visual import VISUAL_ANCESTOR, VisualContainerOptions, find_visual_container
+from core.text import TextRules, normalize_text
 
 DayNightMode = Literal["off", "day", "night"]
 CardRole = Literal["total", "warned", "unprotected"]
@@ -72,12 +73,9 @@ def _integer_from_mark_label(raw: str) -> int | None:
     return None
 
 
-def _plain_cell(raw: str) -> str:
-    """Cell text with a doubled Power BI label collapsed to one copy."""
-    text = (raw or "").strip()
-    if len(text) >= 2 and len(text) % 2 == 0 and text[: len(text) // 2] == text[len(text) // 2 :]:
-        return text[: len(text) // 2]
-    return text
+CELL_TEXT = TextRules(
+    bidi=(), quotes=(), collapse_whitespace=False, input="falsy", dedupe_min_length=2
+)
 
 
 def _table_integer(raw: str) -> int | None:
@@ -124,7 +122,7 @@ def _district_tooltip_pair(raw: str) -> tuple[str, int] | None:
     name = None
     value = None
     for line in (raw or "").splitlines():
-        text = _plain_cell(line.strip())
+        text = normalize_text(line.strip(), rules=CELL_TEXT)
         if not text or "ממוצע" in text:
             continue
         number = _table_integer(text)
@@ -719,7 +717,7 @@ class AlertsPopulationPage(AlertsAnalysisPage):
         )
         names: list[str] = []
         for line in raw_text.splitlines():
-            text = _plain_cell(line.strip())
+            text = normalize_text(line.strip(), rules=CELL_TEXT)
             if not text or text in ignored:
                 continue
             if _table_integer(text) is not None:
@@ -997,7 +995,7 @@ class AlertsPopulationPage(AlertsAnalysisPage):
             retry_on=(PlaywrightError,),
         )
         for index, label in enumerate(labels):
-            cleaned = _plain_cell(label)
+            cleaned = normalize_text(label, rules=CELL_TEXT)
             if contains:
                 if header in cleaned:
                     return index
@@ -1038,7 +1036,7 @@ class AlertsPopulationPage(AlertsAnalysisPage):
         cells = payload["cells"]
         if column >= len(cells):
             return None
-        texts = [_plain_cell(cell["text"]) for cell in cells]
+        texts = [normalize_text(cell["text"], rules=CELL_TEXT) for cell in cells]
         if any(text == 'סה"כ' or text.startswith('סה"כ') for text in texts):
             return None
         if cells[column].get("role") not in ("gridcell", "cell"):
@@ -1119,7 +1117,7 @@ class AlertsPopulationPage(AlertsAnalysisPage):
             if _read_signal_N024 is not None:
                 if _read_signal_N024[0] == 'continue':
                     continue
-            cleaned = _plain_cell(" ".join(text.split()))
+            cleaned = normalize_text(" ".join(text.split()), rules=CELL_TEXT)
             if cleaned:
                 return cleaned[:80]
         return ""
@@ -1163,7 +1161,7 @@ class AlertsPopulationPage(AlertsAnalysisPage):
         cells = payload["cells"]
         if column >= len(cells):
             return None, None
-        texts = [_plain_cell(cell["text"]) for cell in cells]
+        texts = [normalize_text(cell["text"], rules=CELL_TEXT) for cell in cells]
         if any(text == 'סה"כ' or text.startswith('סה"כ') for text in texts):
             return None, None
         if cells[column].get("role") != "gridcell":
@@ -1196,7 +1194,7 @@ class AlertsPopulationPage(AlertsAnalysisPage):
         cells = payload["cells"]
         if column >= len(cells):
             return None, None
-        texts = [_plain_cell(cell["text"]) for cell in cells]
+        texts = [normalize_text(cell["text"], rules=CELL_TEXT) for cell in cells]
         if any(text == 'סה"כ' or text.startswith('סה"כ') for text in texts):
             return None, None
         if cells[column].get("role") != "gridcell":
@@ -1397,7 +1395,7 @@ class AlertsPopulationPage(AlertsAnalysisPage):
         )
         for index in range(count):
             text = self.retry_with_backoff(
-                lambda _retry_step: (_plain_cell(options.nth(index).inner_text(timeout=500) or "")),
+                lambda _retry_step: (normalize_text(options.nth(index).inner_text(timeout=500) or "", rules=CELL_TEXT)),
                 description=f"AlertsPopulationPage._listbox_option_texts: read for box={redact_read_error(box)}",
                 retry_on=(PlaywrightError,),
             )
@@ -1531,7 +1529,7 @@ class AlertsPopulationPage(AlertsAnalysisPage):
         if not payload or not payload.get("cells"):
             return None
         cells = payload["cells"]
-        texts = [_plain_cell(cell["text"]) for cell in cells]
+        texts = [normalize_text(cell["text"], rules=CELL_TEXT) for cell in cells]
         if any(text == 'סה"כ' or text.startswith('סה"כ') for text in texts):
             return None
         if column is not None and column < len(cells):
@@ -1559,7 +1557,7 @@ class AlertsPopulationPage(AlertsAnalysisPage):
         if not payload or not payload.get("cells"):
             return None, None
         cells = payload["cells"]
-        texts = [_plain_cell(cell["text"]) for cell in cells]
+        texts = [normalize_text(cell["text"], rules=CELL_TEXT) for cell in cells]
         if any(text == 'סה"כ' or text.startswith('סה"כ') for text in texts):
             return None, None
         label = next(

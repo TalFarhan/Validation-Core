@@ -15,17 +15,15 @@ from core.errors import handle_cleanup_error
 from core.portal.page import ESCAPE_OVERLAY
 from core.components.input import InputOptions, fill_input
 from core.components.kpi import KPIReadOptions, read_kpi_snapshot
+from core.text import COLLAPSE_TEXT, TextRules, normalize_text, render_bidi_patterns, text_normalizer
 
 
-def _plain(raw) -> str:
-    text = "" if raw is None else str(raw)
-    for mark in ("\u200e", "\u200f", "\u202a", "\u202b", "\u202c"):
-        text = text.replace(mark, "")
-    return " ".join(text.split())
+_CANONICAL_TEXT = TextRules(quotes=("any_as_double",))
+_UNQUOTED_TEXT = TextRules(quotes=("any_as_double",), remove_after_trim=('"',))
 
 
 def _first_number(raw):
-    match = re.search(r"-?\d+(?:\.\d+)?", _plain(raw).replace(",", "").replace("%", ""))
+    match = re.search(r"-?\d+(?:\.\d+)?", normalize_text(raw, rules=COLLAPSE_TEXT).replace(",", "").replace("%", ""))
     if match is None:
         return None
     token = match.group(0)
@@ -45,31 +43,16 @@ def _quote_variants(text: str) -> list[str]:
 
 
 def _contains_value(shown: str, expected: str) -> bool:
-    plain = _plain(shown)
+    plain = normalize_text(shown, rules=COLLAPSE_TEXT)
     return any(variant in plain for variant in _quote_variants(expected))
 
 
 _QUOTE_MARKS = ('"', "\u05f4", "\u201d", "\u201e", "''", "'", "\u05f3")
 
 
-def _canonicalize_quotes(text: str) -> str:
-    """Fold Hebrew and typographic quotes to an ASCII double quote."""
-    folded = _plain(text).replace("''", '"')
-    for mark in _QUOTE_MARKS:
-        if mark == "''":
-            continue
-        folded = folded.replace(mark, '"')
-    return folded
-
-
-def _fold_quotes(text: str) -> str:
-    """Compare labels with every quote mark removed."""
-    return _canonicalize_quotes(text).replace('"', "")
-
-
 def _label_forms(text: str) -> list[str]:
     """Same label with each quote mark the tab and card readers accept."""
-    seed = _canonicalize_quotes(text)
+    seed = normalize_text(text, rules=_CANONICAL_TEXT)
     forms: list[str] = []
     for mark in _QUOTE_MARKS:
         form = seed.replace('"', mark)
@@ -81,7 +64,7 @@ def _label_forms(text: str) -> list[str]:
 def _label_numbers(label: str) -> set[int]:
     """Digits that belong to the caption, such as 02 in מחלצי 02."""
     found: set[int] = set()
-    for token in re.findall(r"\d+", _plain(label)):
+    for token in re.findall(r"\d+", normalize_text(label, rules=COLLAPSE_TEXT)):
         try:
             found.add(int(token))
         except ValueError:
@@ -91,7 +74,7 @@ def _label_numbers(label: str) -> set[int]:
 
 def _pure_integer(text: str):
     """An integer line. A title or a percent line is not a metric."""
-    plain = _plain(text).replace(",", "")
+    plain = normalize_text(text, rules=COLLAPSE_TEXT).replace(",", "")
     if re.fullmatch(r"-?\d+", plain):
         return int(plain)
     return None
@@ -99,7 +82,7 @@ def _pure_integer(text: str):
 
 def _is_measure_title(text: str) -> bool:
     """Power BI measure or axis title, not a category or legend item."""
-    plain = _plain(text)
+    plain = normalize_text(text, rules=COLLAPSE_TEXT)
     return any(
         mark in plain
         for mark in ("Extractor", "OrganizationID", "ספירה של", "( %)", "(%)")
@@ -119,10 +102,10 @@ def _strip_label(blob: str, label: str) -> str:
     return f"{result}\n{compact}"
 
 
-_SNAP_JS = r"""
+_SNAP_JS = render_bidi_patterns(r"""
 () => {
   const clean = (value) => (value || "")
-    .replace(/[\u200e\u200f\u202a-\u202c]/g, "")
+    .replace(/[{{bidi:standard}}]/g, "")
     .replace(/[ \t\f\v]+/g, " ")
     .trim();
   const boxOf = (el) => {
@@ -216,7 +199,7 @@ _SNAP_JS = r"""
   }
   return {visuals, runs, marks, percents};
 }
-"""
+""")
 
 
 def _encloses(visual: dict, box: dict) -> bool:
@@ -244,9 +227,9 @@ def _svg_integer(visual: dict, label: str = ""):
 def _line_integer(visual: dict, label: str = ""):
     """A metric that is its own text line, not a digit inside the caption."""
     banned = _label_numbers(label)
-    wanted = _fold_quotes(label)
+    wanted = normalize_text(label, rules=_UNQUOTED_TEXT)
     for text in visual.get("lines") or []:
-        if wanted and _fold_quotes(text) == wanted:
+        if wanted and normalize_text(text, rules=_UNQUOTED_TEXT) == wanted:
             continue
         number = _pure_integer(text)
         if number is not None and number not in banned:
@@ -261,7 +244,7 @@ def card_value(snap: dict, title: str):
         KPIReadOptions(
             source="snapshot",
             snapshot=snap,
-            fold=_fold_quotes,
+            fold=text_normalizer(_UNQUOTED_TEXT),
             encloses=_encloses,
             snapshot_svg=_svg_integer,
             snapshot_line=_line_integer,
@@ -271,11 +254,11 @@ def card_value(snap: dict, title: str):
 
 def _activity_headers(snap: dict) -> list:
     """The two יחידות פעילות captions, left then right."""
-    wanted = _fold_quotes("יחידות פעילות")
+    wanted = normalize_text("יחידות פעילות", rules=_UNQUOTED_TEXT)
     headers = [
         run
         for run in snap.get("runs") or []
-        if run.get("tag") == "SPAN" and _fold_quotes(run.get("text") or "") == wanted
+        if run.get("tag") == "SPAN" and normalize_text(run.get("text") or "", rules=_UNQUOTED_TEXT) == wanted
     ]
     headers.sort(key=lambda run: run["x"])
     return headers
@@ -307,7 +290,7 @@ def _smallest(items: list) -> dict | None:
 
 def _phrase_in(snap: dict, expected: str, bounds: tuple[int, int], side: str) -> str:
     """The golden sentence itself. A longer column line is used only when no line equals it."""
-    wanted = _fold_quotes(expected)
+    wanted = normalize_text(expected, rules=_UNQUOTED_TEXT)
     exact: list[str] = []
     partial: list[str] = []
     sources = []
@@ -318,11 +301,11 @@ def _phrase_in(snap: dict, expected: str, bounds: tuple[int, int], side: str) ->
     for item, lines in sources:
         inside = _in_column(item, bounds, side)
         for line in lines:
-            folded = _fold_quotes(line)
+            folded = normalize_text(line, rules=_UNQUOTED_TEXT)
             if folded == wanted:
-                exact.append(_plain(line))
+                exact.append(normalize_text(line, rules=COLLAPSE_TEXT))
             elif inside and wanted and wanted in folded:
-                partial.append(_plain(line))
+                partial.append(normalize_text(line, rules=COLLAPSE_TEXT))
     if exact:
         return min(exact, key=len)
     if partial:
@@ -334,7 +317,7 @@ _BREAKDOWN_LABELS = ("רשותיות", "ממשלתיות", "צבאית")
 
 
 def _label_core(text: str) -> str:
-    return _plain(text).replace("|", "").strip()
+    return normalize_text(text, rules=COLLAPSE_TEXT).replace("|", "").strip()
 
 
 def _mihaletz_labels(snap: dict) -> dict:
@@ -348,7 +331,7 @@ def _mihaletz_labels(snap: dict) -> dict:
         core = _label_core(run.get("text") or "")
         if core not in _BREAKDOWN_LABELS:
             continue
-        if len(_plain(run.get("text") or "")) > len(core) + 4:
+        if len(normalize_text(run.get("text") or "", rules=COLLAPSE_TEXT)) > len(core) + 4:
             continue
         found.append(run)
     army = [run for run in found if _label_core(run.get("text") or "") == "צבאית"]
@@ -510,21 +493,21 @@ def _donut_parts(donut: dict | None) -> tuple:
     percent = ""
     for text in list(donut.get("lines") or []) + list(donut.get("svg") or []):
         if "%" in text and not _is_measure_title(text):
-            percent = _plain(text)
+            percent = normalize_text(text, rules=COLLAPSE_TEXT)
             break
     return callout, percent
 
 
 def _strip_quotes(text: str) -> str:
-    cleaned = _plain(text)
+    cleaned = normalize_text(text, rules=COLLAPSE_TEXT)
     for mark in ('"', "\u05f4", "\u201d", "\u201e", "'", "\u05f3"):
         cleaned = cleaned.replace(mark, "")
-    return _plain(cleaned)
+    return normalize_text(cleaned, rules=COLLAPSE_TEXT)
 
 
 def _percent_token(text: str) -> str:
     """A card value such as ``0%``. A longer label is not one."""
-    shown = re.sub(r"\s+", "", _plain(text))
+    shown = re.sub(r"\s+", "", normalize_text(text, rules=COLLAPSE_TEXT))
     if re.fullmatch(r"\d+(?:\.\d+)?%", shown):
         return shown
     return ""
@@ -565,7 +548,7 @@ def _note_percent(snap: dict, run: dict) -> str:
         if visual["x"] + visual["w"] < run["x"] or visual["x"] > run["x"] + run["w"]:
             continue
         for text in list(visual.get("lines") or []) + list(visual.get("svg") or []):
-            shown = _plain(text)
+            shown = normalize_text(text, rules=COLLAPSE_TEXT)
             if "%" not in shown or _is_measure_title(shown) or len(shown) > 8:
                 continue
             area = visual["w"] * visual["h"]
@@ -629,17 +612,17 @@ def _note_text(snap: dict, side: str, bounds: tuple[int, int]) -> str:
         return ""
     percent = _note_percent(snap, run)
     if percent:
-        return _plain(f"{words[0]} {percent} {' '.join(words[1:])}")
-    return _plain(" ".join(words))
+        return normalize_text(f"{words[0]} {percent} {' '.join(words[1:])}", rules=COLLAPSE_TEXT)
+    return normalize_text(" ".join(words), rules=COLLAPSE_TEXT)
 
 
 def _caption_integer(snap: dict, caption: str, bounds: tuple[int, int], side: str):
     """Integer on the same row as a breakdown caption. A blank row is 0."""
-    wanted = _fold_quotes(caption)
+    wanted = normalize_text(caption, rules=_UNQUOTED_TEXT)
     anchors = [
         run
         for run in snap.get("runs") or []
-        if _in_column(run, bounds, side) and wanted in _fold_quotes(run.get("text") or "")
+        if _in_column(run, bounds, side) and wanted in normalize_text(run.get("text") or "", rules=_UNQUOTED_TEXT)
     ]
     if not anchors:
         return 0
@@ -667,7 +650,7 @@ def _year_visual(snap: dict, year: str) -> dict | None:
         if visual["x"] < 1050 or visual["w"] > 220 or visual["h"] > 120:
             continue
         texts = list(visual.get("svg") or []) + list(visual.get("lines") or [])
-        if any(_plain(text) == year for text in texts):
+        if any(normalize_text(text, rules=COLLAPSE_TEXT) == year for text in texts):
             matches.append(visual)
     return _smallest(matches)
 
@@ -687,7 +670,7 @@ def _legend_band(snap: dict, y0: int, y1: int, *, exclusive_end: bool) -> list[s
             continue
         if not _in_band(run["y"], y0, y1, exclusive_end=exclusive_end):
             continue
-        text = _plain(run.get("text") or "")
+        text = normalize_text(run.get("text") or "", rules=COLLAPSE_TEXT)
         if (
             not text
             or _pure_integer(text) is not None
@@ -713,7 +696,7 @@ def _band_percent(snap: dict, y0: int, y1: int, *, exclusive_end: bool) -> str:
         if not _in_band(visual["y"], y0, y1, exclusive_end=exclusive_end):
             continue
         percents = [
-            _plain(text)
+            normalize_text(text, rules=COLLAPSE_TEXT)
             for text in list(visual.get("lines") or []) + list(visual.get("svg") or [])
             if "%" in text and not _is_measure_title(text)
         ]
@@ -743,7 +726,7 @@ def _count_from(texts: list, year: str):
 
 
 def _band_event(snap: dict, event: str, year: str, y0: int, y1: int, *, exclusive_end: bool):
-    wanted = _fold_quotes(event)
+    wanted = normalize_text(event, rules=_UNQUOTED_TEXT)
     matches = []
     for visual in snap.get("visuals") or []:
         if visual["x"] < 1050:
@@ -755,7 +738,7 @@ def _band_event(snap: dict, event: str, year: str, y0: int, y1: int, *, exclusiv
             + list(visual.get("svg") or [])
             + list(visual.get("aria") or [])
         )
-        if not any(wanted and wanted in _fold_quotes(item) for item in blobs):
+        if not any(wanted and wanted in normalize_text(item, rules=_UNQUOTED_TEXT) for item in blobs):
             continue
         number = _count_from(blobs, year)
         if number is not None:
@@ -992,7 +975,7 @@ class RescueCapabilitiesPage(ReportShell):
         """True when the field placeholder or its text is the YAML label."""
         if label and _contains_value(shown, label):
             return True
-        wanted = {_plain(variant) for variant in _quote_variants(label)}
+        wanted = {normalize_text(variant, rules=COLLAPSE_TEXT) for variant in _quote_variants(label)}
         inputs = item.locator("input")
         count = self.retry_with_backoff(
             lambda _retry_step: (inputs.count()),
@@ -1005,7 +988,7 @@ class RescueCapabilitiesPage(ReportShell):
                 description=f"RescueCapabilitiesPage._matches_label: read for label={redact_read_error(label)}",
                 retry_on=(PlaywrightError,),
             )
-            if _plain(placeholder) in wanted:
+            if normalize_text(placeholder, rules=COLLAPSE_TEXT) in wanted:
                 return True
         return False
 
@@ -1173,7 +1156,7 @@ class RescueCapabilitiesPage(ReportShell):
                     combo_mid = float(combo_box["y"]) + float(combo_box["height"]) / 2
                     if abs(combo_mid - mid) > 40:
                         continue
-                    live = _plain(combo.get_attribute("aria-label") or "")
+                    live = normalize_text(combo.get_attribute("aria-label") or "", rules=COLLAPSE_TEXT)
                     if live:
                         return live
         return ""
@@ -1181,7 +1164,7 @@ class RescueCapabilitiesPage(ReportShell):
     def _click_text(self, label: str) -> None:
         """Click a tab whose text or aria-label matches, quotes folded."""
         frame = self._report_frame()
-        wanted = _fold_quotes(label)
+        wanted = normalize_text(label, rules=_UNQUOTED_TEXT)
         click_errors: list[PlaywrightTimeoutError] = []
 
         def click_candidate(candidate) -> bool:
@@ -1236,7 +1219,7 @@ class RescueCapabilitiesPage(ReportShell):
                     retry_on=(PlaywrightError,),
                 )
                 chunks = [aria, *text.splitlines()]
-                if any(chunk and _fold_quotes(chunk) == wanted for chunk in chunks):
+                if any(chunk and normalize_text(chunk, rules=_UNQUOTED_TEXT) == wanted for chunk in chunks):
                     if click_candidate(node):
                         return
             except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
@@ -1278,7 +1261,7 @@ class RescueCapabilitiesPage(ReportShell):
 
     def _read_tab(self, tab: dict) -> dict:
         label = str(tab.get("label") or "")
-        self._side = "mihaletz" if "02" in _fold_quotes(label) else "saar"
+        self._side = "mihaletz" if "02" in normalize_text(label, rules=_UNQUOTED_TEXT) else "saar"
         self._panel = self._snap()
         captions = tab.get("captions") if isinstance(tab.get("captions"), dict) else {}
         found: dict = {}
@@ -1324,15 +1307,15 @@ class RescueCapabilitiesPage(ReportShell):
         snap = self._panel
         side = self._side
         bounds = self._bounds()
-        folded = _fold_quotes(caption)
-        if folded == _fold_quotes("יחידות פעילות"):
+        folded = normalize_text(caption, rules=_UNQUOTED_TEXT)
+        if folded == normalize_text("יחידות פעילות", rules=_UNQUOTED_TEXT):
             if side == "saar":
                 return _saar_active(snap, _activity_headers(snap))
             callout, _percent = _donut_parts(_mihaletz_donut(snap, bounds))
             return callout
-        if folded == _fold_quotes("ציון כשירות ממוצע"):
+        if folded == normalize_text("ציון כשירות ממוצע", rules=_UNQUOTED_TEXT):
             return _score_value(snap, bounds, side)
-        if folded in {_fold_quotes("רשותיות"), _fold_quotes("ממשלתיות")}:
+        if folded in {normalize_text("רשותיות", rules=_UNQUOTED_TEXT), normalize_text("ממשלתיות", rules=_UNQUOTED_TEXT)}:
             return _caption_integer(snap, caption, bounds, side)
         return None
 
@@ -1352,7 +1335,7 @@ class RescueCapabilitiesPage(ReportShell):
 
     def _read_table(self, table: dict) -> dict:
         columns = table.get("columns") if isinstance(table.get("columns"), dict) else {}
-        reverse = {_plain(header): key for key, header in columns.items()}
+        reverse = {normalize_text(header, rules=COLLAPSE_TEXT): key for key, header in columns.items()}
         frame = self._report_frame()
         grid = frame.locator("[role='grid']").last
         raw_rows = VisualTable(
@@ -1362,10 +1345,10 @@ class RescueCapabilitiesPage(ReportShell):
         for raw in raw_rows:
             mapped = {}
             for header, cell in raw.items():
-                key = reverse.get(_plain(header))
+                key = reverse.get(normalize_text(header, rules=COLLAPSE_TEXT))
                 if key:
                     mapped[key] = cell
-            if mapped and _plain(mapped.get("district", "")) != "סך הכל":
+            if mapped and normalize_text(mapped.get("district", ""), rules=COLLAPSE_TEXT) != "סך הכל":
                 rows.append(mapped)
         views = {}
         declared = table.get("views") if isinstance(table.get("views"), dict) else {}
@@ -1441,7 +1424,7 @@ class RescueCapabilitiesPage(ReportShell):
                 # A graph label may be split across several rendered lines.
                 # Use only text actually captured from this year's graph.
                 y0, y1, exclusive = band
-                wanted = _fold_quotes(_plain(event))
+                wanted = normalize_text(normalize_text(event, rules=COLLAPSE_TEXT), rules=_UNQUOTED_TEXT)
                 candidates: list[tuple[float, str]] = []
                 for visual in snap.get("visuals") or []:
                     if visual["x"] < 1050 or not _in_band(visual["y"], y0, y1, exclusive_end=exclusive):
@@ -1453,15 +1436,15 @@ class RescueCapabilitiesPage(ReportShell):
                         *(visual.get("aria") or []),
                     ]
                     for blob in blobs:
-                        normalized = _plain(blob)
-                        if _fold_quotes(normalized) == wanted:
+                        normalized = normalize_text(blob, rules=COLLAPSE_TEXT)
+                        if normalize_text(normalized, rules=_UNQUOTED_TEXT) == wanted:
                             candidates.append((visual["w"] * visual["h"], normalized))
                         else:
-                            index = normalized.find(_plain(event))
+                            index = normalized.find(normalize_text(event, rules=COLLAPSE_TEXT))
                             if index >= 0:
                                 candidates.append((
                                     visual["w"] * visual["h"],
-                                    normalized[index:index + len(_plain(event))],
+                                    normalized[index:index + len(normalize_text(event, rules=COLLAPSE_TEXT))],
                                 ))
                 if candidates:
                     actual_event = min(candidates, key=lambda item: item[0])[1]
@@ -1505,7 +1488,7 @@ class RescueCapabilitiesPage(ReportShell):
             def _read_attempt_E744(_retry_step):
                 if loc.count() == 0 or not loc.first.is_visible():
                     return ("continue", None)
-                return ("return", (_plain(loc.first.inner_text(timeout=2000))))
+                return ("return", (normalize_text(loc.first.inner_text(timeout=2000), rules=COLLAPSE_TEXT)))
             _read_signal_E744 = self.retry_with_backoff(_read_attempt_E744, description=f"RescueCapabilitiesPage._phrase: read for text={redact_read_error(text)}", retry_on=(PlaywrightError,))
             if _read_signal_E744 is not None:
                 if _read_signal_E744[0] == 'return':

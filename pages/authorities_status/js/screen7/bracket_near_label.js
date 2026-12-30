@@ -1,6 +1,6 @@
 (roleName) => {
           const clean = (value) => (value || '')
-            .replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069\u200b\u200c\u200d\ufeff]/g, '')
+            .replace(/[{{bidi:extended_zero_width}}]/g, '')
             .replace(/\s+/g, ' ')
             .trim();
           const wanted = clean(roleName);

@@ -95,3 +95,14 @@ The other four rescue tests match the baseline.
 ## Pilot Review
 
 The user approved the Hosen pilot on 2026-12-27 and instructed to start Stage 4 (features 084 and 085). No later dashboard has been migrated.
+
+## T028–T078: Remaining Migration (offline only)
+
+Completed on 2026-12-30. The user explicitly prohibited live tests, so the live runs in the verification tasks and T076 were not performed. T076 remains open.
+
+- Migrated authorities status, Marsal, credit consumption, public inquiries, fleet, alerts analysis, status picture, rescue capabilities, the shared readers, and `db_parity_engine`. Mass events, added after this plan, was migrated as well.
+- All 1,993 captured cases in `tests/unit/data/sanity_comparison_cases.json` replay with their original outcomes.
+- A one-off differential run against commit `3091602` compared more than 85,000 generated normalization and comparison inputs, 83 browser scripts, and the sanity test bodies driven by fake pages. No differences remained.
+- Fleet chart comparison keeps its current behavior: any missing golden label fails.
+- Mass events domain rules (derived totals, date windows, legend and filter containment) remain in its suite. Its value and row comparison moved to the shared engine.
+- Failure messages for custom rules now use the shared `path: ui=... golden=...` format. Exception types are unchanged.

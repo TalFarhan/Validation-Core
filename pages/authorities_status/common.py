@@ -20,15 +20,24 @@ from core.components.input import InputOptions, fill_input
 from core.components.visual import EXACT_VISUAL_ANCESTOR, VisualContainerOptions, find_visual_container
 from functools import lru_cache
 from pathlib import Path
+from core.text import (
+    BIDI_ISOLATE_MARKS,
+    FORMAT_CHARS,
+    TRIM_QUOTED_TEXT,
+    TRIM_TEXT,
+    normalize_text,
+    render_bidi_patterns,
+    strip_bidi,
+)
 
 
 @lru_cache(maxsize=None)
 def load_script(relative_path: str) -> str:
     """Read a UTF-8 JavaScript asset relative to pages/authorities_status/js/."""
-    return (Path(__file__).resolve().parent / "js" / relative_path).read_text(encoding="utf-8")
+    script = (Path(__file__).resolve().parent / "js" / relative_path).read_text(encoding="utf-8")
+    return render_bidi_patterns(script)
 
 
-_BIDI = ("\u200f", "\u200e", "\u202a", "\u202b", "\u202c")
 
 
 HEBREW = re.compile(r"[\u0590-\u05FF]")
@@ -75,10 +84,7 @@ _LEFT_EXPORT_PAGE_JS = load_script("common/left_export_page.js")
 
 def plain(raw) -> str:
     """Trim display text and drop Power BI bidi marks."""
-    text = "" if raw is None else str(raw)
-    for mark in _BIDI:
-        text = text.replace(mark, "")
-    return text.strip()
+    return normalize_text(raw, rules=TRIM_TEXT)
 
 
 def _filter_chrome(text: str) -> bool:
@@ -101,14 +107,11 @@ def _fold_header(label: str) -> str:
     return re.sub(r"\s+", "_", text)
 
 
-_FORMAT_CHARS = re.compile(
-    "[\u200b\u200c\u200d\u2060\ufeff\u00ad\u2066-\u2069]"
-)
 
 
 def _header_key(label: str) -> str:
     """Fold a full header: every line, format characters removed, spaces to ``_``."""
-    text = _FORMAT_CHARS.sub("", "" if label is None else str(label))
+    text = strip_bidi("" if label is None else str(label), marks=FORMAT_CHARS + BIDI_ISOLATE_MARKS)
     return _fold_header(_join_cell(text))
 
 
@@ -212,13 +215,7 @@ class VisualNotFoundError(AssertionError):
 
 def fold_quotes(text: str) -> str:
     """Treat ASCII quotes and Hebrew gershayim as the same character."""
-    return (
-        plain(text)
-        .replace("\u05f4", '"')
-        .replace("״", '"')
-        .replace("\u05f3", "'")
-        .replace("׳", "'")
-    )
+    return normalize_text(text, rules=TRIM_QUOTED_TEXT)
 
 
 def quote_spellings(text: str) -> list[str]:

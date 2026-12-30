@@ -22,13 +22,14 @@ from core.components.virtual_grid import collect_virtualized_rows
 from playwright.sync_api import Error as PlaywrightError
 from core.errors import LoadTimeoutError, ReadError, handle_cleanup_error, redact_read_error
 from core.errors import restore_read_state, save_read_state
+from core.text import TextRules, dedupe_doubled, normalize_text
 
 logger = logging.getLogger(__name__)
 
 _SHOW_TABLE = ("הצג כטבלה", "Show as a table")
 _BACK_TO_REPORT = ("חזרה לדוח", "Back to report")
 _SCROLL_DOWN = ("גלול למטה", "Scroll down")
-_BIDI_MARKS = ("\u200f", "\u200e", "\u202a", "\u202b", "\u202c")
+CELL_TEXT = TextRules(quotes=(), collapse_whitespace=False, input="falsy")
 _PURE_NUMBER = re.compile(r"-?\d[\d.,\u00a0\u202f ]*%?")
 _PERCENT_ONLY = re.compile(r"-?\d[\d.,\s]*%")
 _TRAILING_COUNT = re.compile(
@@ -127,23 +128,6 @@ def _cell_tuple_key(row: Mapping[str, str]) -> str:
     return "\x1f".join(str(value) for value in row.values())
 
 
-def _clean(raw: str) -> str:
-    """Trim one cell and drop the bidi marks Power BI inserts."""
-    text = raw or ""
-    for mark in _BIDI_MARKS:
-        text = text.replace(mark, "")
-    return text.strip()
-
-
-def _dedupe_doubled(text: str) -> str:
-    """Collapse a label Power BI painted twice in one text node."""
-    if len(text) >= 4 and len(text) % 2 == 0:
-        half = len(text) // 2
-        if text[:half] == text[half:]:
-            return text[:half]
-    return text
-
-
 def _is_pure_number(text: str) -> bool:
     """True when the whole string is one numeric token, optionally with %."""
     return _PURE_NUMBER.fullmatch(text) is not None
@@ -157,7 +141,7 @@ def _is_percent_only(text: str) -> bool:
 def _pure_int(text: str) -> int | None:
     """Parse a cell that is only an integer. ``0`` is a value. Percents are not."""
     cleaned = (
-        _clean(text)
+        normalize_text(text, rules=CELL_TEXT)
         .replace(",", "")
         .replace("\u00a0", "")
         .replace("\u202f", "")
@@ -190,7 +174,7 @@ def _category_label(cells: Sequence[str]) -> str:
             text = _PAREN_PERCENT.sub("", cell).strip()
         else:
             text = _TRAILING_COUNT.sub("", cell).strip()
-        name = _dedupe_doubled(text)
+        name = dedupe_doubled(text)
         if name and not _is_pure_number(name) and not _is_percent_only(name):
             return name
     return ""
@@ -291,7 +275,7 @@ def rows_to_label_values(
     """
     found: dict[str, int] = {}
     for row in rows:
-        cells = [_clean(str(value)) for value in row.values()]
+        cells = [normalize_text(str(value), rules=CELL_TEXT) for value in row.values()]
         if _skipped(cells, skip_labels):
             continue
         label = _category_label(cells)
@@ -801,7 +785,7 @@ class VisualTable:
             description=f"VisualTable._headers: read for table={redact_read_error(table)}",
             retry_on=(PlaywrightError,),
         )
-        return [_clean(text) for text in raw]
+        return [normalize_text(text, rules=CELL_TEXT) for text in raw]
 
     def _row_cells(self, row: Locator) -> list[str]:
         """Cell texts in DOM order. A row header is the category column."""
@@ -812,7 +796,7 @@ class VisualTable:
         )
         if not isinstance(raw, list):
             return []
-        return [_clean(str(text)) for text in raw]
+        return [normalize_text(str(text), rules=CELL_TEXT) for text in raw]
 
     def _visible_rows(self, table: Locator) -> list[dict[str, str]]:
         """Header-to-cell rows currently painted. Skips hidden rows and the header row."""

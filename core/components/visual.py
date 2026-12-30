@@ -16,9 +16,8 @@ from playwright.sync_api import FrameLocator, Locator
 from core.base_page import BasePage, resolve_retry_page
 from playwright.sync_api import Error as PlaywrightError
 from core.errors import redact_read_error
+from core.text import strip_bidi
 
-# Invisible bidi marks Power BI injects around Hebrew/RTL text.
-_BIDI_MARKS = ("\u200f", "\u200e", "\u202a", "\u202b", "\u202c")
 # Plot glyphs. Title text and axis hairlines are not marks.
 _DATA_MARKS = (
     "svg.plotArea rect, svg .plotArea rect, .plotArea rect, "
@@ -34,14 +33,6 @@ _VISUAL_CONTAINERS = (
     ".visual-container-component, "
     "[class*='visualContainer'], [class*='visual-container']"
 )
-
-
-def _strip_bidi(raw: str) -> str:
-    """Remove the invisible RTL/LTR marks Power BI injects around text."""
-    text = raw or ""
-    for mark in _BIDI_MARKS:
-        text = text.replace(mark, "")
-    return text
 
 
 def _visible_canvas(frame: FrameLocator) -> Locator:
@@ -126,7 +117,7 @@ def _first_text(locator: Locator, *, retry_page: BasePage | None = None) -> str:
     _read_signal_E799 = resolve_retry_page(getattr(locator, 'page', None), retry_page).retry_with_backoff(_read_attempt_E799, description=f"visual._first_text: read for locator={redact_read_error(locator)}, retry_page={redact_read_error(retry_page)}", retry_on=(PlaywrightError,))
     if _read_signal_E799 is not None:
         return _read_signal_E799[1]
-    return _strip_bidi(text).strip()
+    return strip_bidi(text or "").strip()
 
 
 def displayed_title_text(container: Locator, *, retry_page: BasePage | None = None) -> str:
@@ -147,7 +138,7 @@ def displayed_title_text(container: Locator, *, retry_page: BasePage | None = No
         description=f"visual.displayed_title_text: read for container={redact_read_error(container)}, retry_page={redact_read_error(retry_page)}",
         retry_on=(PlaywrightError,),
     )
-    aria = _strip_bidi(aria).strip()
+    aria = strip_bidi(aria or "").strip()
     if aria:
         return aria
     labelled = resolve_retry_page(getattr(container, 'page', None), retry_page).retry_with_backoff(
@@ -164,7 +155,7 @@ def displayed_title_text(container: Locator, *, retry_page: BasePage | None = No
         description=f"visual.displayed_title_text: read for container={redact_read_error(container)}, retry_page={redact_read_error(retry_page)}",
         retry_on=(PlaywrightError,),
     )
-    return _strip_bidi(labelled or "").strip()
+    return strip_bidi((labelled or "") or "").strip()
 
 
 VISUAL_ANCESTOR = (

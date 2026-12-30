@@ -1,14 +1,17 @@
 """Credit Consumption checks against the Purim 2026 golden record."""
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
-import yaml
 
 from reports.test_run_report import validation_step
 from tests.sanity.credit_consumption.conftest import (
     credit_consumption_dashboard,
 )
+from tests.helpers.sanity_yaml.loader import load_yaml
+from tests.helpers.sanity_yaml.compare import ComparisonRules, RowRules, assert_matches
+from core.text import WHITESPACE_TEXT
 
 _GOLDEN_RECORD = (
     Path(__file__).resolve().parents[3]
@@ -20,8 +23,7 @@ _GOLDEN_RECORD = (
 
 def load_sanity_data() -> dict:
     """Load the credit golden record from the repository data directory."""
-    with _GOLDEN_RECORD.open(encoding="utf-8") as handle:
-        return yaml.safe_load(handle)
+    return load_yaml(_GOLDEN_RECORD)
 
 
 def _dashboard_record() -> dict:
@@ -47,55 +49,32 @@ def apply_screen_2_filters(page) -> dict:
     return screen
 
 
-def _fold_compare(value):
-    """Fold nbsp and repeated whitespace. Golden YAML values stay unchanged."""
-    if not isinstance(value, str):
-        return value
-    return " ".join(value.replace("\u00a0", " ").split())
+COMPARISON_RULES = ComparisonRules(
+    path="kpi_metrics",
+    value_mode="exact",
+    mapping_access="direct",
+    lists="scalar",
+)
+ROW_RULES = RowRules(
+    identity="composite",
+    key_text=WHITESPACE_TEXT,
+    text=WHITESPACE_TEXT,
+    nested=False,
+    require_golden_key=True,
+    require_mapping_rows=True,
+    missing_value=None,
+)
+ROW_COMPARISON_RULES = ComparisonRules(
+    text=WHITESPACE_TEXT,
+    value_mode="exact_folded",
+    root="rows",
+    rows=ROW_RULES,
+)
 
 
-def _assert_nested(actual, expected, path: str = "") -> None:
-    """Every golden key is present and equal. Extra UI keys are ignored."""
-    if isinstance(expected, dict):
-        if expected and not actual:
-            raise AssertionError(
-                f"empty reader result for {path or 'kpi_metrics'}"
-            )
-        for key, value in expected.items():
-            child = f"{path}.{key}" if path else str(key)
-            assert key in actual, f"missing {child} in {sorted(actual)}"
-            _assert_nested(actual[key], value, child)
-        return
-    assert actual == expected, f"{path}: ui={actual!r} golden={expected!r}"
-
-
-def _index_rows(rows: list[dict], key_fields: tuple[str, ...]) -> dict[tuple, dict]:
-    """Index UI rows by the given fields so extra rows can be ignored."""
-    indexed: dict[tuple, dict] = {}
-    for row in rows:
-        key = tuple(_fold_compare(row.get(field)) for field in key_fields)
-        indexed[key] = row
-    return indexed
-
-
-def _assert_golden_rows(actual: list[dict], expected: list[dict], key_fields: tuple[str, ...], label: str) -> None:
-    """Every golden row is present. Extra UI rows are ignored."""
-    if expected and not actual:
-        raise AssertionError(f"{label} returned no rows")
-    indexed = _index_rows(actual, key_fields)
-    for gold in expected:
-        key = tuple(_fold_compare(gold[field]) for field in key_fields)
-        assert key in indexed, f"missing {label} row {key!r} in {sorted(indexed)}"
-        actual_row = indexed[key]
-        for field, value in gold.items():
-            actual_value = actual_row.get(field)
-            if isinstance(value, str) or isinstance(actual_value, str):
-                matched = _fold_compare(actual_value) == _fold_compare(value)
-            else:
-                matched = actual_value == value
-            assert matched, (
-                f"{label} {key!r} {field}: ui={actual_value!r} golden={value!r}"
-            )
+def row_comparison_rules(fields: tuple[str, ...], path: str) -> ComparisonRules:
+    """Rules for matching rows by the given identity fields."""
+    return replace(ROW_COMPARISON_RULES, path=path, rows=replace(ROW_RULES, fields=fields))
 
 
 @pytest.mark.sanity
@@ -118,7 +97,7 @@ def test_kpi_metrics_match_golden(credit_consumption_dashboard):
         if not credit_consumption_dashboard.any_kpi_card_rendered():
             raise AssertionError("KPI cards are not rendered")
         actual = credit_consumption_dashboard.read_kpi_metrics()
-        _assert_nested(actual, screen["kpi_metrics"])
+        assert_matches(actual, screen["kpi_metrics"], {}, rules=COMPARISON_RULES)
 
 
 @pytest.mark.sanity
@@ -150,7 +129,12 @@ def test_daily_trends_match_golden(credit_consumption_dashboard):
             credit_consumption_dashboard.set_visualization(visualization)
             actual = credit_consumption_dashboard.read_daily_trends()
             field = ("date",)
-            _assert_golden_rows(actual, expected, field, f"daily_trends.{key}")
+            assert_matches(
+                actual,
+                expected,
+                {},
+                rules=row_comparison_rules(field, f"daily_trends.{key}"),
+            )
 
 
 @pytest.mark.sanity
@@ -176,11 +160,11 @@ def test_expenses_by_authority_match_golden(credit_consumption_dashboard):
         if not credit_consumption_dashboard.visual_is_rendered(title):
             raise AssertionError(f"Chart {title!r} is not rendered")
         actual = credit_consumption_dashboard.read_expenses_by_authority()
-        _assert_golden_rows(
+        assert_matches(
             actual,
             screen["expenses_by_authority_millions"],
-            ("authority",),
-            "expenses_by_authority_millions",
+            {},
+            rules=row_comparison_rules(("authority",), "expenses_by_authority_millions"),
         )
 
 
@@ -205,7 +189,12 @@ def test_daily_alerts_match_golden(credit_consumption_dashboard):
         if not credit_consumption_dashboard.visual_is_rendered(title):
             raise AssertionError(f"Chart {title!r} is not rendered")
         actual = credit_consumption_dashboard.read_daily_alerts()
-        _assert_golden_rows(actual, screen["daily_alerts"], ("date",), "daily_alerts")
+        assert_matches(
+            actual,
+            screen["daily_alerts"],
+            {},
+            rules=row_comparison_rules(("date",), "daily_alerts"),
+        )
 
 
 @pytest.mark.sanity
@@ -229,9 +218,9 @@ def test_export_table_match_golden(credit_consumption_dashboard):
         if not credit_consumption_dashboard.export_grid_is_rendered():
             raise AssertionError("Export grid is not rendered")
         actual = credit_consumption_dashboard.read_export_table()
-        _assert_golden_rows(
+        assert_matches(
             actual,
             screen["export_table_data"],
-            ("transaction_date", "authority_name", "sub_category"),
-            "export_table_data",
+            {},
+            rules=row_comparison_rules(("transaction_date", "authority_name", "sub_category"), "export_table_data"),
         )

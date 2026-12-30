@@ -1,20 +1,26 @@
 """Hasbara checks against data/public_inquiries/db_sanity.yaml for October 2026."""
 
+from dataclasses import replace
 from pathlib import Path
-import re
 
 import pytest
-import yaml
 
 from reports.test_run_report import validation_step
 from tests.sanity.public_inquiries.conftest import (
     public_inquiries_dashboard,
 )
+from tests.helpers.sanity_yaml.loader import load_yaml
+from tests.helpers.sanity_yaml.compare import (
+    ComparisonRules,
+    NumericRules,
+    RowRules,
+    assert_matches,
+)
+from core.text import TRIM_TEXT
 
 _GOLDEN_RECORD = (
     Path(__file__).resolve().parents[3] / "data" / "public_inquiries" / "db_sanity.yaml"
 )
-_BIDI_MARKS = ("\u200f", "\u200e", "\u202a", "\u202b", "\u202c")
 _NAMED_SLICERS = ("hours", "language", "platform", "topic", "settlement")
 _ROOT = "hasbara_dashboard"
 
@@ -28,137 +34,49 @@ _CHART_KEYS = {
 
 def load_sanity_data() -> dict:
     """Load the hasbara_dashboard block from the golden file."""
-    with _GOLDEN_RECORD.open(encoding="utf-8") as handle:
-        return yaml.safe_load(handle)["hasbara_dashboard"]
+    return load_yaml(_GOLDEN_RECORD)["hasbara_dashboard"]
 
 
-def _plain(raw) -> str:
-    """Trim display text and drop Power BI bidi marks."""
-    text = "" if raw is None else str(raw)
-    for mark in _BIDI_MARKS:
-        text = text.replace(mark, "")
-    return text.strip()
+COMPARISON_RULES = ComparisonRules(
+    text=TRIM_TEXT,
+    value_mode="exact_numbers",
+    numeric=NumericRules(integer_remove=(",", " ", "\u00a0")),
+    empty_mode="fail",
+    mapping_access="direct",
+    lists="scalar",
+)
+CONTAINS_RULES = ComparisonRules(value_mode="contains", root="scalar")
+EXACT_RULES = ComparisonRules(value_mode="exact", root="scalar")
+ROW_RULES = RowRules(
+    key_text=TRIM_TEXT,
+    text=TRIM_TEXT,
+    nested=False,
+    require_golden_key=True,
+    require_mapping_rows=True,
+)
+# A blank or repeated request_id falls back to these keys, in order.
+# Show as a table returns the full comment, so a golden comment may be a prefix.
+FEEDBACK_RULES = replace(
+    COMPARISON_RULES,
+    root="rows",
+    rows=replace(
+        ROW_RULES,
+        fields=("request_id",),
+        require_golden_key=False,
+        fallback_keys=(
+            ("phone_number", "survey_sent_time"),
+            ("request_id", "phone_number"),
+            ("phone_number",),
+        ),
+        prefix_fields=frozenset({"comments"}),
+        collect_errors=True,
+    ),
+)
 
 
-def assert_value(yaml_path: str, actual, expected) -> None:
-    """Compare one golden node. Integers parse grouped digits. Strings stay display text."""
-    if isinstance(expected, bool):
-        assert actual is expected, f"{yaml_path}: ui={actual!r} golden={expected!r}"
-        return
-    if isinstance(expected, int):
-        digits = _plain(actual).replace(",", "").replace(" ", "").replace("\u00a0", "")
-        match = re.search(r"-?\d+", digits)
-        parsed = int(match.group(0)) if match else actual
-        assert parsed == expected, f"{yaml_path}: ui={actual!r} golden={expected!r}"
-        return
-    if isinstance(expected, float):
-        digits = _plain(actual).replace(",", "").replace(" ", "")
-        assert float(digits) == expected, f"{yaml_path}: ui={actual!r} golden={expected!r}"
-        return
-    assert _plain(actual) == _plain(expected), (
-        f"{yaml_path}: ui={actual!r} golden={expected!r}"
-    )
-
-
-def _assert_feedback_rows(yaml_path: str, actual_rows: list, golden_rows: list) -> None:
-    """Match each golden feedback row without depending on UI row order.
-
-    ``request_id`` multiplicity is counted on the golden list and the UI list.
-    A blank id, or an id that appears more than once on either list, matches
-    on ``(request_id, phone_number)`` and then on ``phone_number``. A unique
-    non-empty id matches on ``request_id``. Every field mismatch is collected
-    before the assertion is raised.
-    """
-
-    def request_id(row: dict) -> str:
-        return _plain(row.get("request_id", ""))
-
-    def phone(row: dict) -> str:
-        return _plain(row.get("phone_number", ""))
-
-    golden_counts: dict[str, int] = {}
-    for row in golden_rows:
-        key = request_id(row)
-        golden_counts[key] = golden_counts.get(key, 0) + 1
-    actual_counts: dict[str, int] = {}
-    for row in actual_rows:
-        key = request_id(row)
-        actual_counts[key] = actual_counts.get(key, 0) + 1
-    def survey_sent(row: dict) -> str:
-        return _plain(row.get("survey_sent_time", ""))
-
-    by_id: dict[str, dict] = {}
-    by_phone: dict[str, dict] = {}
-    by_pair: dict[tuple[str, str], dict] = {}
-    by_phone_survey: dict[tuple[str, str], dict] = {}
-    for row in actual_rows:
-        key = request_id(row)
-        by_id.setdefault(key, row)
-        by_phone[phone(row)] = row
-        by_pair[(key, phone(row))] = row
-        by_phone_survey[(phone(row), survey_sent(row))] = row
-    if golden_rows and not actual_rows:
-        raise AssertionError(f"{yaml_path}: ui=[] golden={golden_rows!r}")
-    mismatches: list[str] = []
-    for gold in golden_rows:
-        key = request_id(gold)
-        repeated = (
-            not key
-            or golden_counts.get(key, 0) > 1
-            or actual_counts.get(key, 0) > 1
-        )
-        if repeated:
-            actual = by_phone_survey.get((phone(gold), survey_sent(gold)))
-            if actual is None:
-                actual = by_pair.get((key, phone(gold)))
-            if actual is None:
-                actual = by_phone.get(phone(gold))
-            lookup = f"phone_number={phone(gold)}"
-        else:
-            actual = by_id.get(key)
-            lookup = f"request_id={key}"
-        if actual is None:
-            mismatches.append(
-                f"{yaml_path}[{lookup}]: ui missing golden request_id={key!r}"
-            )
-            continue
-        for field, value in gold.items():
-            actual_value = actual.get(field, "")
-            # Show as a table returns the full comment. A golden comment can
-            # stop at the earlier on-canvas display width.
-            if (
-                field == "comments"
-                and _plain(value)
-                and _plain(actual_value).startswith(_plain(value))
-            ):
-                continue
-            try:
-                assert_value(f"{yaml_path}[{lookup}].{field}", actual_value, value)
-            except AssertionError as exc:
-                mismatches.append(str(exc))
-    if mismatches:
-        raise AssertionError("\n".join(mismatches))
-
-
-def assert_rows(yaml_path: str, actual_rows: list, golden_rows: list, key: str) -> None:
-    """Every golden row matches on key. Extra UI rows are ignored."""
-    if golden_rows and not actual_rows:
-        raise AssertionError(f"{yaml_path}: ui=[] golden={golden_rows!r}")
-    indexed: dict[str, dict] = {}
-    for row in actual_rows:
-        indexed[_plain(row.get(key, ""))] = row
-    for gold in golden_rows:
-        row_key = _plain(gold[key])
-        assert row_key in indexed, (
-            f"{yaml_path}[{key}={row_key}]: ui={sorted(indexed)!r} golden={row_key!r}"
-        )
-        actual = indexed[row_key]
-        for field, value in gold.items():
-            assert_value(
-                f"{yaml_path}[{key}={row_key}].{field}",
-                actual.get(field, ""),
-                value,
-            )
+def row_comparison_rules(key: str, path: str) -> ComparisonRules:
+    """Rules for matching rows by one identity field. Extra UI rows are ignored."""
+    return replace(COMPARISON_RULES, path=path, root="rows", rows=replace(ROW_RULES, fields=(key,)))
 
 
 def _screen(screen_key: str) -> dict:
@@ -221,8 +139,11 @@ def _assert_date_and_filters(page, screen_id: str, screen: dict, prefix: str) ->
     active = screen.get("active_filters") or {}
     for slicer_id, expected in active.items():
         text = page.read_slicer_text(slicer_id)
-        assert expected in text, (
-            f"{prefix}.active_filters.{slicer_id}: ui={text!r} golden={expected!r}"
+        assert_matches(
+            text,
+            expected,
+            {},
+            rules=replace(CONTAINS_RULES, path=f"{prefix}.active_filters.{slicer_id}"),
         )
     for slicer_id in _NAMED_SLICERS:
         if slicer_id in active:
@@ -235,23 +156,12 @@ def _assert_date_and_filters(page, screen_id: str, screen: dict, prefix: str) ->
         )
     date_range = _dashboard_info(screen).get("date_range")
     if isinstance(date_range, str) and date_range.strip():
-        assert_value(
-            f"{prefix}.dashboard_info.date_range",
+        assert_matches(
             page.read_date_range(),
             date_range,
+            {},
+            rules=replace(COMPARISON_RULES, path=f"{prefix}.dashboard_info.date_range"),
         )
-
-
-def _assert_tree(yaml_path: str, actual, expected) -> None:
-    """Walk a golden mapping. An empty actual map fails when expected has keys."""
-    if isinstance(expected, dict):
-        if not actual:
-            raise AssertionError(f"{yaml_path}: ui={actual!r} golden={expected!r}")
-        for key, value in expected.items():
-            assert key in actual, f"{yaml_path}.{key}: ui='missing' golden={value!r}"
-            _assert_tree(f"{yaml_path}.{key}", actual[key], value)
-        return
-    assert_value(yaml_path, actual, expected)
 
 
 @pytest.mark.sanity
@@ -387,7 +297,12 @@ def test_hasbara_screen1_kpi_match_golden(public_inquiries_dashboard):
             raise AssertionError("Screen 1 KPI cards are not rendered")
         info = _dashboard_info(screen)
         _assert_info_fields(page, prefix, info, ("title", "data_source"))
-        _assert_tree(f"{prefix}.kpi_metrics", page.read_kpi_metrics(), screen["kpi_metrics"])
+        assert_matches(
+            page.read_kpi_metrics(),
+            screen["kpi_metrics"],
+            {},
+            rules=replace(COMPARISON_RULES, path=f"{prefix}.kpi_metrics"),
+        )
 
 
 @pytest.mark.sanity
@@ -425,15 +340,25 @@ def test_hasbara_screen1_charts_match_golden(public_inquiries_dashboard):
                 golden_names = [item["name"] for item in expected["series"]]
                 actual_names = [item["name"] for item in got.get("series", [])]
                 present = [name for name in actual_names if name in golden_names]
-                assert present == golden_names, (
-                    f"{path}.series: ui={actual_names!r} golden={golden_names!r}"
+                assert_matches(
+                    present,
+                    golden_names,
+                    {},
+                    rules=replace(EXACT_RULES, path=f"{path}.series"),
                 )
-                assert got.get("x_axis_labels") == expected["x_axis_labels"], (
-                    f"{path}.x_axis_labels: ui={got.get('x_axis_labels')!r} "
-                    f"golden={expected['x_axis_labels']!r}"
+                assert_matches(
+                    got.get("x_axis_labels"),
+                    expected["x_axis_labels"],
+                    {},
+                    rules=replace(EXACT_RULES, path=f"{path}.x_axis_labels"),
                 )
                 continue
-            assert_rows(path, actual.get(key) or [], expected, _CHART_KEYS[key])
+            assert_matches(
+                actual.get(key) or [],
+                expected,
+                {},
+                rules=row_comparison_rules(_CHART_KEYS[key], path),
+            )
 
 
 @pytest.mark.sanity
@@ -462,11 +387,11 @@ def test_hasbara_screen2_investigation_rows_match_golden(public_inquiries_dashbo
             raise AssertionError("Screen 2 investigation grid is not rendered")
         info = _dashboard_info(screen)
         _assert_info_fields(page, prefix, info, ("title", "platforms_included"))
-        assert_rows(
-            f"{prefix}.investigation_table_data",
+        assert_matches(
             page.read_investigation_rows(),
             screen["investigation_table_data"],
-            "request_id",
+            {},
+            rules=row_comparison_rules("request_id", f"{prefix}.investigation_table_data"),
         )
 
 
@@ -498,10 +423,11 @@ def test_hasbara_screen3_surveys_match_golden(public_inquiries_dashboard):
         _assert_info_fields(
             page, prefix, info, ("title", "data_source", "platforms_included")
         )
-        _assert_tree(
-            f"{prefix}.surveys_summary",
+        assert_matches(
             page.read_satisfaction()["surveys_summary"],
             screen["surveys_summary"],
+            {},
+            rules=replace(COMPARISON_RULES, path=f"{prefix}.surveys_summary"),
         )
 
 
@@ -541,11 +467,11 @@ def test_hasbara_screen3_distributions_match_golden(public_inquiries_dashboard):
             raise AssertionError("Screen 3 distribution charts are not rendered")
         message = screen["message_reception"]
         _assert_phrase(page, f"{prefix}.message_reception.question", message["question"])
-        assert_rows(
-            f"{prefix}.message_reception.responses",
+        assert_matches(
             page.read_satisfaction()["message_reception"]["responses"],
             message["responses"],
-            "level",
+            {},
+            rules=row_comparison_rules("level", f"{prefix}.message_reception.responses"),
         )
         service = screen.get("service_reception") or {}
         for index, item in enumerate(_service_questions(service)):
@@ -559,23 +485,23 @@ def test_hasbara_screen3_distributions_match_golden(public_inquiries_dashboard):
                     f"{prefix}.service_reception.questions[{index}].question",
                     question,
                 )
-            assert_rows(
-                f"{prefix}.service_reception.questions[{index}].responses",
+            assert_matches(
                 page.read_satisfaction()["service_reception"]["responses"],
                 item.get("responses") or [],
-                "level",
+                {},
+                rules=row_comparison_rules("level", f"{prefix}.service_reception.questions[{index}].responses"),
             )
-        assert_rows(
-            f"{prefix}.leading_contact_channels",
+        assert_matches(
             page.read_satisfaction()["leading_contact_channels"],
             screen["leading_contact_channels"],
-            "channel",
+            {},
+            rules=row_comparison_rules("channel", f"{prefix}.leading_contact_channels"),
         )
-        assert_rows(
-            f"{prefix}.platforms_breakdown",
+        assert_matches(
             page.read_satisfaction()["platforms_breakdown"],
             screen["platforms_breakdown"],
-            "platform",
+            {},
+            rules=row_comparison_rules("platform", f"{prefix}.platforms_breakdown"),
         )
 
 
@@ -601,18 +527,20 @@ def test_hasbara_screen4_feedback_rows_match_golden(public_inquiries_dashboard):
         _apply_screen(page, "screen_4", screen)
         date_range = _dashboard_info(screen).get("date_range")
         if isinstance(date_range, str) and date_range.strip():
-            assert_value(
-                f"{prefix}.dashboard_info.date_range",
+            assert_matches(
                 page.read_date_range(),
                 date_range,
+                {},
+                rules=replace(COMPARISON_RULES, path=f"{prefix}.dashboard_info.date_range"),
             )
     with validation_step("Compare Screen 4 feedback rows to the golden table data"):
         if not page.grid_is_rendered("screen_4"):
             raise AssertionError("Screen 4 feedback grid is not rendered")
         info = _dashboard_info(screen)
         _assert_info_fields(page, prefix, info, ("title", "platforms_included"))
-        _assert_feedback_rows(
-            f"{prefix}.feedback_investigation_table_data",
+        assert_matches(
             page.read_feedback_rows(),
             screen["feedback_investigation_table_data"],
+            {},
+            rules=replace(FEEDBACK_RULES, path=f"{prefix}.feedback_investigation_table_data"),
         )

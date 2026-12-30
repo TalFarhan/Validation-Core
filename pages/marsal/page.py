@@ -19,6 +19,7 @@ from core.portal.page import ESCAPE_OVERLAY
 from core.components.input import InputOptions, fill_input
 from core.components.visual import TEST_ID_VISUAL_ANCESTORS, VisualContainerOptions, find_visual_container
 from core.components.kpi import KPIReadOptions
+from core.text import TRIM_DOUBLE_QUOTED_TEXT, TRIM_TEXT, normalize_text, render_bidi_patterns, text_normalizer
 
 _ANCHOR = "העוגן לא נמצא ולכן הבלוק לא נבדק"
 _MEASURES = ("value", "total", "percentage")
@@ -41,9 +42,8 @@ def node_text(node, timeout: int) -> str:
             ) from exc
         return text
 _DATE_VALUE = re.compile(r"\d{1,2}/\d{1,2}/\d{4}")
-_BIDI = ("\u200e", "\u200f", "\u202a", "\u202b", "\u202c")
-_ROW_JS = """(root, needle) => {
-    const marks = /[\\u200e\\u200f\\u202a-\\u202c]/g;
+_ROW_JS = render_bidi_patterns("""(root, needle) => {
+    const marks = /[{{bidi:standard}}]/g;
     const canon = (value) => (value || "")
         .replace(marks, "")
         .replace(/\\u05f4/g, '"')
@@ -61,9 +61,9 @@ _ROW_JS = """(root, needle) => {
         if (!best || text.length < best.length) best = text;
     }
     return best;
-}"""
-_ROW_PAIR_JS = """(root, needle) => {
-    const marks = /[\\u200e\\u200f\\u202a-\\u202c]/g;
+}""")
+_ROW_PAIR_JS = render_bidi_patterns("""(root, needle) => {
+    const marks = /[{{bidi:standard}}]/g;
     const canon = (value) => (value || "")
         .replace(marks, "")
         .replace(/\\u05f4/g, '"')
@@ -227,7 +227,7 @@ _ROW_PAIR_JS = """(root, needle) => {
     }
     if (!best) return labelText;
     return want + " " + best;
-}"""
+}""")
 _CHART_IMAGE_JS = """el => {
     const host = el.closest("[class*='visualContainer']");
     if (!host) return false;
@@ -261,17 +261,6 @@ class _Omit:
 
 
 OMIT = _Omit()
-
-
-def _plain(raw) -> str:
-    text = "" if raw is None else str(raw)
-    for mark in _BIDI:
-        text = text.replace(mark, "")
-    return text.strip()
-
-
-def _fold(raw) -> str:
-    return _plain(raw).replace("\u05f4", '"').replace("״", '"')
 
 
 def _anchor(path: str) -> AssertionError:
@@ -397,12 +386,12 @@ class MarsalPage(ReportShell):
                         nonlocal text
                         if not span.is_visible():
                             return ("continue", None)
-                        text = _plain(span.inner_text(timeout=1000))
+                        text = normalize_text(span.inner_text(timeout=1000), rules=TRIM_TEXT)
                     _read_signal_E607 = self.retry_with_backoff(_read_attempt_E607, description=f"MarsalPage._lookup_filter_dropdown_once: read for caption={redact_read_error(caption)}", retry_on=(PlaywrightError,))
                     if _read_signal_E607 is not None:
                         if _read_signal_E607[0] == 'continue':
                             continue
-                    if _fold(text) != _fold(variant):
+                    if normalize_text(text, rules=TRIM_DOUBLE_QUOTED_TEXT) != normalize_text(variant, rules=TRIM_DOUBLE_QUOTED_TEXT):
                         continue
                     found = self.retry_with_backoff(
                         lambda _retry_step: (span.evaluate(script)),
@@ -414,7 +403,7 @@ class MarsalPage(ReportShell):
                             "filter dropdown was not paired with the caption"
                         )
                         continue
-                    live = _plain(found)
+                    live = normalize_text(found, rules=TRIM_TEXT)
                     if live:
                         self._filter_lookup_error = None
                         return live
@@ -502,7 +491,7 @@ class MarsalPage(ReportShell):
                 if combo is None:
                     continue
                 live = self.retry_with_backoff(
-                    lambda _retry_step: (_plain(combo.get_attribute("aria-label") or "")),
+                    lambda _retry_step: (normalize_text(combo.get_attribute("aria-label") or "", rules=TRIM_TEXT)),
                     description=f"MarsalPage._combobox_name_for_caption: read for caption={redact_read_error(caption)}",
                     retry_on=(PlaywrightError,),
                 )
@@ -669,7 +658,7 @@ class MarsalPage(ReportShell):
         )
         best = None
         best_len = 10**9
-        folded_needles = [_fold(item) for item in needles]
+        folded_needles = [normalize_text(item, rules=TRIM_DOUBLE_QUOTED_TEXT) for item in needles]
         for index in range(count):
             group = groups.nth(index)
             if False:  # Keep callback assignments local to the enclosing function.
@@ -678,7 +667,7 @@ class MarsalPage(ReportShell):
                 nonlocal text
                 if not group.is_visible():
                     return ("continue", None)
-                text = _fold(node_text(group, 800))
+                text = normalize_text(node_text(group, 800), rules=TRIM_DOUBLE_QUOTED_TEXT)
             _read_signal_E623 = self.retry_with_backoff(_read_attempt_E623, description=f"MarsalPage._items_scope: read for node={redact_read_error(node)}", retry_on=(PlaywrightError,))
             if _read_signal_E623 is not None:
                 if _read_signal_E623[0] == 'continue':
@@ -701,7 +690,7 @@ class MarsalPage(ReportShell):
         )
         best = None
         best_len = 10**9
-        wants = [_fold(item) for item in self._quote_variants(needle)]
+        wants = [normalize_text(item, rules=TRIM_DOUBLE_QUOTED_TEXT) for item in self._quote_variants(needle)]
         for index in range(count):
             group = groups.nth(index)
             if False:  # Keep callback assignments local to the enclosing function.
@@ -710,12 +699,12 @@ class MarsalPage(ReportShell):
                 nonlocal text
                 if not group.is_visible():
                     return ("continue", None)
-                text = _plain(node_text(group, 800))
+                text = normalize_text(node_text(group, 800), rules=TRIM_TEXT)
             _read_signal_E625 = self.retry_with_backoff(_read_attempt_E625, description=f"MarsalPage._needle_scope: read for needle={redact_read_error(needle)}", retry_on=(PlaywrightError,))
             if _read_signal_E625 is not None:
                 if _read_signal_E625[0] == 'continue':
                     continue
-            folded = _fold(text)
+            folded = normalize_text(text, rules=TRIM_DOUBLE_QUOTED_TEXT)
             if not any(want and want in folded for want in wants):
                 continue
             if not re.search(r"\d", text):
@@ -736,20 +725,20 @@ class MarsalPage(ReportShell):
             description=f"MarsalPage._paired_scope: read for title={redact_read_error(title)}",
             retry_on=(PlaywrightError,),
         )
-        folded_titles = [_fold(item) for item in self._quote_variants(title)]
+        folded_titles = [normalize_text(item, rules=TRIM_DOUBLE_QUOTED_TEXT) for item in self._quote_variants(title)]
         best = None
         best_len = 10**9
         for index in range(count):
             group = groups.nth(index)
             text = self.retry_with_backoff(
-                lambda _retry_step: (_plain(node_text(group, 1000))),
+                lambda _retry_step: (normalize_text(node_text(group, 1000), rules=TRIM_TEXT)),
                 description=f"MarsalPage._paired_scope: read for title={redact_read_error(title)}",
                 retry_on=(PlaywrightError,),
             )
-            folded = _fold(text)
+            folded = normalize_text(text, rules=TRIM_DOUBLE_QUOTED_TEXT)
             if not any(item and item in folded for item in folded_titles):
                 # Wrapped titles split across lines still share the same words.
-                words = [word for word in _fold(title).split() if word]
+                words = [word for word in normalize_text(title, rules=TRIM_DOUBLE_QUOTED_TEXT).split() if word]
                 if not words or not all(word in folded for word in words):
                     continue
             if not re.search(r"\d", text):
@@ -765,7 +754,7 @@ class MarsalPage(ReportShell):
         if scope is None:
             return None
         text = self.retry_with_backoff(
-            lambda _retry_step: (_plain(node_text(scope, 1000))),
+            lambda _retry_step: (normalize_text(node_text(scope, 1000), rules=TRIM_TEXT)),
             description=f"MarsalPage._percent_scope: read for title={redact_read_error(title)}",
             retry_on=(PlaywrightError,),
         )
@@ -779,19 +768,19 @@ class MarsalPage(ReportShell):
             parents = scope.locator("xpath=ancestor::*[@role='group']")
             count = min(parents.count(), 8)
         self.retry_with_backoff(_read_attempt_E629, description=f"MarsalPage._percent_scope: read for title={redact_read_error(title)}", retry_on=(PlaywrightError,))
-        folded_titles = [_fold(item) for item in self._quote_variants(title)]
+        folded_titles = [normalize_text(item, rules=TRIM_DOUBLE_QUOTED_TEXT) for item in self._quote_variants(title)]
         best = None
         best_len = 10**9
         for index in range(count):
             group = parents.nth(index)
             parent_text = self.retry_with_backoff(
-                lambda _retry_step: (_plain(node_text(group, 1000))),
+                lambda _retry_step: (normalize_text(node_text(group, 1000), rules=TRIM_TEXT)),
                 description=f"MarsalPage._percent_scope: read for title={redact_read_error(title)}",
                 retry_on=(PlaywrightError,),
             )
             if "%" not in parent_text or len(parent_text) > 1200:
                 continue
-            folded = _fold(parent_text)
+            folded = normalize_text(parent_text, rules=TRIM_DOUBLE_QUOTED_TEXT)
             if not any(item and item in folded for item in folded_titles):
                 continue
             if len(parent_text) < best_len:
@@ -852,7 +841,7 @@ class MarsalPage(ReportShell):
                     nonlocal box, shown
                     if not field.is_visible():
                         return ("continue", None)
-                    shown = _plain(self._displayed(field)).strip()
+                    shown = normalize_text(self._displayed(field), rules=TRIM_TEXT).strip()
                     box = field.bounding_box()
                 _read_signal_E634 = self.retry_with_backoff(_read_attempt_E634, description=f"MarsalPage._date_fields: read for label={redact_read_error(label)}", retry_on=(PlaywrightError,))
                 if _read_signal_E634 is not None:
@@ -905,7 +894,7 @@ class MarsalPage(ReportShell):
             options=InputOptions(
                 entry="keyboard",
                 convert_to_text=True,
-                skip_if_current=lambda target, token: bool(token) and _fold(token) in _fold(self._displayed(target)),
+                skip_if_current=lambda target, token: bool(token) and normalize_text(token, rules=TRIM_DOUBLE_QUOTED_TEXT) in normalize_text(self._displayed(target), rules=TRIM_DOUBLE_QUOTED_TEXT),
                 no_bounds=lambda: _anchor("dashboard.right_sidebar.date_range"),
                 commit=("Enter", "Escape"),
                 after=self.wait_for_dashboard_idle,
@@ -919,7 +908,7 @@ class MarsalPage(ReportShell):
             lambda: field.get_attribute("aria-label") or "",
         ):
             text = self.retry_with_backoff(
-                lambda _retry_step: (_plain(reader())),
+                lambda _retry_step: (normalize_text(reader(), rules=TRIM_TEXT)),
                 description=f"MarsalPage._displayed: read for field={redact_read_error(field)}",
                 retry_on=(PlaywrightError,),
             )
@@ -928,9 +917,9 @@ class MarsalPage(ReportShell):
         return ""
 
     def _shown_token(self, displayed: str, token: str) -> str:
-        folded = _fold(displayed)
+        folded = normalize_text(displayed, rules=TRIM_DOUBLE_QUOTED_TEXT)
         for variant in self._quote_variants(token):
-            if _fold(variant) in folded:
+            if normalize_text(variant, rules=TRIM_DOUBLE_QUOTED_TEXT) in folded:
                 return str(token)
         return displayed
 
@@ -972,11 +961,11 @@ class MarsalPage(ReportShell):
             if not visible:
                 raise _anchor(path)
             shown = self.retry_with_backoff(
-                lambda _retry_step: (_plain(control.first.inner_text(timeout=2000))),
+                lambda _retry_step: (normalize_text(control.first.inner_text(timeout=2000), rules=TRIM_TEXT)),
                 description=f"MarsalPage.apply_dashboard_filters: read for block={redact_read_error(block)}",
                 retry_on=(PlaywrightError,),
             )
-            if not any(_fold(variant) in _fold(shown) for variant in self._quote_variants(selected)):
+            if not any(normalize_text(variant, rules=TRIM_DOUBLE_QUOTED_TEXT) in normalize_text(shown, rules=TRIM_DOUBLE_QUOTED_TEXT) for variant in self._quote_variants(selected)):
                 self._select_filter_value(slicer, slicer_id, selected)
                 self.dismiss_overlay(options=ESCAPE_OVERLAY)
                 self.page.mouse.move(8, 8, steps=6)
@@ -1143,12 +1132,9 @@ class MarsalPage(ReportShell):
                 description=f"MarsalPage._brand_visible_slice: read for text={redact_read_error(text)}",
                 retry_on=(PlaywrightError,),
             )
-        plain = "\n".join(chunks)
-        for mark in _BIDI:
-            plain = plain.replace(mark, "")
-        plain = plain.strip()
-        folded = plain.replace("\u05f4", '"').replace("״", '"')
-        needle = _fold(text)
+        plain = normalize_text("\n".join(chunks), rules=TRIM_TEXT)
+        folded = normalize_text(plain, rules=TRIM_DOUBLE_QUOTED_TEXT)
+        needle = normalize_text(text, rules=TRIM_DOUBLE_QUOTED_TEXT)
         parts = [re.escape(part) for part in re.split(r"\s+", needle) if part]
         if not parts:
             return None
@@ -1189,12 +1175,12 @@ class MarsalPage(ReportShell):
                             nonlocal raw
                             if not node.is_visible():
                                 return ("continue", None)
-                            raw = _plain(node.inner_text(timeout=1500))
+                            raw = normalize_text(node.inner_text(timeout=1500), rules=TRIM_TEXT)
                         _read_signal_E653 = self.retry_with_backoff(_read_attempt_E653, description=f"MarsalPage._visible_phrase: read for text={redact_read_error(text)}", retry_on=(PlaywrightError,))
                         if _read_signal_E653 is not None:
                             if _read_signal_E653[0] == 'continue':
                                 continue
-                        if _fold(raw) == _fold(variant):
+                        if normalize_text(raw, rules=TRIM_DOUBLE_QUOTED_TEXT) == normalize_text(variant, rules=TRIM_DOUBLE_QUOTED_TEXT):
                             return raw or variant
         return None
 
@@ -1230,7 +1216,7 @@ class MarsalPage(ReportShell):
             def _read_attempt_E654(_retry_step):
                 nonlocal displayed
                 control = self._slicer_for(slicer_id, role_name).control(slicer_id)
-                displayed = _plain(control.first.inner_text(timeout=2000))
+                displayed = normalize_text(control.first.inner_text(timeout=2000), rules=TRIM_TEXT)
             self.retry_with_backoff(_read_attempt_E654, description=f"MarsalPage._read_filter_values: read for items={redact_read_error(items)}", retry_on=(PlaywrightError,))
             row = self._echo(item)
             row["label"] = item.get("label")
@@ -1272,7 +1258,7 @@ class MarsalPage(ReportShell):
                 if index == 0:
                     host_text = ""
                     host_text = self.retry_with_backoff(
-                        lambda _retry_step: (_plain(host.inner_text(timeout=1500))),
+                        lambda _retry_step: (normalize_text(host.inner_text(timeout=1500), rules=TRIM_TEXT)),
                         description=f"MarsalPage._row_text: read for needle={redact_read_error(needle)}, scope={redact_read_error(scope)}",
                         retry_on=(PlaywrightError,),
                     )
@@ -1355,7 +1341,7 @@ class MarsalPage(ReportShell):
                 source="single_card_group",
                 retry_page=self,
                 context=lambda step: f"MarsalPage._card_value_under_title: read for title={redact_read_error(title)}",
-                normalize=_plain,
+                normalize=text_normalizer(TRIM_TEXT),
                 extract_numbers=lambda text: self._numbers_after(text, [title]),
                 parse_number=self._parse_metric_token,
             ),
@@ -1370,7 +1356,7 @@ class MarsalPage(ReportShell):
                 retry_page=self,
                 context=lambda step: f"MarsalPage._metric_card_number: read for title={redact_read_error(title)}",
                 container_provider=lambda: self._visual_container(title),
-                normalize=_plain,
+                normalize=text_normalizer(TRIM_TEXT),
                 extract_numbers=lambda text: self._numbers_after(text, [title]),
                 parse_number=self._parse_metric_token,
                 read_rows=lambda node: self._row_text(title, node),
@@ -1403,7 +1389,7 @@ class MarsalPage(ReportShell):
         container = self._paired_scope(title) or self._visual_container(title)
         if container is None:
             return False
-        variants = {_fold(item) for item in self._quote_variants(title)}
+        variants = {normalize_text(item, rules=TRIM_DOUBLE_QUOTED_TEXT) for item in self._quote_variants(title)}
         for role in ("button", "img"):
             locator = container.get_by_role(role)
             count = self.retry_with_backoff(
@@ -1419,11 +1405,9 @@ class MarsalPage(ReportShell):
                     nonlocal name
                     if not item.is_visible(timeout=500):
                         return ("continue", None)
-                    name = _fold(
-                        item.get_attribute("aria-label")
+                    name = normalize_text(item.get_attribute("aria-label")
                         or item.get_attribute("title")
-                        or ""
-                    )
+                        or "", rules=TRIM_DOUBLE_QUOTED_TEXT)
                 _read_signal_E668 = self.retry_with_backoff(_read_attempt_E668, description=f"MarsalPage._info_visible: read for title={redact_read_error(title)}", retry_on=(PlaywrightError,))
                 if _read_signal_E668 is not None:
                     if _read_signal_E668[0] == 'continue':
@@ -1437,13 +1421,13 @@ class MarsalPage(ReportShell):
         if container is None:
             return False
         text = self.retry_with_backoff(
-            lambda _retry_step: (_plain(container.inner_text(timeout=2000))),
+            lambda _retry_step: (normalize_text(container.inner_text(timeout=2000), rules=TRIM_TEXT)),
             description=f"MarsalPage._nonempty_visual: read for title={redact_read_error(title)}",
             retry_on=(PlaywrightError,),
         )
         for variant in self._quote_variants(title):
             text = text.replace(variant, " ")
-        if _plain(text):
+        if normalize_text(text, rules=TRIM_TEXT):
             return True
         if self.retry_with_backoff(lambda _retry_step: (container.locator("svg, img, canvas, path").count() > 0), description=f"MarsalPage._nonempty_visual: read for title={redact_read_error(title)}", retry_on=(PlaywrightError,)):
             return True
@@ -1475,7 +1459,7 @@ class MarsalPage(ReportShell):
             return actual is expected
         if isinstance(expected, (int, float)) and not isinstance(expected, bool):
             digits = (
-                _plain(actual)
+                normalize_text(actual, rules=TRIM_TEXT)
                 .replace(",", "")
                 .replace(" ", "")
                 .replace("%", "")
@@ -1487,7 +1471,7 @@ class MarsalPage(ReportShell):
                 return False
             parsed = float(match.group(0))
             return parsed == expected
-        return _fold(actual) == _fold(expected)
+        return normalize_text(actual, rules=TRIM_DOUBLE_QUOTED_TEXT) == normalize_text(expected, rules=TRIM_DOUBLE_QUOTED_TEXT)
 
     def _identity_pairs(self, row: dict) -> list[tuple[str, object]]:
         pairs = []
@@ -1513,7 +1497,7 @@ class MarsalPage(ReportShell):
             if key in _ECHO:
                 result[key] = value
             else:
-                result[key] = value if self._same_ident(text, value) or _fold(str(value)) in _fold(text) else text
+                result[key] = value if self._same_ident(text, value) or normalize_text(str(value), rules=TRIM_DOUBLE_QUOTED_TEXT) in normalize_text(text, rules=TRIM_DOUBLE_QUOTED_TEXT) else text
         numbers = self._numbers_after(text, [value for _key, value in pairs])
         result.update(self._assign_measures(numbers, self._measure_keys(gold)))
         if gold.get("has_info_icon") is True:
@@ -1535,7 +1519,7 @@ class MarsalPage(ReportShell):
         for raw in raw_rows:
             if not isinstance(raw, dict):
                 continue
-            values = [_plain(value) for value in raw.values()]
+            values = [normalize_text(value, rules=TRIM_TEXT) for value in raw.values()]
             ident_cell = self._cell(raw, columns[0]) if columns else ""
             measure_cell = self._cell(raw, columns[1]) if len(columns) > 1 else ""
             if ident_cell == "" and values:
@@ -1554,10 +1538,10 @@ class MarsalPage(ReportShell):
     def _cell(self, raw: dict, header: str) -> str:
         if not header:
             return ""
-        wanted = _fold(header)
+        wanted = normalize_text(header, rules=TRIM_DOUBLE_QUOTED_TEXT)
         for key, value in raw.items():
-            if _fold(key) == wanted:
-                return _plain(value)
+            if normalize_text(key, rules=TRIM_DOUBLE_QUOTED_TEXT) == wanted:
+                return normalize_text(value, rules=TRIM_TEXT)
         return ""
 
     def _chart_rows(self, title: str, golden_rows: list) -> list[dict] | None:
@@ -1709,7 +1693,7 @@ class MarsalPage(ReportShell):
         if measure_keys and title:
             text = ""
             text = self.retry_with_backoff(
-                lambda _retry_step: (_plain(node_text(scope, 2000)) if scope is not None else ""),
+                lambda _retry_step: (normalize_text(node_text(scope, 2000), rules=TRIM_TEXT) if scope is not None else ""),
                 description=f"MarsalPage._read_card: read for node={redact_read_error(node)}",
                 retry_on=(PlaywrightError,),
             )

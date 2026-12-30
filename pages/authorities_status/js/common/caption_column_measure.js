@@ -1,5 +1,5 @@
 (payload) => {
-          const markRe = /[\u200e\u200f\u202a-\u202e\u2066-\u2069\u200b\u200c\u200d\u2060\ufeff\u00ad]/;
+          const markRe = /[{{bidi:extended_format}}]/;
           const normalize = (raw) => {
             let out = '';
             const map = [];

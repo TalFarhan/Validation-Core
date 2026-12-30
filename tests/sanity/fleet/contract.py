@@ -5,8 +5,8 @@ from __future__ import annotations
 import re
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
+from tests.helpers.sanity_yaml.loader import load_yaml
 
-import yaml
 
 _GOLDEN_RECORD = (
     Path(__file__).resolve().parents[3] / "data" / "fleet" / "db_sanity_all.yaml"
@@ -51,8 +51,7 @@ _RATE_TOKEN = re.compile(r"(\d+(?:\.\d+)?)%")
 def load_sanity_record(path: Path | None = None) -> dict:
     """Load the fleet golden record and require its top-level sections."""
     target = _GOLDEN_RECORD if path is None else path
-    with target.open(encoding="utf-8") as handle:
-        record = yaml.safe_load(handle)
+    record = load_yaml(target)
     if not isinstance(record, dict):
         raise AssertionError(
             _mismatch("golden", "record", record, "mapping")

@@ -14,8 +14,8 @@ from config.settings import settings
 from core.errors import LoadTimeoutError, ReadError, handle_cleanup_error, redact_read_error
 from core.portal.page import ReportShell
 import pages.secondary_auth as secondary_auth
+from core.text import TRIM_DOUBLE_QUOTED_TEXT, normalize_text
 
-_BIDI = ("\u200e", "\u200f", "\u202a", "\u202b", "\u202c")
 _NUMBER = re.compile(r"-?\d[\d,.\u00a0\u202f]*")
 _FILTER_NAMES = {
     "date": "בחר תאריך התחלה",
@@ -116,15 +116,7 @@ _UPDATE_FORMATS = (
 
 
 def _plain(raw) -> str:
-    text = "" if raw is None else str(raw)
-    for mark in _BIDI:
-        text = text.replace(mark, "")
-    return (
-        text.replace("\u05f4", '"')
-        .replace("״", '"')
-        .replace('\\"', '"')
-        .strip()
-    )
+    return normalize_text(raw, rules=TRIM_DOUBLE_QUOTED_TEXT).replace('\\"', '"')
 
 
 def _compact(raw) -> str:

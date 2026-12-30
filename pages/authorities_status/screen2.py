@@ -25,6 +25,7 @@ from pages.authorities_status.common import (
     plain,
     quote_spellings,
 )
+from core.text import dedupe_doubled, numeric_text
 
 
 _SCREEN_2_PROFILE_LABELS = (
@@ -206,15 +207,6 @@ def _map_final_grade_rows(raw_rows: list, selected_date: str) -> list[dict]:
             score_cell = loose[0]
         points.append(_final_grade_point(date_cell, score_cell, chosen))
     return points
-
-
-def _dedupe_doubled(text: str) -> str:
-    """Collapse a Power BI label that was painted twice in one text node."""
-    if len(text) >= 4 and len(text) % 2 == 0:
-        half = len(text) // 2
-        if half >= 2 and text[:half] == text[half:]:
-            return text[:half]
-    return text
 
 
 def _doubled_tokens(blob: str) -> list[str]:
@@ -2379,7 +2371,7 @@ class AuthoritiesStatusScreen2(AuthoritiesStatusCommon):
         dates = []
         scores = []
         for item in labels or []:
-            text = _dedupe_doubled(plain(item.get("text", "")))
+            text = dedupe_doubled(plain(item.get("text", "")))
             date = canon_date(text)
             if date and text == date or (date and re.fullmatch(r"\d{1,2}/\d{1,2}/\d{4}", text)):
                 dates.append({**item, "date": date, "text": text})
@@ -2398,7 +2390,7 @@ class AuthoritiesStatusScreen2(AuthoritiesStatusCommon):
         left_edge = float(unique_dates[0].get("x") or 0) - 36 if unique_dates else 0
         plot_scores = []
         for item in sorted(scores, key=lambda item: float(item.get("x") or 0)):
-            text = _dedupe_doubled(plain(item.get("text", "")))
+            text = dedupe_doubled(plain(item.get("text", "")))
             if text in axis_ticks and float(item.get("x") or 0) < left_edge:
                 continue
             plot_scores.append({**item, "text": text})

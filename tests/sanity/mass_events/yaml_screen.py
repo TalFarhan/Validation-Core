@@ -2,11 +2,23 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 import re
-
-import yaml
+from tests.helpers.sanity_yaml.loader import load_yaml
+from tests.helpers.sanity_yaml.compare import (
+    PERCENT_NUMERIC,
+    ComparisonRules,
+    RowRules,
+    assert_matches,
+)
+from core.text import (
+    TRIM_DOUBLE_QUOTED_TEXT,
+    TRIM_TEXT,
+    normalize_text,
+    numeric_text,
+)
 
 _GOLDEN_RECORD = (
     Path(__file__).resolve().parents[3]
@@ -14,24 +26,10 @@ _GOLDEN_RECORD = (
     / "mass_events"
     / "dashboard_mass_events.yaml"
 )
-_BIDI_MARKS = ("\u200e", "\u200f", "\u202a", "\u202b", "\u202c")
 _ANCHOR = "העוגן לא נמצא ולכן הבלוק לא נבדק"
 _SKIP_SCREEN = {"title"}
 _DYNAMIC_DATES = {"", "today", "current", "default"}
 FINDINGS: list[dict] = []
-
-
-def _plain(raw) -> str:
-    """Trim display text and drop Power BI bidi marks."""
-    text = "" if raw is None else str(raw)
-    for mark in _BIDI_MARKS:
-        text = text.replace(mark, "")
-    return text.strip()
-
-
-def _fold_quotes(text) -> str:
-    """Treat ASCII quotes and Hebrew gershayim as the same character."""
-    return _plain(text).replace("\u05f4", '"').replace("״", '"')
 
 
 def _anchor(path: str) -> AssertionError:
@@ -42,21 +40,9 @@ def _mismatch(path: str, actual, expected) -> AssertionError:
     return AssertionError(f"{path}: ui={actual!r} golden={expected!r}")
 
 
-def _numeric_text(raw) -> str:
-    return (
-        _plain(raw)
-        .replace(",", "")
-        .replace(" ", "")
-        .replace("%", "")
-        .replace("\u00a0", "")
-        .replace("\u202f", "")
-    )
-
-
 def load_dashboard() -> dict:
     """The `dashboard` mapping from the Mass Events golden file."""
-    with _GOLDEN_RECORD.open(encoding="utf-8") as handle:
-        loaded = yaml.safe_load(handle) or {}
+    loaded = load_yaml(_GOLDEN_RECORD) or {}
     block = loaded.get("dashboard")
     if not isinstance(block, dict):
         raise AssertionError("dashboard is not a mapping")
@@ -67,113 +53,38 @@ def record_finding(kind: str, path: str, detail: str) -> None:
     FINDINGS.append({"kind": kind, "path": path, "detail": detail})
 
 
-def _assert_value(path: str, actual, expected) -> None:
-    if expected is None:
-        return
-    if isinstance(expected, bool):
-        if actual is not expected:
-            raise _mismatch(path, actual, expected)
-        return
-    if isinstance(expected, int) and not isinstance(expected, bool):
-        match = re.search(r"-?\d+", _numeric_text(actual))
-        parsed = int(match.group(0)) if match else actual
-        if parsed != expected:
-            raise _mismatch(path, actual, expected)
-        return
-    if isinstance(expected, float):
-        match = re.search(r"-?\d+(?:\.\d+)?", _numeric_text(actual))
-        parsed = float(match.group(0)) if match else actual
-        if parsed != expected:
-            raise _mismatch(path, actual, expected)
-        return
-    golden = _fold_quotes(expected)
-    painted = _fold_quotes(actual)
-    if golden.endswith("..."):
-        prefix = golden[:-3]
-        if not painted.startswith(prefix):
-            raise _mismatch(path, actual, expected)
-        record_finding(
-            "Display/UX Limitation",
-            path,
-            "golden value is truncated; prefix matched",
-        )
-        return
-    if painted != golden:
-        raise _mismatch(path, actual, expected)
+COMPARISON_RULES = ComparisonRules(
+    text=TRIM_DOUBLE_QUOTED_TEXT,
+    null_mode="ignore",
+    value_mode="exact_numbers",
+    numeric=PERCENT_NUMERIC,
+    root="scalar",
+    truncation_suffix="...",
+    on_truncated=lambda path: record_finding(
+        "Display/UX Limitation", path, "golden value is truncated; prefix matched"
+    ),
+)
+ROW_RULES = RowRules(
+    identity="loose",
+    key_text=TRIM_DOUBLE_QUOTED_TEXT,
+    text=TRIM_DOUBLE_QUOTED_TEXT,
+    nested=False,
+    skip_non_mapping_rows=True,
+    require_fields=True,
+    collect_errors=True,
+)
 
 
-def _row_identity(row: dict, keys: tuple[str, ...]) -> tuple:
-    parts = []
-    for key in keys:
-        value = row.get(key)
-        if isinstance(value, int) and not isinstance(value, bool):
-            parts.append((key, value))
-            continue
-        digits = _numeric_text(value)
-        if re.fullmatch(r"-?\d+", digits or ""):
-            parts.append((key, int(digits)))
-            continue
-        text = _fold_quotes(value)
-        if text.endswith("..."):
-            parts.append((key, text[:-3]))
-        else:
-            parts.append((key, text))
-    return tuple(parts)
-
-
-def _ident_match(actual_row: dict, golden_row: dict, keys: tuple[str, ...]) -> bool:
-    for key in keys:
-        gold = golden_row.get(key)
-        got = actual_row.get(key)
-        if isinstance(gold, int) and not isinstance(gold, bool):
-            match = re.search(r"-?\d+", _numeric_text(got))
-            if not match or int(match.group(0)) != gold:
-                return False
-            continue
-        g = _fold_quotes(gold)
-        a = _fold_quotes(got)
-        if g.endswith("..."):
-            if not a.startswith(g[:-3]) and not g[:-3].startswith(a[: max(len(a) - 3, 0)]):
-                if not (a.startswith(g[:-3]) or g.startswith(a.rstrip("."))):
-                    return False
-        elif a != g and not a.startswith(g) and not g.startswith(a):
-            return False
-    return True
-
-
-def _assert_rows(path: str, actual_rows, golden_rows, identity: tuple[str, ...]) -> None:
-    if not isinstance(actual_rows, list):
-        raise _anchor(path)
-    if golden_rows and not actual_rows:
-        raise AssertionError(f"{path}: ui=[] golden={golden_rows!r}")
-    all_errors: list[str] = []
-    for index, gold in enumerate(golden_rows):
-        if not isinstance(gold, dict):
-            continue
-        row_path = f"{path}[{index}]"
-        actual = next(
-            (
-                row
-                for row in actual_rows
-                if isinstance(row, dict) and _ident_match(row, gold, identity)
-            ),
-            None,
-        )
-        if actual is None:
-            all_errors.append(str(_anchor(row_path)))
-            continue
-        for field, value in gold.items():
-            if value is None:
-                continue
-            if field not in actual:
-                all_errors.append(str(_anchor(f"{row_path}.{field}")))
-                continue
-            try:
-                _assert_value(f"{row_path}.{field}", actual.get(field), value)
-            except AssertionError as exc:
-                all_errors.append(str(exc))
-    if all_errors:
-        raise AssertionError("\n".join(all_errors))
+def row_comparison_rules(fields: tuple[str, ...], path: str) -> ComparisonRules:
+    """Rules for matching sample rows by prefix-tolerant identity fields."""
+    return replace(
+        COMPARISON_RULES,
+        path=path,
+        root="rows",
+        strict_types=True,
+        missing_reason=_ANCHOR,
+        rows=replace(ROW_RULES, fields=fields),
+    )
 
 
 def assert_screen_matches(actual, golden: dict, path: str) -> None:
@@ -194,10 +105,10 @@ def assert_screen_matches(actual, golden: dict, path: str) -> None:
         if "date" not in actual:
             errors.append(str(_anchor(f"{path}.date")))
         elif _is_dynamic_date(golden.get("date")):
-            if not _plain(actual.get("date")):
+            if not normalize_text(actual.get("date"), rules=TRIM_TEXT):
                 errors.append(str(_anchor(f"{path}.date")))
         elif golden.get("date") is not None:
-            _keep(lambda: _assert_value(f"{path}.date", actual.get("date"), golden.get("date")))
+            _keep(lambda: assert_matches(actual.get("date"), golden.get("date"), {}, rules=replace(COMPARISON_RULES, path=f"{path}.date")))
     if isinstance(golden.get("filters"), dict):
         actual_filters = actual.get("filters")
         if not isinstance(actual_filters, dict):
@@ -212,8 +123,8 @@ def assert_screen_matches(actual, golden: dict, path: str) -> None:
                 got = actual_filters.get(key)
                 if (
                     isinstance(expected, str)
-                    and _plain(expected).startswith("כלל ")
-                    and "אין נתונים" in _plain(got)
+                    and normalize_text(expected, rules=TRIM_TEXT).startswith("כלל ")
+                    and "אין נתונים" in normalize_text(got, rules=TRIM_TEXT)
                 ):
                     continue
                 if isinstance(expected, list):
@@ -221,16 +132,14 @@ def assert_screen_matches(actual, golden: dict, path: str) -> None:
                         got = [got]
                     for item in expected:
                         if not any(
-                            _fold_quotes(item) in _fold_quotes(shown)
-                            or _fold_quotes(shown) == _fold_quotes(item)
+                            normalize_text(item, rules=TRIM_DOUBLE_QUOTED_TEXT) in normalize_text(shown, rules=TRIM_DOUBLE_QUOTED_TEXT)
+                            or normalize_text(shown, rules=TRIM_DOUBLE_QUOTED_TEXT) == normalize_text(item, rules=TRIM_DOUBLE_QUOTED_TEXT)
                             for shown in got
                         ):
                             errors.append(str(_mismatch(f"{path}.filters.{key}", got, expected)))
                 else:
                     _keep(
-                        lambda key=key, got=got, expected=expected: _assert_value(
-                            f"{path}.filters.{key}", got, expected
-                        )
+                        lambda key=key, got=got, expected=expected: assert_matches(got, expected, {}, rules=replace(COMPARISON_RULES, path=f"{path}.filters.{key}"))
                     )
     if isinstance(golden.get("summary"), dict):
         actual_summary = actual.get("summary")
@@ -244,9 +153,7 @@ def assert_screen_matches(actual, golden: dict, path: str) -> None:
                     errors.append(str(_anchor(f"{path}.summary.{key}")))
                     continue
                 _keep(
-                    lambda key=key, expected=expected: _assert_value(
-                        f"{path}.summary.{key}", actual_summary.get(key), expected
-                    )
+                    lambda key=key, expected=expected: assert_matches(actual_summary.get(key), expected, {}, rules=replace(COMPARISON_RULES, path=f"{path}.summary.{key}"))
                 )
     # Listed rows belong to rows_date. The default read stays on today, so
     # existence is checked separately after that start date is selected.
@@ -294,7 +201,7 @@ def _assert_activity_status(path: str, actual, golden: dict, include_rows: bool 
                 field_errors.append(str(_anchor(f"{group_path}.{field}")))
                 continue
             try:
-                _assert_value(f"{group_path}.{field}", got.get(field), group.get(field))
+                assert_matches(got.get(field), group.get(field), {}, rules=replace(COMPARISON_RULES, path=f"{group_path}.{field}"))
             except AssertionError as exc:
                 field_errors.append(str(exc))
         rows = group.get("activities")
@@ -306,7 +213,7 @@ def _assert_activity_status(path: str, actual, golden: dict, include_rows: bool 
             field_errors.append(str(_mismatch(f"{group_path}.activities", painted, [])))
         if rows and include_rows:
             try:
-                _assert_rows(f"{group_path}.activities", painted, rows, identity)
+                assert_matches(painted, rows, {}, rules=row_comparison_rules(identity, f"{group_path}.activities"))
             except AssertionError as exc:
                 field_errors.append(str(exc))
         group_errors.extend(field_errors)
@@ -340,7 +247,7 @@ def _assert_event_status(path: str, actual, golden: dict, include_rows: bool = T
                 group_errors.append(str(_anchor(f"{group_path}.{field}")))
                 continue
             try:
-                _assert_value(f"{group_path}.{field}", got.get(field), group.get(field))
+                assert_matches(got.get(field), group.get(field), {}, rules=replace(COMPARISON_RULES, path=f"{group_path}.{field}"))
             except AssertionError as exc:
                 group_errors.append(str(exc))
         rows = group.get("events")
@@ -351,7 +258,7 @@ def _assert_event_status(path: str, actual, golden: dict, include_rows: bool = T
             group_errors.append(str(_mismatch(f"{group_path}.events", painted, [])))
         if rows and include_rows:
             try:
-                _assert_rows(f"{group_path}.events", painted, rows, identity)
+                assert_matches(painted, rows, {}, rules=row_comparison_rules(identity, f"{group_path}.events"))
             except AssertionError as exc:
                 group_errors.append(str(exc))
     if group_errors:
@@ -359,11 +266,11 @@ def _assert_event_status(path: str, actual, golden: dict, include_rows: bool = T
 
 
 def _is_dynamic_date(raw) -> bool:
-    return _plain(raw).lower() in _DYNAMIC_DATES or raw is None
+    return normalize_text(raw, rules=TRIM_TEXT).lower() in _DYNAMIC_DATES or raw is None
 
 
 def parse_display_date(raw) -> datetime | None:
-    text = _plain(raw)
+    text = normalize_text(raw, rules=TRIM_TEXT)
     match = re.search(r"(\d{1,2})\.(\d{1,2})\.(\d{4})", text)
     if match:
         try:
@@ -386,12 +293,12 @@ def earlier_start_date(painted_date) -> datetime | None:
 
 
 def _as_int(raw) -> int | None:
-    match = re.search(r"-?\d+", _numeric_text(raw))
+    match = re.search(r"-?\d+", numeric_text(raw, rules=TRIM_TEXT))
     return int(match.group(0)) if match else None
 
 
 def _require_count(path: str, raw) -> int:
-    if raw is None or _plain(raw).lower() in {"", "nan", "undefined", "none"}:
+    if raw is None or normalize_text(raw, rules=TRIM_TEXT).lower() in {"", "nan", "undefined", "none"}:
         raise AssertionError(f"{path}: ui={raw!r} golden='non-negative integer'")
     value = _as_int(raw)
     if value is None or value < 0:
@@ -411,9 +318,9 @@ def visible_rows(actual: dict, status_key: str, rows_key: str) -> list[dict]:
 
 
 def _row_outside_area(rows: list[dict], area: str) -> bool:
-    wanted = _fold_quotes(area)
+    wanted = normalize_text(area, rules=TRIM_DOUBLE_QUOTED_TEXT)
     for row in rows:
-        painted = _fold_quotes(row.get("guidance_area"))
+        painted = normalize_text(row.get("guidance_area"), rules=TRIM_DOUBLE_QUOTED_TEXT)
         if painted and painted != wanted:
             return True
     return False
@@ -455,26 +362,26 @@ def assert_screen1_derived_rules(actual: dict, golden: dict, path: str) -> None:
         if isinstance(group, dict)
     }
     for row in _listed_rows(actual, "activities_status", "activities"):
-        area = _fold_quotes(row.get("guidance_area"))
-        if areas and area and not any(_fold_quotes(item) == area for item in areas):
+        area = normalize_text(row.get("guidance_area"), rules=TRIM_DOUBLE_QUOTED_TEXT)
+        if areas and area and not any(normalize_text(item, rules=TRIM_DOUBLE_QUOTED_TEXT) == area for item in areas):
             raise _mismatch(f"{path}.activities.guidance_area", area, areas)
         participants = _as_int(row.get("participants"))
         if participants is not None and isinstance(low, int) and participants < low:
             raise _mismatch(f"{path}.activities.participants", participants, low)
         if participants is not None and isinstance(high, int) and participants > high:
             raise _mismatch(f"{path}.activities.participants", participants, high)
-        policy = _fold_quotes(row.get("defense_policy"))
+        policy = normalize_text(row.get("defense_policy"), rules=TRIM_DOUBLE_QUOTED_TEXT)
         if policy and labels:
-            allowed = {_fold_quotes(label) for label in labels.values() if label}
+            allowed = {normalize_text(label, rules=TRIM_DOUBLE_QUOTED_TEXT) for label in labels.values() if label}
             if policy not in allowed and not any(policy in label or label in policy for label in allowed):
                 raise _mismatch(f"{path}.activities.defense_policy", policy, sorted(allowed))
 
 
 def _parse_stamp(raw) -> datetime | None:
-    text = _plain(raw).replace(",", " ")
+    text = normalize_text(raw, rules=TRIM_TEXT).replace(",", " ")
     for fmt in ("%d/%m/%y %H:%M", "%d/%m/%Y %H:%M", "%d/%m/%y, %H:%M"):
         try:
-            return datetime.strptime(_plain(raw), fmt)
+            return datetime.strptime(normalize_text(raw, rules=TRIM_TEXT), fmt)
         except ValueError:
             continue
     match = re.search(
@@ -511,8 +418,8 @@ def assert_screen2_derived_rules(actual: dict, golden: dict, path: str) -> None:
     low = filters.get("participants_min")
     high = filters.get("participants_max")
     for row in _listed_rows(actual, "events_status", "events"):
-        area = _fold_quotes(row.get("guidance_area"))
-        if areas and area and not any(_fold_quotes(item) == area for item in areas):
+        area = normalize_text(row.get("guidance_area"), rules=TRIM_DOUBLE_QUOTED_TEXT)
+        if areas and area and not any(normalize_text(item, rules=TRIM_DOUBLE_QUOTED_TEXT) == area for item in areas):
             raise _mismatch(f"{path}.events.guidance_area", area, areas)
         participants = _as_int(row.get("participants"))
         if participants is not None and isinstance(low, int) and participants < low:
@@ -532,19 +439,19 @@ def assert_screen2_derived_rules(actual: dict, golden: dict, path: str) -> None:
 def assert_notice_matches(actual, golden) -> None:
     if golden is None:
         return
-    if not _plain(actual):
+    if not normalize_text(actual, rules=TRIM_TEXT):
         raise _anchor("dashboard.notice")
-    if _fold_quotes(golden) not in _fold_quotes(actual) and _fold_quotes(actual) != _fold_quotes(golden):
+    if normalize_text(golden, rules=TRIM_DOUBLE_QUOTED_TEXT) not in normalize_text(actual, rules=TRIM_DOUBLE_QUOTED_TEXT) and normalize_text(actual, rules=TRIM_DOUBLE_QUOTED_TEXT) != normalize_text(golden, rules=TRIM_DOUBLE_QUOTED_TEXT):
         raise _mismatch("dashboard.notice", actual, golden)
 
 
 def assert_title_matches(actual, golden) -> None:
     if golden is None:
         return
-    if not _plain(actual):
+    if not normalize_text(actual, rules=TRIM_TEXT):
         raise _anchor("dashboard.title")
-    painted = _fold_quotes(actual)
-    expected = _fold_quotes(golden)
+    painted = normalize_text(actual, rules=TRIM_DOUBLE_QUOTED_TEXT)
+    expected = normalize_text(golden, rules=TRIM_DOUBLE_QUOTED_TEXT)
     if expected not in painted and painted != expected:
         raise _mismatch("dashboard.title", actual, golden)
 
@@ -554,22 +461,18 @@ def assert_map_legend_matches(actual, golden: dict) -> None:
         return
     if not isinstance(actual, dict):
         raise _anchor("dashboard.map_legend")
-    painted = _fold_quotes(actual.get("text") or actual)
+    painted = normalize_text(actual.get("text") or actual, rules=TRIM_DOUBLE_QUOTED_TEXT)
     for item in golden.get("mass_events") or []:
         if not isinstance(item, dict):
             continue
         label = item.get("label")
-        if label and _fold_quotes(label) not in painted:
+        if label and normalize_text(label, rules=TRIM_DOUBLE_QUOTED_TEXT) not in painted:
             raise _mismatch("dashboard.map_legend.mass_events.label", actual, label)
         marker = item.get("marker")
         if marker:
             if actual.get("mass_events_marker"):
-                _assert_value(
-                    "dashboard.map_legend.mass_events.marker",
-                    actual.get("mass_events_marker"),
-                    marker,
-                )
-            elif _fold_quotes(marker) not in painted:
+                assert_matches(actual.get("mass_events_marker"), marker, {}, rules=replace(COMPARISON_RULES, path="dashboard.map_legend.mass_events.marker"))
+            elif normalize_text(marker, rules=TRIM_DOUBLE_QUOTED_TEXT) not in painted:
                 raise _mismatch(
                     "dashboard.map_legend.mass_events.marker",
                     actual,
@@ -578,19 +481,15 @@ def assert_map_legend_matches(actual, golden: dict) -> None:
     nature = (golden.get("nature_center_reports") or {}).get("marker")
     if nature:
         if actual.get("nature_center_marker"):
-            _assert_value(
-                "dashboard.map_legend.nature_center_reports.marker",
-                actual.get("nature_center_marker"),
-                nature,
-            )
-        elif _fold_quotes(nature) not in painted:
+            assert_matches(actual.get("nature_center_marker"), nature, {}, rules=replace(COMPARISON_RULES, path="dashboard.map_legend.nature_center_reports.marker"))
+        elif normalize_text(nature, rules=TRIM_DOUBLE_QUOTED_TEXT) not in painted:
             raise _mismatch(
                 "dashboard.map_legend.nature_center_reports.marker",
                 actual,
                 nature,
             )
     for policy in golden.get("current_defense_policy") or []:
-        if _fold_quotes(policy) not in painted:
+        if normalize_text(policy, rules=TRIM_DOUBLE_QUOTED_TEXT) not in painted:
             raise _mismatch(
                 "dashboard.map_legend.current_defense_policy",
                 actual,
@@ -605,9 +504,9 @@ def assert_guidance_area_applied(actual: dict, golden: dict, path: str) -> None:
     painted = ((actual.get("filters") or {}).get("guidance_area")) or []
     if not isinstance(painted, list):
         painted = [painted]
-    shown = " ".join(_fold_quotes(item) for item in painted)
+    shown = " ".join(normalize_text(item, rules=TRIM_DOUBLE_QUOTED_TEXT) for item in painted)
     for item in areas:
-        if _fold_quotes(item) not in shown:
+        if normalize_text(item, rules=TRIM_DOUBLE_QUOTED_TEXT) not in shown:
             raise _mismatch(f"{path}.filters.guidance_area", painted, areas)
 
 
@@ -669,8 +568,8 @@ def assert_screen1_live_rules(actual: dict, golden: dict, path: str) -> None:
     low = (golden.get("filters") or {}).get("participants_min")
     high = (golden.get("filters") or {}).get("participants_max")
     for row in visible_rows(actual, "activities_status", "activities"):
-        area = _fold_quotes(row.get("guidance_area"))
-        if areas and area and not any(_fold_quotes(item) == area for item in areas):
+        area = normalize_text(row.get("guidance_area"), rules=TRIM_DOUBLE_QUOTED_TEXT)
+        if areas and area and not any(normalize_text(item, rules=TRIM_DOUBLE_QUOTED_TEXT) == area for item in areas):
             raise _mismatch(f"{path}.activities.guidance_area", area, areas)
         activity_date = parse_display_date(row.get("activity_date"))
         if start and activity_date and activity_date.date() < start.date():
@@ -706,8 +605,8 @@ def assert_screen2_live_rules(actual: dict, golden: dict, path: str) -> None:
     low = (golden.get("filters") or {}).get("participants_min")
     high = (golden.get("filters") or {}).get("participants_max")
     for row in visible_rows(actual, "events_status", "events"):
-        area = _fold_quotes(row.get("guidance_area"))
-        if areas and area and not any(_fold_quotes(item) == area for item in areas):
+        area = normalize_text(row.get("guidance_area"), rules=TRIM_DOUBLE_QUOTED_TEXT)
+        if areas and area and not any(normalize_text(item, rules=TRIM_DOUBLE_QUOTED_TEXT) == area for item in areas):
             raise _mismatch(f"{path}.events.guidance_area", area, areas)
         participants = _as_int(row.get("participants"))
         if participants is not None and isinstance(low, int) and participants < low:
@@ -760,11 +659,11 @@ def assert_listed_rows_exist(actual: dict, golden: dict, path: str, screen: str)
         return
     painted_rows = visible_rows(actual, status_key, rows_key)
     try:
-        _assert_rows(f"{path}.{rows_key}", painted_rows, listed, identity)
+        assert_matches(painted_rows, listed, {}, rules=row_comparison_rules(identity, f"{path}.{rows_key}"))
     except AssertionError as exc:
         dates = sorted(
             {
-                _plain(row.get("activity_date") or row.get("start_time"))
+                normalize_text(row.get("activity_date") or row.get("start_time"), rules=TRIM_TEXT)
                 for row in painted_rows
             }
         )

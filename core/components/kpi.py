@@ -18,9 +18,8 @@ from playwright.sync_api import Error as PlaywrightError
 
 from config.settings import settings
 from core.components.visual import classify_presence, count_data_marks, scope_host
+from core.text import strip_bidi
 
-# Invisible bidi marks Power BI injects around Hebrew/RTL values.
-_BIDI_MARKS = ("\u200f", "\u200e", "\u202a", "\u202b", "\u202c")
 # Whitespace to strip, including the non-breaking space used as a thousands sep.
 _WHITESPACE = re.compile(r"[\s\u00a0]+")
 # A numeric run embedded in a longer label (e.g. a group's aria-label that also
@@ -60,14 +59,6 @@ class GaugeScale(TypedDict):
     maximum: int | float | None
 
 
-def _strip_bidi(raw: str) -> str:
-    """Remove the invisible RTL/LTR marks Power BI injects around values."""
-    text = raw or ""
-    for mark in _BIDI_MARKS:
-        text = text.replace(mark, "")
-    return text
-
-
 def normalize_kpi_text(raw: str) -> str:
     """Return a clean, comparable value string from raw KPI card text.
 
@@ -75,7 +66,7 @@ def normalize_kpi_text(raw: str) -> str:
     whitespace (including the non-breaking space). Leaves digits, signs, and a
     decimal point intact so the result can be parsed as a number.
     """
-    text = _strip_bidi(raw)
+    text = strip_bidi(raw or "")
     text = text.replace(",", "")
     text = _WHITESPACE.sub("", text)
     return text.strip()
@@ -91,7 +82,7 @@ def extract_kpi_value_text(raw: str) -> str:
     Falls back to the stripped text when no number is present so the caller can
     surface a meaningful parse error.
     """
-    cleaned = _strip_bidi(raw).strip()
+    cleaned = strip_bidi(raw or "").strip()
     if _GAUGE_BOUND_PAIR.search(cleaned):
         cleaned = _GAUGE_BOUND_PAIR.sub("", cleaned).strip()
     else:
@@ -156,7 +147,7 @@ def extract_gauge_scale(raw: str) -> GaugeScale:
     then a single figure. A denominator is ``maximum``. Absent limits are
     None. This does not change ``extract_kpi_value_text``.
     """
-    cleaned = _strip_bidi(raw).strip()
+    cleaned = strip_bidi(raw or "").strip()
     bounds = list(_GAUGE_BOUND_CAPTURE.finditer(cleaned))
     if bounds:
         minimum: int | float | None = None

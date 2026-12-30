@@ -20,18 +20,16 @@ from core.errors import LoadTimeoutError, ReadError, redact_read_error
 from core.components.input import InputOptions, fill_input, find_input
 from core.components.visual import VISUAL_OR_GROUP_ANCESTOR, VisualContainerOptions, find_visual_container
 from core.components.kpi import KPIReadOptions
+from core.text import TextRules, normalize_text
 
 _SVG_MARKS = "svg rect, svg path, svg circle"
 _INTEGER_TEXT = re.compile(r"^(?:\d{1,3}(?:[,\u00a0\u202f ]\d{3})+|\d+)$")
 _FRACTIONAL_NUMBER = re.compile(r"\d+\.\d+")
 
 
-def _plain_cell(raw: str) -> str:
-    """Cell text with a doubled Power BI label collapsed to one copy."""
-    text = (raw or "").strip()
-    if len(text) >= 2 and len(text) % 2 == 0 and text[: len(text) // 2] == text[len(text) // 2 :]:
-        return text[: len(text) // 2]
-    return text
+CELL_TEXT = TextRules(
+    bidi=(), quotes=(), collapse_whitespace=False, input="falsy", dedupe_min_length=2
+)
 
 
 def _split_doubled(text: str) -> list[str]:
@@ -67,7 +65,7 @@ def _value_tokens(text: str) -> list[int]:
 
 def _whole_number(raw: str) -> int | None:
     """Integer from one cell. Thousands separators and spaces are removed."""
-    text = _plain_cell(raw)
+    text = normalize_text(raw, rules=CELL_TEXT)
     if not text or _FRACTIONAL_NUMBER.search(text):
         return None
     if not _INTEGER_TEXT.fullmatch(text):
@@ -276,7 +274,7 @@ class StatusPicturePage(AlertsAnalysisPage):
         )
         lines: list[str] = []
         for item in raw_lines or []:
-            raw = _plain_cell(str(item))
+            raw = normalize_text(str(item), rules=CELL_TEXT)
             if not raw or self._OTHER_RANKING_PHRASE in raw:
                 continue
             if lines and lines[-1] == raw:
@@ -510,7 +508,7 @@ class StatusPicturePage(AlertsAnalysisPage):
             return {}
         names: list[str] = []
         for line in raw_text.splitlines():
-            text = _plain_cell(line.strip())
+            text = normalize_text(line.strip(), rules=CELL_TEXT)
             if not text or text in ignored or self._OTHER_RANKING_PHRASE in text:
                 continue
             if _whole_number(text) is not None:
@@ -650,7 +648,7 @@ class StatusPicturePage(AlertsAnalysisPage):
         for index in range(count):
             node = options.nth(index)
             text = self.retry_with_backoff(
-                lambda _retry_step: (_plain_cell(node.text_content(timeout=500) or "")),
+                lambda _retry_step: (normalize_text(node.text_content(timeout=500) or "", rules=CELL_TEXT)),
                 description=f"StatusPicturePage._pair_options: read for container={redact_read_error(container)}",
                 retry_on=(PlaywrightError,),
             )

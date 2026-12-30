@@ -1,6 +1,6 @@
 () => {
                       const plain = (value) => (value || '')
-                        .replace(/[\u200e\u200f\u202a-\u202e]/g, '')
+                        .replace(/[{{bidi:embedding}}]/g, '')
                         .replace(/\s+/g, '')
                         .trim();
                       const canon = (value) => {

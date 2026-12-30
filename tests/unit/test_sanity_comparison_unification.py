@@ -55,8 +55,57 @@ def _replay(case):
     if case["function"] == "assert_chart_matches":
         dashboard = SimpleNamespace(read_chart_segments=lambda _: args[1])
         return module.assert_chart_matches(dashboard, args[0], args[2])
-    # Unmigrated dashboards retain their original local helpers.
-    return getattr(module, case["function"])(*args, **kwargs)
+    if case["group"] in ("rescue", "shared") or function in ("assert_dashboard_matches", "assert_summary"):
+        return getattr(module, function)(*args, **kwargs)
+    return _replay_migrated(module, case["group"], function, args)
+
+
+def _replay_migrated(module, group, function, args):
+    from dataclasses import replace
+
+    from core import text
+    from tests.helpers.sanity_yaml import compare
+
+    def matches(actual, expected, rules):
+        return compare.assert_matches(actual, expected, {}, rules=rules)
+
+    if function == "_plain":
+        return text.normalize_text(*args, rules=text.TRIM_TEXT)
+    if function == "_fold_quotes":
+        return text.normalize_text(*args, rules=module.COMPARISON_RULES.text)
+    if function == "_assert_tree":
+        path, actual, expected = args
+        return matches(actual, expected, replace(module.COMPARISON_RULES, path=path))
+    if function == "_numeric_text":
+        return text.numeric_text(*args, rules=text.TRIM_TEXT)
+    if function == "_ident_norm":
+        return compare.identity_value(*args, module.COMPARISON_RULES.rows)
+    if function == "_assert_nested":
+        actual, expected, *path = args
+        rules = module.COMPARISON_RULES
+        return matches(actual, expected, replace(rules, path=path[0]) if path else rules)
+    if function == "_assert_golden_rows":
+        actual, expected, fields, label = args
+        return matches(actual, expected, module.row_comparison_rules(tuple(fields), label))
+    if function == "_fold_compare":
+        return text.normalize_text(*args, rules=text.WHITESPACE_TEXT)
+    if function == "assert_rows":
+        path, actual, expected, key = args
+        return matches(actual, expected, module.row_comparison_rules(key, path))
+    if function == "_assert_feedback_rows":
+        path, actual, expected = args
+        return matches(actual, expected, replace(module.FEEDBACK_RULES, path=path))
+    if function == "normalize_label":
+        return text.normalize_text(*args, rules=module.LABEL_TEXT)
+    if function in ("_assert_golden_keys", "_assert_golden_entries"):
+        return matches(*args, module.COMPARISON_RULES)
+    if function == "to_page_date":
+        return text.to_page_date(*args)
+    if function == "_normalize_hierarchy_key":
+        return text.normalize_text(*args, rules=module.HIERARCHY_KEY_TEXT)
+    if function == "_normalize_date_key":
+        return text.normalize_date_key(*args)
+    raise RuntimeError(f"No migrated mapping for {group}: {function}")
 
 
 def _outcome(case):
@@ -397,3 +446,155 @@ def test_hosen_page_preserves_quote_folding():
         assert 'א"ב' in variants(label)
     assert "א'ב" in variants("א׳ב")
     assert not hasattr(page, "_BIDI")
+
+
+def _class_chars(pattern):
+    import re
+
+    found = set()
+    for start, end in re.findall(r"\\u([0-9a-f]{4})(?:-\\u([0-9a-f]{4}))?", pattern):
+        found.update(range(int(start, 16), int(end or start, 16) + 1))
+    return found
+
+
+@pytest.mark.parametrize(
+    "name, original",
+    [
+        ("standard", r"\u200e\u200f\u202a-\u202c"),
+        ("embedding", r"\u200e\u200f\u202a-\u202e"),
+        ("extended", r"\u200e\u200f\u202a-\u202e\u2066-\u2069"),
+        ("format", r"\u200b\u200c\u200d\u2060\ufeff\u00ad"),
+        ("extended_format", r"\u200e\u200f\u202a-\u202e\u2066-\u2069\u200b\u200c\u200d\u2060\ufeff\u00ad"),
+        ("extended_zero_width", r"\u200e\u200f\u202a-\u202e\u2066-\u2069\u200b\u200c\u200d\ufeff"),
+    ],
+)
+def test_generated_bidi_patterns_match_original_scripts(name, original):
+    """Objective: Generated browser character classes cover the original characters.
+
+    Preconditions / Active Filters: The original character class from the browser scripts.
+    Test Steps: Render a placeholder and expand both character classes.
+    Expected Result: Both classes contain the same characters and unknown placeholders fail.
+    """
+    from core.text import render_bidi_patterns
+
+    rendered = render_bidi_patterns("/[{{bidi:" + name + "}}]/g")
+    assert rendered.startswith("/[\\u") and _class_chars(rendered) == _class_chars(original)
+    with pytest.raises(ValueError, match="unknown bidi placeholder"):
+        render_bidi_patterns("[{{bidi:missing}}]")
+
+
+def test_browser_scripts_have_no_unresolved_bidi_placeholders():
+    """Objective: Every browser script receives its generated character classes.
+
+    Preconditions / Active Filters: Authorities script assets and inline page scripts.
+    Test Steps: Load each script through its owning module.
+    Expected Result: No placeholder remains in a loaded script.
+    """
+    root = Path(__file__).resolve().parents[2] / "pages" / "authorities_status" / "js"
+    common = importlib.import_module("pages.authorities_status.common")
+    scripts = [common.load_script(path.relative_to(root).as_posix()) for path in root.rglob("*.js")]
+    for name in ("marsal", "public_inquiries", "rescue_capabilities"):
+        module = importlib.import_module(f"pages.{name}.page")
+        scripts += [value for key, value in vars(module).items() if key.endswith("_JS") and isinstance(value, str)]
+    assert any("\\u200e" in script for script in scripts)
+    assert not any("{{bidi:" in script for script in scripts)
+
+
+def test_reader_text_rules_preserve_reader_behavior():
+    """Objective: Shared reader normalization keeps each reader's original output.
+
+    Preconditions / Active Filters: Labels contain BiDi marks, doubled text, and quotes.
+    Test Steps: Normalize the labels with the rules used by each reader.
+    Expected Result: Each output matches the behavior of the replaced local helper.
+    """
+    from core.text import dedupe_doubled, normalize_text
+
+    def rules(module, name):
+        return getattr(importlib.import_module(module), name)
+
+    assert dedupe_doubled("aa") == "aa" and dedupe_doubled("abab") == "ab"
+    assert normalize_text(0, rules=rules("core.components.visual_table", "CELL_TEXT")) == ""
+    assert normalize_text(" aa ", rules=rules("pages.alerts_analysis.population_page", "CELL_TEXT")) == "a"
+    assert normalize_text("\u200fa\u00a0b a b", rules=rules("pages.credit_consumption.page", "CELL_TEXT")) == "a b a b"
+    assert normalize_text("a״b", rules=rules("pages.credit_consumption.page", "LABEL_TEXT")) == 'a"b'
+    assert normalize_text(" abab\u200f", rules=rules("pages.public_inquiries.page", "CELL_TEXT")) == "ab"
+    with pytest.raises(TypeError):
+        normalize_text(5, rules=rules("pages.public_inquiries.page", "SPACE_TEXT"))
+    assert normalize_text('" a\'\'b "', rules=rules("pages.rescue_capabilities.page", "_UNQUOTED_TEXT")) == " ab "
+
+
+def test_fallback_row_matching_collects_every_mismatch():
+    """Objective: Repeated identities use fallback keys and report all mismatches together.
+
+    Preconditions / Active Filters: Two feedback rows share one request id.
+    Test Steps: Compare matching rows, then rows with two changed fields.
+    Expected Result: Rows match by fallback keys, comments match by prefix, and both mismatches are reported.
+    """
+    from tests.helpers.sanity_yaml.compare import assert_matches
+
+    rules = importlib.import_module("tests.sanity.public_inquiries.test_data_validation").FEEDBACK_RULES
+    expected = [
+        {"request_id": "1", "phone_number": "050", "survey_sent_time": "9", "comments": "good", "score": 1},
+        {"request_id": "1", "phone_number": "051", "survey_sent_time": "9", "comments": "fine", "score": 2},
+    ]
+    actual = [dict(row, comments=row["comments"] + " service") for row in reversed(expected)]
+    assert_matches(actual, expected, {}, rules=rules)
+    for row in actual:
+        row["score"] = 9
+    with pytest.raises(AssertionError) as failure:
+        assert_matches(actual, expected, {}, rules=rules)
+    assert len(str(failure.value).splitlines()) == 2
+
+
+def test_normalized_mapping_keys_and_truncation():
+    """Objective: Date keys, hierarchy keys, and truncated values keep their original matching.
+
+    Preconditions / Active Filters: Comparison rules from the alerts and mass events suites.
+    Test Steps: Compare keys in different formats and a golden value ending in an ellipsis.
+    Expected Result: Equivalent keys match and a truncated match records one finding.
+    """
+    from dataclasses import replace
+
+    from tests.helpers.sanity_yaml.compare import assert_matches
+
+    alerts = importlib.import_module("tests.sanity.alerts_analysis.test_data_validation")
+    assert_matches({"02/01/2026": 3}, {"2026-01-02": 3}, {}, rules=alerts.DATE_RULES)
+    assert_matches({"ג'ת": 3}, {"גת": 3}, {}, rules=alerts.HIERARCHY_RULES)
+    assert_matches({7: 3}, {"7": 3}, {}, rules=alerts.COMPARISON_RULES)
+
+    events = importlib.import_module("tests.sanity.mass_events.yaml_screen")
+    before = len(events.FINDINGS)
+    try:
+        assert_matches("abcdef", "abc...", {}, rules=replace(events.COMPARISON_RULES, path="p"))
+        assert [item["path"] for item in events.FINDINGS[before:]] == ["p"]
+    finally:
+        del events.FINDINGS[before:]
+    rows = events.row_comparison_rules(("name", "participants"), "rows")
+    assert_matches([{"name": "abc", "participants": "1,200 people"}], [{"name": "abc", "participants": 1200}], {}, rules=rows)
+    with pytest.raises(AssertionError, match=r"rows\[0\]"):
+        assert_matches([{"name": "x"}], [{"name": "abc", "participants": 1}], {}, rules=rows)
+
+
+def test_no_duplicate_yaml_loaders_or_bidi_definitions():
+    """Objective: YAML loading and BiDi definitions each live in one module.
+
+    Preconditions / Active Filters: Source under core, pages, and tests outside the unit tests.
+    Test Steps: Search for direct YAML loading and escaped BiDi characters.
+    Expected Result: Only the shared loader and the shared text module define them.
+    """
+    import re
+
+    root = Path(__file__).resolve().parents[2]
+    bidi = re.compile(r"\\u(200[ef]|202[a-e])", re.IGNORECASE)
+    found = []
+    for folder in ("core", "pages", "tests"):
+        for path in (root / folder).rglob("*"):
+            relative = path.relative_to(root).as_posix()
+            if path.suffix not in (".py", ".js") or relative.startswith("tests/unit/"):
+                continue
+            source = path.read_text(encoding="utf-8")
+            if "yaml.safe_load" in source and relative != "tests/helpers/sanity_yaml/loader.py":
+                found.append(relative)
+            if bidi.search(source) and relative != "core/text.py":
+                found.append(relative)
+    assert not found

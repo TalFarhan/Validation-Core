@@ -153,6 +153,7 @@ conftest.py                 # רישום תוספי pytest
 config/settings.py          # הגדרות מ-.env
 core/portal/                # Layer 0 — ReportShell (SSO, קטלוג, iframe, timeouts, last-refresh)
 core/components/            # Layer 2 — קוראי ויזואל גנריים (slicer, KPI, gauge, chart)
+core/text.py                # נרמול טקסט משותף (תווי BiDi, מירכאות, רווחים, מספרים)
 db/connection.py            # מפעל חיבור גנרי
 db/clients/<id>.py          # SQL לקריאה בלבד, קובץ לכל דוח
 pages/<id>/page.py          # העמוד הראשי של כל דוח
@@ -164,6 +165,7 @@ tests/ui/<id>/              # ממשק, smoke ועדכניות
 tests/sanity/<id>/          # השוואה לרשומת זהב YAML
 tests/e2e/<id>/             # השוואה למסד נתונים
 tests/helpers/              # קוד עזר משותף
+tests/helpers/sanity_yaml/  # טעינת YAML ומנוע השוואה משותף לרשומות זהב
 tests/plugins/              # דפדפן, אבחון כשלים ודוחות
 scripts/                    # סקריפטי תחזוקה ובדיקות אבחון
 reports/                    # CSV ו־manifest לריצה
@@ -186,6 +188,8 @@ docs/COVERAGE_CATALOG.md    # קטלוג KPI ↔ DB ↔ טסטים
 
 `ReportShell` ו-`Slicer` חייבים להישאר גנריים: אסור שידלוף אליהם לוגיקה של דשבורד ספציפי.
 אחרי שינוי ב-Layer 0 או Layer 2, `pytest` על `tests/ui/fleet/` חייב לעבור ב-100%.
+
+נרמול טקסט מרוכז ב־`core/text.py`. כל קובצי ה־YAML נטענים דרך `tests/helpers/sanity_yaml/loader.py`, וכל השוואה לרשומת זהב עוברת דרך `assert_matches` ב־`tests/helpers/sanity_yaml/compare.py`. כל דשבורד מגדיר את כללי ההשוואה שלו באמצעות `ComparisonRules`.
 
 עקרונות נוספים:
 

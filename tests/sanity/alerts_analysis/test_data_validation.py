@@ -1,13 +1,15 @@
 """Population screen checks against the golden record."""
 
-from datetime import datetime
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
-import yaml
 
 from reports.test_run_report import validation_step
 from tests.ui.alerts_analysis.conftest import population_dashboard
+from tests.helpers.sanity_yaml.loader import load_yaml
+from tests.helpers.sanity_yaml.compare import ComparisonRules, assert_matches
+from core.text import TextRules, normalize_date_key, normalize_text, to_page_date
 
 _GOLDEN_RECORD = (
     Path(__file__).resolve().parents[3]
@@ -19,14 +21,7 @@ _GOLDEN_RECORD = (
 
 def load_sanity_data() -> dict:
     """Load the alerts golden record from the repository data directory."""
-    with _GOLDEN_RECORD.open(encoding="utf-8") as handle:
-        return yaml.safe_load(handle)
-
-
-def to_page_date(iso_date: str) -> str:
-    """Turn a golden YYYY-MM-DD date into the page's DD/MM/YYYY format."""
-    parsed = datetime.strptime(iso_date, "%Y-%m-%d")
-    return parsed.strftime("%d/%m/%Y")
+    return load_yaml(_GOLDEN_RECORD)
 
 
 def read_population_cards(page) -> dict[str, int | float]:
@@ -54,8 +49,18 @@ def test_global_metrics_match_db(population_dashboard):
         population_dashboard.clear_filters()
         cards = read_population_cards(population_dashboard)
     with validation_step("Compare total and unprotected cards to the golden record"):
-        assert cards["total"] == metrics["total_population_all_time"]["expected_value"]
-        assert cards["unprotected"] == metrics["unprotected_population"]["expected_value"]
+        assert_matches(
+            cards["total"],
+            metrics["total_population_all_time"]["expected_value"],
+            {},
+            rules=replace(EXACT_RULES, path="total_population_all_time"),
+        )
+        assert_matches(
+            cards["unprotected"],
+            metrics["unprotected_population"]["expected_value"],
+            {},
+            rules=replace(EXACT_RULES, path="unprotected_population"),
+        )
 
 
 @pytest.mark.sanity
@@ -80,9 +85,11 @@ def test_filtered_population_matches_db(population_dashboard):
         population_dashboard.set_date_range(start, end)
     with validation_step("Read the warned card and compare to the golden record"):
         cards = read_population_cards(population_dashboard)
-        assert (
-            cards["warned"]
-            == screen["metrics"]["alerted_population_selected_range"]["expected_value"]
+        assert_matches(
+            cards["warned"],
+            screen["metrics"]["alerted_population_selected_range"]["expected_value"],
+            {},
+            rules=replace(EXACT_RULES, path="alerted_population_selected_range"),
         )
 
 
@@ -102,38 +109,23 @@ def _apply_golden_range(page) -> dict:
     return screen
 
 
-def _normalize_hierarchy_key(label: str) -> str:
-    """Drop ASCII quotes so the same place matches with a different geresh."""
-    return label.replace('"', "").replace("'", "")
-
-
-def _normalize_date_key(label: str) -> str:
-    """Return YYYY-MM-DD when the label is a calendar date."""
-    text = label.strip()
-    for pattern in ("%d/%m/%Y", "%Y-%m-%d", "%d.%m.%Y"):
-        try:
-            return datetime.strptime(text, pattern).strftime("%Y-%m-%d")
-        except ValueError:
-            continue
-    return text
-
-
-def _assert_golden_keys(actual: dict, expected: dict, normalize=None) -> None:
-    """Every golden key is present and equal. Extra UI keys are ignored."""
-    def _fold(key: object) -> str:
-        name = normalize(str(key)) if normalize is not None else str(key)
-        # ASCII " and ' are the same character in keys.
-        return name.replace('"', "'")
-
-    normalized: dict = {}
-    for key, value in actual.items():
-        normalized[_fold(key)] = value
-    for key, expected_value in expected.items():
-        name = _fold(key)
-        assert name in normalized, f"missing {key!r} in {sorted(normalized)}"
-        assert normalized[name] == expected_value, (
-            f"{key!r}: ui={normalized[name]!r} golden={expected_value!r}"
-        )
+# ASCII " and ' are the same character in keys.
+KEY_TEXT = TextRules(bidi=(), quotes=("double_as_single",), collapse_whitespace=False, trim=False, input="strict")
+# Dropping ASCII quotes lets the same place match with a different geresh.
+HIERARCHY_KEY_TEXT = replace(KEY_TEXT, quotes=("drop_ascii",))
+EXACT_RULES = ComparisonRules(value_mode="exact", root="scalar")
+COMPARISON_RULES = ComparisonRules(
+    value_mode="exact",
+    root="mapping",
+    empty_mode="allow",
+    mapping_access="direct",
+    key_text=KEY_TEXT,
+)
+HIERARCHY_RULES = replace(COMPARISON_RULES, key_text=HIERARCHY_KEY_TEXT)
+DATE_RULES = replace(
+    COMPARISON_RULES,
+    key_text=lambda key: normalize_text(normalize_date_key(key), rules=KEY_TEXT),
+)
 
 
 @pytest.mark.sanity
@@ -161,7 +153,7 @@ def test_alerted_population_by_settlement_matches_db(population_dashboard):
                 "Settlement population visual returned no values (chart empty or not rendered)"
             )
         expected = screen["metrics"]["alerted_population_by_settlement"]["values"]
-        _assert_golden_keys(actual, expected)
+        assert_matches(actual, expected, {}, rules=COMPARISON_RULES)
 
 
 @pytest.mark.sanity
@@ -190,7 +182,7 @@ def test_hierarchy_mahoz_sum_matches_db(population_dashboard):
                 "District chart 'התרעות לפי מחוז' returned no rows (chart empty or not rendered)"
             )
         expected = screen["metrics"]["alerts_by_hierarchy"]["mahoz"]["sum"]
-        _assert_golden_keys(actual, expected)
+        assert_matches(actual, expected, {}, rules=COMPARISON_RULES)
 
 
 @pytest.mark.sanity
@@ -219,7 +211,7 @@ def test_hierarchy_mahoz_daily_avg_matches_db(population_dashboard):
                 "District chart 'התרעות לפי מחוז' returned no rows (chart empty or not rendered)"
             )
         expected = screen["metrics"]["alerts_by_hierarchy"]["mahoz"]["daily_avg"]
-        _assert_golden_keys(actual, expected)
+        assert_matches(actual, expected, {}, rules=COMPARISON_RULES)
 
 
 @pytest.mark.sanity
@@ -247,7 +239,7 @@ def test_alerts_by_date_matches_db(population_dashboard):
                 "Alerts-by-date table returned no rows (table empty or not rendered)"
             )
         expected = screen["metrics"]["alerts_by_date"]["values"]
-        _assert_golden_keys(actual, expected, normalize=_normalize_date_key)
+        assert_matches(actual, expected, {}, rules=DATE_RULES)
 
 
 @pytest.mark.sanity
@@ -273,7 +265,7 @@ def test_alerts_by_hour_sum_matches_db(population_dashboard):
                 "Hour chart returned no sum buckets (chart empty or not rendered)"
             )
         expected = screen["metrics"]["alerts_by_hour"]["sum"]
-        _assert_golden_keys(actual, expected)
+        assert_matches(actual, expected, {}, rules=COMPARISON_RULES)
 
 
 @pytest.mark.sanity
@@ -301,7 +293,7 @@ def test_alerts_by_hour_daily_avg_matches_db(population_dashboard):
                 "Hour chart returned no daily-average buckets (chart empty or not rendered)"
             )
         expected = screen["metrics"]["alerts_by_hour"]["daily_avg"]
-        _assert_golden_keys(actual, expected)
+        assert_matches(actual, expected, {}, rules=COMPARISON_RULES)
 
 
 def _assert_hierarchy_sum(page, level: str, expected: dict) -> None:
@@ -316,7 +308,7 @@ def _assert_hierarchy_sum(page, level: str, expected: dict) -> None:
         raise AssertionError(
             f"District chart returned no rows for level {level!r} (chart empty or not rendered)"
         )
-    _assert_golden_keys(actual, expected, normalize=_normalize_hierarchy_key)
+    assert_matches(actual, expected, {}, rules=HIERARCHY_RULES)
 
 
 def _assert_hierarchy_daily_avg(page, level: str, expected: dict) -> None:
@@ -333,7 +325,7 @@ def _assert_hierarchy_daily_avg(page, level: str, expected: dict) -> None:
         raise AssertionError(
             f"District chart returned no rows for level {level!r} (chart empty or not rendered)"
         )
-    _assert_golden_keys(actual, expected, normalize=_normalize_hierarchy_key)
+    assert_matches(actual, expected, {}, rules=HIERARCHY_RULES)
 
 
 @pytest.mark.sanity

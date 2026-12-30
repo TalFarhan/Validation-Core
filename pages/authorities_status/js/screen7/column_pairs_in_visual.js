@@ -1,7 +1,7 @@
 (el) => {
                   const plain = (value) => (value || '')
-                    .replace(/[\u200e\u200f\u202a-\u202e\u2066-\u2069]/g, '')
-                    .replace(/[\u200b\u200c\u200d\u2060\ufeff\u00ad]/g, '')
+                    .replace(/[{{bidi:extended}}]/g, '')
+                    .replace(/[{{bidi:format}}]/g, '')
                     .replace(/\s+/g, ' ')
                     .trim();
                   const box = el.getBoundingClientRect();

@@ -264,6 +264,9 @@ Dashboard pages use these public actions and supply their own titles, labels, an
 | `tests/plugins/` | דפדפן, סשן, התחברות, אבחון כשלים, דוח ריצה |
 | `tests/helpers/dashboard_fixture.py` | `bind_dashboard` — פותח את מחלקת העמוד על הטאב המשותף |
 | `tests/helpers/db_parity_engine.py` | המנוע הגנרי של חוזה ה-YAML |
+| `core/text.py` | מודול נרמול הטקסט המשותף: הסרת תווי BiDi, קיפול מירכאות, רווחים, מספרים ותאריכים. סקריפטי דפדפן מקבלים את תווי ה־BiDi דרך `render_bidi_patterns` |
+| `tests/helpers/sanity_yaml/loader.py` | `load_yaml` ו־`load_dashboard` — טעינת כל קובצי ה־YAML |
+| `tests/helpers/sanity_yaml/compare.py` | `assert_matches` — מנוע ההשוואה המשותף לרשומות זהב. כל דשבורד מעביר `ComparisonRules` ו־`RowRules` משלו |
 | `tests/ui/<דוח>/` | עשן, פילטרים, אינווריאנטים |
 | `tests/sanity/<דוח>/` | רשומת זהב |
 | `tests/e2e/<דוח>/` | רגרסיה מול המחסן |

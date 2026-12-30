@@ -26,8 +26,8 @@ from core.components.visual import (
 from playwright.sync_api import Error as PlaywrightError
 from core.errors import redact_read_error
 from core.components.visual import VISUAL_GROUP_ANCESTOR, VISUAL_HOST_ANCESTORS, VisualContainerOptions, find_visual_container
+from core.text import dedupe_doubled, strip_bidi
 
-_BIDI_MARKS = ("\u200f", "\u200e", "\u202a", "\u202b", "\u202c")
 _COMPACT_NUMBER = re.compile(r"-?\d[\d.,\u00a0\u202f]*\d|-?\d")
 _PURE_NUMBER = re.compile(r"-?\d[\d.,\u00a0\u202f ]*%?")
 _PERCENT_LABEL = re.compile(r"-?\d[\d.,\s]*\(\s*\d+([.,]\d+)?\s*%\s*\)")
@@ -37,14 +37,6 @@ _TICKS = (
     "svg text, .axis text, [class*='tick'] text, "
     "[class*='category'] text, [class*='dataLabel'] text"
 )
-
-
-def _strip_bidi(raw: str) -> str:
-    """Remove the invisible RTL/LTR marks Power BI injects around text."""
-    text = raw or ""
-    for mark in _BIDI_MARKS:
-        text = text.replace(mark, "")
-    return text
 
 
 def _parse_token(token: str | None) -> int | float | None:
@@ -61,15 +53,6 @@ def _parse_token(token: str | None) -> int | float | None:
     if number.is_integer():
         return int(number)
     return number
-
-
-def _dedupe_doubled(text: str) -> str:
-    """Collapse a label Power BI painted twice in one text node."""
-    if len(text) >= 4 and len(text) % 2 == 0:
-        half = len(text) // 2
-        if text[:half] == text[half:]:
-            return text[:half]
-    return text
 
 
 def _is_pure_number(text: str) -> bool:
@@ -156,7 +139,7 @@ def parse_mark_label(raw: str) -> tuple[str, str | None, int | float] | None:
     Two remaining parts are category then series. Returns None when no number
     is present.
     """
-    cleaned = _strip_bidi(raw).strip()
+    cleaned = strip_bidi(raw or "").strip()
     if not cleaned:
         return None
     compact = [token.strip() for token in _COMPACT_NUMBER.findall(cleaned)]
@@ -281,7 +264,7 @@ class Chart:
                 description=f"Chart._texts: read for root={redact_read_error(root)}, selector={redact_read_error(selector)}",
                 retry_on=(PlaywrightError,),
             )
-            cleaned = _dedupe_doubled(_strip_bidi(text).strip())
+            cleaned = dedupe_doubled(strip_bidi(text or "").strip())
             if cleaned:
                 found.append(cleaned)
         return found

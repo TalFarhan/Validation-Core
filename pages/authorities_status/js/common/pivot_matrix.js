@@ -1,6 +1,6 @@
 (el) => {
                   const plain = (value) => (value || '')
-                    .replace(/[\u200e\u200f\u202a-\u202c]/g, '')
+                    .replace(/[{{bidi:standard}}]/g, '')
                     .trim();
                   const firstLine = (value) => plain(value).split('\n')[0];
                   let cells = [...el.querySelectorAll("[class*='pivotTableCell']")];

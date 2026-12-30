@@ -20,6 +20,7 @@ from reports.test_run_report import get_current_report
 from playwright.sync_api import Error as PlaywrightError
 from core.errors import redact_read_error
 from core.components.input import InputOptions, fill_input
+from core.text import RLM
 
 SlicerKind = Literal["dropdown", "checkbox", "search"]
 SlicerHost = Literal["report", "visual_sandbox"]
@@ -154,7 +155,7 @@ class Slicer:
         self, dropdown: Locator, option_name: str
     ) -> bool:
         def _read_attempt_E795(_retry_step):
-            text = (dropdown.inner_text() or "").replace("\u200f", "")
+            text = (dropdown.inner_text() or "").replace(RLM, "")
             return ("return", (option_name in text))
         _read_signal_E795 = self.retry_owner().retry_with_backoff(_read_attempt_E795, description=f"Slicer._dropdown_shows_selection: read for option_name={redact_read_error(option_name)}", retry_on=(PlaywrightError,))
         if _read_signal_E795 is not None:

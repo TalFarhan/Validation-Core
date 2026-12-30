@@ -14,6 +14,7 @@ from pages.fleet.page import MainDashboardPage
 from reports.test_run_report import get_current_report
 from playwright.sync_api import Error as PlaywrightError
 from core.errors import ReadError, redact_read_error, handle_cleanup_error
+from core.text import RLM
 
 KPI_TYPES: tuple[KpiType, ...] = ("total", "in_use", "withdrawn", "allocated")
 DISTRICT_KEYS: tuple[str, ...] = ("dan", "south", "north")
@@ -227,7 +228,7 @@ def assert_chart_tooltip_segment_matches_db(
 
     value_ok = (
         entries.get(segment_label) == expected
-        or str(expected) in tooltip_text.replace(",", "").replace("\u200f", "")
+        or str(expected) in tooltip_text.replace(",", "").replace(RLM, "")
     )
     passed = value_ok
 
@@ -438,11 +439,11 @@ def assert_withdrawal_tooltips_match_db_via_scan(
             raise ReadError(f"page.assert_withdrawal_tooltips_match_db_via_scan: read for dashboard={redact_read_error(dashboard)}, db_client={redact_read_error(db_client)}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
         if not tip:
             continue
-        tip_norm = tip.replace("\u200f", "").replace(",", "")
+        tip_norm = tip.replace(RLM, "").replace(",", "")
         for label, expected in breakdown.items():
             if label in found:
                 continue
-            if label.replace("\u200f", "") in tip_norm and str(expected) in tip_norm:
+            if label.replace(RLM, "") in tip_norm and str(expected) in tip_norm:
                 found[label] = expected
         try:
             dashboard.dismiss_tooltip()
@@ -476,9 +477,9 @@ def labels_cover_segments(
     """Return (matched labels, missing segment names) using exact/substring match."""
     matched: list[str] = []
     missing: list[str] = []
-    normalized_ui = [label.replace("\u200f", "") for label in ui_labels]
+    normalized_ui = [label.replace(RLM, "") for label in ui_labels]
     for segment in expected_segments:
-        needle = segment.replace("\u200f", "")
+        needle = segment.replace(RLM, "")
         found = any(
             needle == label or needle in label or label in needle
             for label in normalized_ui
