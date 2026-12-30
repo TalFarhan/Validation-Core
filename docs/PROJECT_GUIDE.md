@@ -210,6 +210,8 @@ units_breakdown:
 | צריכת אשראי | `CreditConsumptionPage` | `pages/credit_consumption/page.py` |
 | שאר המוצרים | מחלקה דקה על `ReportShell` | `pages/<שם>/page.py` |
 
+עמודים גדולים מפוצלים לפי תחום אחריות לקבצים נוספים באותה תיקייה, והמחלקה הראשית מרכיבה אותם. כך בנויים `pages/authorities_status/`, `pages/public_inquiries/` ו־`pages/hosen_status/`.
+
 ### 3.3 שכבה 2 — `core/components/`
 
 | מודול | יודע | לא יודע |

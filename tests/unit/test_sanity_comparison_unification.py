@@ -494,8 +494,9 @@ def test_browser_scripts_have_no_unresolved_bidi_placeholders():
     common = importlib.import_module("pages.authorities_status.common")
     scripts = [common.load_script(path.relative_to(root).as_posix()) for path in root.rglob("*.js")]
     for name in ("marsal", "public_inquiries", "rescue_capabilities"):
-        module = importlib.import_module(f"pages.{name}.page")
-        scripts += [value for key, value in vars(module).items() if key.endswith("_JS") and isinstance(value, str)]
+        for path in (root.parents[1] / name).glob("*.py"):
+            module = importlib.import_module(f"pages.{name}.{path.stem}")
+            scripts += [value for key, value in vars(module).items() if key.endswith("_JS") and isinstance(value, str)]
     assert any("\\u200e" in script for script in scripts)
     assert not any("{{bidi:" in script for script in scripts)
 

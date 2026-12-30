@@ -174,6 +174,7 @@ docs/COVERAGE_CATALOG.md    # קטלוג KPI ↔ DB ↔ טסטים
 ```
 
 `<id>` הוא המזהה הקבוע של הדשבורד מהטבלה למעלה. מסך נוסף נשמר כ־`pages/<id>/<screen>_page.py` או `pages/<id>/screen<N>.py`.
+עמודים גדולים מפוצלים לפי תחום אחריות לקבצים נוספים באותה תיקייה, והמחלקה הראשית מרכיבה אותם. כך בנויים `pages/authorities_status/`, `pages/public_inquiries/` ו־`pages/hosen_status/`.
 
 ### שכבות (Layered Portal)
 

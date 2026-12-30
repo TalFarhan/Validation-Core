@@ -1287,7 +1287,7 @@ Test Steps:
 1. Run the reader or caller with the configured fake.
 
 Expected Result: Successful values are preserved and failed reads raise contextual failures."""
-    import pages.public_inquiries.page as module
+    import pages.public_inquiries.charts as module
     page = inquiries_page()
     operation = Mock()
     monkeypatch.setattr(module, 'displayed_title_text', operation)

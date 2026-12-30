@@ -270,6 +270,10 @@ def _input_setup(monkeypatch, module, cls):
             except ModuleNotFoundError:
                 continue
         monkeypatch.setattr(sys.modules[name], "expect", InputExpect, raising=False)
+    package = module.rpartition(".")[0] + "."
+    for base in type(obj).__mro__:
+        if base.__module__.startswith(package):
+            monkeypatch.setattr(sys.modules[base.__module__], "expect", InputExpect, raising=False)
     return obj, field, calls
 
 
