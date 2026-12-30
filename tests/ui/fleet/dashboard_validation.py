@@ -191,7 +191,7 @@ def assert_chart_tooltip_segment_matches_db(
     section = dashboard.chart_section(chart_key)
     has_title = False
     try:
-        titles = section.locator("svg title")
+        titles = MainDashboardPage.chart_svg_titles(section)
         for i in range(titles.count()):
             if (titles.nth(i).text_content() or "").strip() == segment_label:
                 has_title = True
@@ -200,7 +200,7 @@ def assert_chart_tooltip_segment_matches_db(
         if isinstance(read_error, (ReadError, LoadTimeoutError)):
             raise
         raise ReadError(f"page.assert_chart_tooltip_segment_matches_db: read for segment_label={redact_read_error(segment_label)}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
-    if not has_title and section.get_by_text(segment_label, exact=True).count() == 0:
+    if not has_title and MainDashboardPage.chart_label(section, segment_label).count() == 0:
         raise AssertionError(
             f"Segment '{segment_label}' not shown on chart '{chart_key}' UI "
             f"(DB count={expected})"
@@ -272,7 +272,7 @@ def assert_chart_tooltips_match_db_sample(
     for label, count in top_segments(breakdown, len(breakdown)):
         # SVG <title> counts as present even when Playwright marks it hidden.
         has_title = False
-        titles = section.locator("svg title")
+        titles = MainDashboardPage.chart_svg_titles(section)
         try:
             for i in range(titles.count()):
                 if (titles.nth(i).text_content() or "").strip() == label:
@@ -286,7 +286,7 @@ def assert_chart_tooltips_match_db_sample(
             if isinstance(read_error, (ReadError, LoadTimeoutError)):
                 raise
             raise ReadError(f"dashboard_validation.assert_chart_tooltips_match_db_sample: read failed for chart {chart_key!r}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
-        has_text = section.get_by_text(label, exact=True).count() > 0
+        has_text = MainDashboardPage.chart_label(section, label).count() > 0
         if has_title or has_text:
             visible_ranked.append((label, count))
     # Extra candidates beyond sample_size so one unhoverable bar does not fail the test.

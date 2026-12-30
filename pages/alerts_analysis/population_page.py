@@ -211,6 +211,15 @@ class AlertsPopulationPage(AlertsAnalysisPage):
             return self._resolved_district_title
         return self.district_chart_title_for(level or self._active_hierarchy_level)
 
+    def district_chart_anchor(self) -> Locator:
+        """The district chart title inside the report iframe."""
+        return self._iframe_phrase_locator(self.district_chart_title())
+
+    def read_settlement_series(self):
+        """Legend series of the settlement chart, in drawing order."""
+        chart = Chart(page=self.page, frame=self._report_frame(), timeout_ms=self.timeout)
+        return chart.read(self.SETTLEMENT_CHART, scope=self.PAGE_TITLE).series
+
     def before_report_ready_check(self) -> None:
         """Click the Screen 2 tab inside the page navigator.
 

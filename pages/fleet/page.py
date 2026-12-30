@@ -555,6 +555,20 @@ class MainDashboardPage(ReportShell):
             found += 1
         return found
 
+    def report_iframe(self):
+        """The iframe element that hosts the report."""
+        return self.page.locator("main iframe")
+
+    @staticmethod
+    def chart_svg_titles(section):
+        """SVG title elements inside one chart section."""
+        return section.locator("svg title")
+
+    @staticmethod
+    def chart_label(section, label: str):
+        """Elements inside one chart section whose text equals the label."""
+        return section.get_by_text(label, exact=True)
+
     def chart_section(self, chart_key: str):
         """Exclusive visual host for a chart: own title, real bars, no sibling charts."""
         title = self._chart_title_locator(chart_key)
@@ -747,7 +761,7 @@ class MainDashboardPage(ReportShell):
     def _shapes_for_segment_label(self, chart_key: str, label: str):
         """Yield SVG graphics whose ``<title>`` equals the segment label."""
         section = self.chart_section(chart_key)
-        titles = section.locator("svg title")
+        titles = self.chart_svg_titles(section)
         title_count = self.retry_with_backoff(
             lambda _retry_step: (titles.count()),
             description=f"MainDashboardPage._shapes_for_segment_label: read for chart_key={redact_read_error(chart_key)}, label={redact_read_error(label)}",
@@ -2130,7 +2144,7 @@ class MainDashboardPage(ReportShell):
 
         # SVG <title> often holds clean names — but pie charts put "3 (50%)"
         # there, so always also harvest axis / legend text nodes.
-        titles = section.locator("svg title")
+        titles = self.chart_svg_titles(section)
         title_count = self.retry_with_backoff(
             lambda _retry_step: (titles.count()),
             description=f"MainDashboardPage.get_chart_segment_labels: read for chart_key={redact_read_error(chart_key)}",

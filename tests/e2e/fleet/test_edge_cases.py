@@ -127,7 +127,7 @@ def test_page_refresh_restores_baseline_kpis(dashboard, filter_data, db_client):
     with validation_step("Select district filter, reload the page, and wait for KPI readiness"):
         dashboard.select_district(filter_data["districts"]["dan"])
         dashboard.page.reload(wait_until="domcontentloaded")
-        expect(dashboard.page.locator("main iframe")).to_be_visible(timeout=dashboard.timeout)
+        expect(dashboard.report_iframe()).to_be_visible(timeout=dashboard.timeout)
         # Cold Power BI reload can exceed a single expect — poll then assert KPIs.
         ready_deadline = time.monotonic() + max(60.0, dashboard.timeout / 1000)
         while time.monotonic() < ready_deadline:

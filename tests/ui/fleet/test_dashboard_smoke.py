@@ -52,7 +52,7 @@ def test_iframe_and_filters_visible(dashboard):
     Expected Result: The iframe, district, sub-unit, source, category dropdowns, and clear-filters button are visible.
     """
     with validation_step("Assert the iframe and filter controls are visible"):
-        expect(dashboard.page.locator("main iframe")).to_be_visible(timeout=dashboard.timeout)
+        expect(dashboard.report_iframe()).to_be_visible(timeout=dashboard.timeout)
         expect(dashboard.district_dropdown).to_be_visible()
         expect(dashboard.sub_unit_dropdown).to_be_visible()
         expect(dashboard.source_dropdown).to_be_visible()

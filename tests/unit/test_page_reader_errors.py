@@ -1919,7 +1919,8 @@ Expected Result: Successful values are preserved and persistent browser errors r
         db_parity_engine.map_number(container)
     assert caught.value.__cause__ is error
 
-    monkeypatch.setattr(db_parity_engine, "scope_host", lambda frame, scope: frame)
+    from core.components import visual
+    monkeypatch.setattr(visual, "scope_host", lambda frame, scope: frame)
     host = Mock()
     named = host.get_by_role.return_value
     named.page = FakePage()

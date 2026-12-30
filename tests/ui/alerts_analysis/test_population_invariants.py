@@ -2,7 +2,6 @@
 
 from datetime import date
 
-from core.components.chart import Chart
 from reports.test_run_report import validation_step
 from tests.ui.alerts_analysis.population_snapshot import (
     same_snapshot,
@@ -21,9 +20,7 @@ def test_population_suite_opens_second_page(population_dashboard):
     Expected Result: The district chart title locator is visible in the report iframe.
     """
     with validation_step("Assert the population page district chart anchor is visible"):
-        anchor = population_dashboard._iframe_phrase_locator(
-            population_dashboard.district_chart_title()
-        )
+        anchor = population_dashboard.district_chart_anchor()
         assert anchor.is_visible()
 
 
@@ -143,7 +140,6 @@ def test_settlement_series_match_legend(population_dashboard):
     """
     page = population_dashboard
     with validation_step("Read settlement chart series and compare to legend contract indexes"):
-        chart = Chart(page=page.page, frame=page._report_frame(), timeout_ms=page.timeout)
-        series = chart.read(page.SETTLEMENT_CHART, scope=page.PAGE_TITLE).series
+        series = page.read_settlement_series()
         assert series[0] == page.WARNED_SERIES
         assert series[1] == page.UNWARNED_SERIES

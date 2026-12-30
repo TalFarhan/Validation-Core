@@ -498,3 +498,38 @@ def find_visual_container(
         return target.first
 
     raise ValueError(f"Unknown visual selection: {options.selection}")
+
+
+# Same generic Power BI chrome Chart uses to climb from a title to its visual.
+_CONTAINER_XPATHS = (
+    'xpath=ancestor::*[contains(@class,"visualContainerHost")][1]',
+    'xpath=ancestor::*[contains(@class,"visual-container-host")][1]',
+    'xpath=ancestor::*[contains(@class,"visualContainer")][1]',
+    'xpath=ancestor::*[contains(@class,"visual-container")][1]',
+    'xpath=ancestor::*[@role="group"][1]',
+)
+
+
+def map_container(frame, name: str, scope: str | None):
+    """Visual container for an opaque map title. Not a report-specific id."""
+    host = scope_host(frame, scope)
+    pattern = re.compile(re.escape(name))
+    named = host.get_by_role("group", name=pattern)
+    owner = resolve_retry_page(getattr(named, "page", None))
+    description = f"db_parity_engine._map_container: read for map={redact_read_error(name)}"
+    if owner.retry_with_backoff(
+        lambda _step: named.count() > 0,
+        description=description,
+        retry_on=(PlaywrightError,),
+    ):
+        return named.first
+    title_node = host.get_by_text(pattern).first
+    for xpath in _CONTAINER_XPATHS:
+        node = title_node.locator(xpath)
+        if owner.retry_with_backoff(
+            lambda _step: node.count() > 0,
+            description=description,
+            retry_on=(PlaywrightError,),
+        ):
+            return node.first
+    return title_node

@@ -17,9 +17,8 @@ from playwright.sync_api import Error as PlaywrightError
 
 from core.base_page import resolve_retry_page
 from core.components.chart import Chart
-from core.errors import redact_read_error
 from core.components.kpi import KPI
-from core.components.visual import classify_presence, count_data_marks, scope_host
+from core.components.visual import classify_presence, count_data_marks, map_container
 from reports.test_run_report import get_current_report
 from tests.helpers.sanity_yaml.loader import load_yaml
 from core.text import COLLAPSE_TEXT, normalize_text, strip_bidi
@@ -27,14 +26,6 @@ from core.text import COLLAPSE_TEXT, normalize_text, strip_bidi
 _VISUALS = frozenset({"kpi", "gauge", "chart", "map"})
 _COMPARES = frozenset({"number", "text"})
 _NUMBER_TOKEN = re.compile(r"-?\d[\d.,\u00a0\u202f]*\d|-?\d")
-# Same generic Power BI chrome Chart uses to climb from a title to its visual.
-_CONTAINER_XPATHS = (
-    'xpath=ancestor::*[contains(@class,"visualContainerHost")][1]',
-    'xpath=ancestor::*[contains(@class,"visual-container-host")][1]',
-    'xpath=ancestor::*[contains(@class,"visualContainer")][1]',
-    'xpath=ancestor::*[contains(@class,"visual-container")][1]',
-    'xpath=ancestor::*[@role="group"][1]',
-)
 
 
 @dataclass(frozen=True)
@@ -185,31 +176,6 @@ def _log_check(report, name, check, ui_value, db_value, passed, filters) -> None
         passed=passed,
         filters=filters,
     )
-
-
-def map_container(frame, name: str, scope: str | None):
-    """Visual container for an opaque map title. Not a report-specific id."""
-    host = scope_host(frame, scope)
-    pattern = re.compile(re.escape(name))
-    named = host.get_by_role("group", name=pattern)
-    owner = resolve_retry_page(getattr(named, "page", None))
-    description = f"db_parity_engine._map_container: read for map={redact_read_error(name)}"
-    if owner.retry_with_backoff(
-        lambda _step: named.count() > 0,
-        description=description,
-        retry_on=(PlaywrightError,),
-    ):
-        return named.first
-    title_node = host.get_by_text(pattern).first
-    for xpath in _CONTAINER_XPATHS:
-        node = title_node.locator(xpath)
-        if owner.retry_with_backoff(
-            lambda _step: node.count() > 0,
-            description=description,
-            retry_on=(PlaywrightError,),
-        ):
-            return node.first
-    return title_node
 
 
 def map_number(container):
