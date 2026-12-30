@@ -35,7 +35,7 @@ class AlertsAnalysisPage(ReportShell):
             page=page,
             frame=self.dashboard,
             definitions=self._SLICER_DEFINITIONS,
-            timeout_ms=self.timeout,
+            timeout_ms=self.timeout, retry_page=self,
         )
 
     def _report_ready_locator(self):

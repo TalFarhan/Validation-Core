@@ -38,7 +38,7 @@ Expected Result: Population page module.
             .Path(__file__)
             .resolve()
             .parents[1]
-            .joinpath("ui", "alerts_analysis_dashboard", "conftest.py")
+            .joinpath("ui", "alerts_analysis", "conftest.py")
             .read_text(encoding="utf-8")
         )
         assert "bind_dashboard(AlertsAnalysisPage)" in source

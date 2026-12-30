@@ -21,6 +21,11 @@ from playwright.sync_api import (
 from core.components.chart import Chart
 from core.components.kpi import KPI
 from pages.alerts_analysis.page import AlertsAnalysisPage
+from core.errors import LoadTimeoutError, ReadError, redact_read_error, handle_cleanup_error
+from playwright.sync_api import Error as PlaywrightError
+from core.components.input import InputOptions, fill_input, find_input
+from core.components.visual import VISUAL_ANCESTOR, VisualContainerOptions, find_visual_container
+from core.text import TextRules, normalize_text
 
 DayNightMode = Literal["off", "day", "night"]
 CardRole = Literal["total", "warned", "unprotected"]
@@ -68,12 +73,9 @@ def _integer_from_mark_label(raw: str) -> int | None:
     return None
 
 
-def _plain_cell(raw: str) -> str:
-    """Cell text with a doubled Power BI label collapsed to one copy."""
-    text = (raw or "").strip()
-    if len(text) >= 2 and len(text) % 2 == 0 and text[: len(text) // 2] == text[len(text) // 2 :]:
-        return text[: len(text) // 2]
-    return text
+CELL_TEXT = TextRules(
+    bidi=(), quotes=(), collapse_whitespace=False, input="falsy", dedupe_min_length=2
+)
 
 
 def _table_integer(raw: str) -> int | None:
@@ -120,7 +122,7 @@ def _district_tooltip_pair(raw: str) -> tuple[str, int] | None:
     name = None
     value = None
     for line in (raw or "").splitlines():
-        text = _plain_cell(line.strip())
+        text = normalize_text(line.strip(), rules=CELL_TEXT)
         if not text or "ממוצע" in text:
             continue
         number = _table_integer(text)
@@ -191,7 +193,7 @@ class AlertsPopulationPage(AlertsAnalysisPage):
         self._active_hierarchy_level = "mahoz"
         self._resolved_district_title = None
         self._kpi = KPI(page=page, frame=self.dashboard, timeout_ms=self.timeout)
-        self._chart = Chart(page=page, frame=self.dashboard, timeout_ms=self.timeout)
+        self._chart = Chart(page=page, frame=self.dashboard, timeout_ms=self.timeout, retry_page=self)
 
     @staticmethod
     def district_chart_title_for(level: str) -> str:
@@ -208,6 +210,15 @@ class AlertsPopulationPage(AlertsAnalysisPage):
         ):
             return self._resolved_district_title
         return self.district_chart_title_for(level or self._active_hierarchy_level)
+
+    def district_chart_anchor(self) -> Locator:
+        """The district chart title inside the report iframe."""
+        return self._iframe_phrase_locator(self.district_chart_title())
+
+    def read_settlement_series(self):
+        """Legend series of the settlement chart, in drawing order."""
+        chart = Chart(page=self.page, frame=self._report_frame(), timeout_ms=self.timeout)
+        return chart.read(self.SETTLEMENT_CHART, scope=self.PAGE_TITLE).series
 
     def before_report_ready_check(self) -> None:
         """Click the Screen 2 tab inside the page navigator.
@@ -227,20 +238,29 @@ class AlertsPopulationPage(AlertsAnalysisPage):
             if target is not None:
                 try:
                     # A short click timeout keeps a missing node from using
-                    # the page's 120s budget.
+                    # the page's 120s budget. The loop retries until the deadline.
                     target.click(force=True, timeout=2_000)
-                except Error:
-                    pass
+                except PlaywrightTimeoutError:
+                    if self.page.is_closed():
+                        raise ReadError(
+                            "AlertsPopulationPage.before_report_ready_check: click failed because the page is closed"
+                        )
+                    continue
+                except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+                    if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                        raise
+                    raise ReadError(f"AlertsPopulationPage.before_report_ready_check: read for target: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
             self.page.wait_for_timeout(400)
             if self._screen2_anchor_visible():
                 return
 
     def _screen2_anchor_visible(self) -> bool:
         """True when the Screen 2 distance filter is already showing."""
-        try:
-            return self._report_ready_locator().is_visible(timeout=500)
-        except Error:
-            return False
+        return self.retry_with_backoff(
+            lambda _retry_step: (self._report_ready_locator().is_visible(timeout=500)),
+            description='AlertsPopulationPage._screen2_anchor_visible: read for self._report_ready_locator()',
+            retry_on=(PlaywrightError,),
+        )
 
     def _screen2_nav_target(self) -> Locator | None:
         """Screen 2 tab inside the page navigator, else the rail control.
@@ -259,13 +279,10 @@ class AlertsPopulationPage(AlertsAnalysisPage):
             .or_(frame.get_by_role("group", name=en))
             .or_(frame.get_by_label(en, exact=False))
         ).filter(visible=True)
-        try:
-            if rail.count() > 0:
-                inner = self._screen2_tab_in(rail.first)
-                if inner is not None:
-                    return inner
-        except Error:
-            pass
+        if self.retry_with_backoff(lambda _retry_step: (rail.count() > 0), description='AlertsPopulationPage._screen2_nav_target: read for rail', retry_on=(PlaywrightError,)):
+            inner = self._screen2_tab_in(rail.first)
+            if inner is not None:
+                return inner
         fallback = (
             frame.get_by_role("link", name=he)
             .or_(frame.get_by_role("button", name=he))
@@ -274,10 +291,7 @@ class AlertsPopulationPage(AlertsAnalysisPage):
             .or_(frame.get_by_role("button", name=en))
             .or_(frame.get_by_label(en, exact=False))
         ).filter(visible=True)
-        try:
-            if fallback.count() == 0:
-                return None
-        except Error:
+        if self.retry_with_backoff(lambda _retry_step: (fallback.count() == 0), description='AlertsPopulationPage._screen2_nav_target: read for fallback', retry_on=(PlaywrightError,)):
             return None
         return fallback.first
 
@@ -291,10 +305,7 @@ class AlertsPopulationPage(AlertsAnalysisPage):
             .or_(rail.get_by_role("option", name=title, exact=True))
             .or_(rail.get_by_text(title, exact=True))
         ).filter(visible=True)
-        try:
-            if inner.count() == 0:
-                return None
-        except Error:
+        if self.retry_with_backoff(lambda _retry_step: (inner.count() == 0), description=f"AlertsPopulationPage._screen2_tab_in: read for rail={redact_read_error(rail)}", retry_on=(PlaywrightError,)):
             return None
         return inner.first
 
@@ -339,7 +350,11 @@ class AlertsPopulationPage(AlertsAnalysisPage):
             # Blank text raises ValueError and counts as not ready.
             try:
                 current = self.read_card("warned")
+            except (ReadError, LoadTimeoutError):
+                raise
             except (ValueError, AssertionError):
+                # The card can be blank while the filtered data is loading.
+                # The surrounding loop fails if the card never becomes ready.
                 return False
             return current not in (0, 0.0)
 
@@ -349,6 +364,8 @@ class AlertsPopulationPage(AlertsAnalysisPage):
         while time.monotonic() < deadline:
             try:
                 expect(warned).to_be_visible(timeout=400)
+            except (ReadError, LoadTimeoutError):
+                raise
             except AssertionError:
                 self.page.wait_for_timeout(400)
                 continue
@@ -392,7 +409,11 @@ class AlertsPopulationPage(AlertsAnalysisPage):
         container = None
         try:
             container = self._visual_container(self.district_chart_title())
+        except (ReadError, LoadTimeoutError):
+            raise
         except AssertionError:
+            # The district chart may have no dedicated container; use the same
+            # aggregation control in the report frame.
             container = None
         if container is not None:
             scoped = container.get_by_role("button", name=label, exact=True)
@@ -400,8 +421,10 @@ class AlertsPopulationPage(AlertsAnalysisPage):
                 if scoped.count() == 1:
                     scoped.click()
                     return
-            except Error:
-                pass
+            except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+                if isinstance(read_error, (ReadError, LoadTimeoutError)):
+                    raise
+                raise ReadError(f"AlertsPopulationPage.set_district_aggregation: read for mode={redact_read_error(mode)}: {type(read_error).__name__}: {redact_read_error(read_error)}") from read_error
         self._report_frame().get_by_role("button", name=label, exact=True).first.click()
 
     def _hierarchy_control(self, label: str) -> Locator:
@@ -432,8 +455,18 @@ class AlertsPopulationPage(AlertsAnalysisPage):
             phrase = phrase.or_(self._iframe_phrase_locator("התרעות לפי ישוב"))
         try:
             expect(phrase.first).to_be_visible(timeout=self.timeout)
-        except (AssertionError, Error):
+        except (ReadError, LoadTimeoutError):
+            raise
+        except AssertionError as exc:
+            if self.page.is_closed() is True:
+                raise ReadError("AlertsPopulationPage.set_hierarchy_level: wait failed for district title: browser closed") from exc
+            # Documented result: False means the district chart title did not update.
             return False
+        except Error as exc:
+            raise ReadError(
+                f"AlertsPopulationPage.set_hierarchy_level: read failed for district title: "
+                f"{type(exc).__name__}: {redact_read_error(exc)}"
+            ) from exc
         self._active_hierarchy_level = level
         self._remember_district_title(level)
         return True
@@ -454,11 +487,7 @@ class AlertsPopulationPage(AlertsAnalysisPage):
         A control with neither aria-pressed nor aria-selected has nothing
         further to wait on here. The caller still checks the district title.
         """
-        try:
-            pressed = control.get_attribute("aria-pressed")
-            selected = control.get_attribute("aria-selected")
-        except Error:
-            return True
+        pressed, selected = self.retry_with_backoff(lambda _retry_step: ((control.get_attribute("aria-pressed")), (control.get_attribute("aria-selected"))), description=f"AlertsPopulationPage._wait_for_level_selection: read for control={redact_read_error(control)}", retry_on=(PlaywrightError,))
         attribute = None
         if pressed is not None:
             attribute = "aria-pressed"
@@ -468,7 +497,12 @@ class AlertsPopulationPage(AlertsAnalysisPage):
             return True
         try:
             expect(control).to_have_attribute(attribute, "true", timeout=self.timeout)
-        except AssertionError:
+        except (ReadError, LoadTimeoutError):
+            raise
+        except AssertionError as exc:
+            if self.page.is_closed() is True:
+                raise ReadError("AlertsPopulationPage._wait_for_level_selection: wait failed for hierarchy control: browser closed") from exc
+            # The control is not selected; set_hierarchy_level returns False.
             return False
         return True
 
@@ -522,8 +556,13 @@ class AlertsPopulationPage(AlertsAnalysisPage):
         title = self.district_chart_title()
         try:
             container = self._visual_container(title)
-        except AssertionError:
-            return {}
+        except (ReadError, LoadTimeoutError):
+            raise
+        except AssertionError as exc:
+            raise ReadError(
+                f"AlertsPopulationPage.read_district_labels: read failed for title={redact_read_error(title)}: "
+                f"{type(exc).__name__}: {redact_read_error(exc)}"
+            ) from exc
         labels = self._scrolled_district_rows(container)
         if labels:
             return labels
@@ -557,16 +596,14 @@ class AlertsPopulationPage(AlertsAnalysisPage):
         column = self._header_index(container, "התרעות")
         rows = container.get_by_role("row")
         labels: dict[str, int] = {}
-        try:
-            count = rows.count()
-        except Error:
-            return labels
+        count = self.retry_with_backoff(
+            lambda _retry_step: (rows.count()),
+            description=f"AlertsPopulationPage._visible_district_rows: read for container={redact_read_error(container)}",
+            retry_on=(PlaywrightError,),
+        )
         for index in range(count):
             row = rows.nth(index)
-            try:
-                if not row.is_visible():
-                    continue
-            except Error:
+            if self.retry_with_backoff(lambda _retry_step: (not row.is_visible()), description=f"AlertsPopulationPage._visible_district_rows: read for container={redact_read_error(container)}", retry_on=(PlaywrightError,)):
                 continue
             label, value = self._visible_district_label(row, column)
             if label is None or value is None:
@@ -576,8 +613,8 @@ class AlertsPopulationPage(AlertsAnalysisPage):
 
     def _scroll_visual(self, container: Locator) -> bool:
         """Move a scrollable descendant of this visual down one step."""
-        try:
-            moved = container.evaluate(
+        moved = self.retry_with_backoff(
+            lambda _retry_step: (container.evaluate(
                 """el => {
                     const nodes = [el, ...el.querySelectorAll('*')];
                     let best = null;
@@ -595,9 +632,10 @@ class AlertsPopulationPage(AlertsAnalysisPage):
                     best.scrollTop = Math.min(before + step, best.scrollHeight);
                     return best.scrollTop !== before;
                 }"""
-            )
-        except Error:
-            return False
+            )),
+            description=f"AlertsPopulationPage._scroll_visual: read for container={redact_read_error(container)}",
+            retry_on=(PlaywrightError,),
+        )
         return bool(moved)
 
     def _tooltip_text(self) -> str:
@@ -605,11 +643,32 @@ class AlertsPopulationPage(AlertsAnalysisPage):
         frame = self._report_frame()
         for selector in ("[role='tooltip']", "[class*='tooltip']"):
             node = frame.locator(selector).filter(visible=True)
-            try:
-                if node.count() > 0:
-                    return node.first.inner_text(timeout=500) or ""
-            except Error:
-                continue
+            if self.retry_with_backoff(lambda _retry_step: (node.count() > 0), description='AlertsPopulationPage._tooltip_text: read for node', retry_on=(PlaywrightError,)):
+                def _read_tooltip(_retry_step):
+                    target = node.first
+                    timeout = max(_retry_step, 2000)
+                    if not target.is_visible():
+                        # The tooltip closed between the presence check and the text read.
+                        return ""
+                    try:
+                        return target.inner_text(timeout=timeout) or ""
+                    except PlaywrightError as exc:
+                        if "Node is not an HTMLElement" not in str(exc):
+                            if isinstance(exc, PlaywrightTimeoutError) and not target.is_visible():
+                                return ""
+                            raise
+                        # SVG tooltips do not support inner_text; read the same element's text.
+                        text = target.text_content(timeout=timeout)
+                        if text is None:
+                            raise ReadError(
+                                "AlertsPopulationPage._tooltip_text: SVG tooltip text is missing"
+                            ) from exc
+                        return text
+                return self.retry_with_backoff(
+                    _read_tooltip,
+                    description="AlertsPopulationPage._tooltip_text: read for node",
+                    retry_on=(PlaywrightError,),
+                )
         return ""
 
     def _hover_mark_values(self, container: Locator, parse) -> dict[str, int]:
@@ -620,17 +679,26 @@ class AlertsPopulationPage(AlertsAnalysisPage):
         """
         marks = container.locator(_SVG_MARKS)
         found: dict[str, int] = {}
-        try:
-            count = min(marks.count(), 40)
-        except Error:
-            return found
+        count = self.retry_with_backoff(
+            lambda _retry_step: (min(marks.count(), 40)),
+            description=f"AlertsPopulationPage._hover_mark_values: read for container={redact_read_error(container)}, parse={redact_read_error(parse)}",
+            retry_on=(PlaywrightError,),
+        )
         for index in range(count):
             mark = marks.nth(index)
             try:
                 if not mark.is_visible():
                     continue
-                mark.hover(timeout=1000)
-            except Error:
+                mark.hover(force=True, timeout=1000)
+            except PlaywrightError as read_error:
+                unavailable = isinstance(read_error, PlaywrightTimeoutError) or (
+                    "outside of the viewport" in str(read_error)
+                )
+                if self.page.is_closed() or not unavailable:
+                    raise ReadError(
+                        f"AlertsPopulationPage._hover_mark_values: read for container={redact_read_error(container)}, parse={redact_read_error(parse)}: {type(read_error).__name__}: {redact_read_error(read_error)}"
+                    ) from read_error
+                # A mark that cannot be hovered is skipped; later marks still contribute.
                 continue
             parsed = parse(self._tooltip_text())
             if parsed is None:
@@ -651,13 +719,14 @@ class AlertsPopulationPage(AlertsAnalysisPage):
     def _labeled_mark_values(self, title: str, ignored: set[str]) -> dict[str, int]:
         """Pair category lines with bare integer mark labels, in draw order."""
         container = self._visual_container(title)
-        try:
-            raw_text = container.inner_text(timeout=self.timeout) or ""
-        except Error:
-            return {}
+        raw_text = self.retry_with_backoff(
+            lambda _retry_step: (container.inner_text(timeout=self.timeout) or ""),
+            description=f"AlertsPopulationPage._labeled_mark_values: read for title={redact_read_error(title)}",
+            retry_on=(PlaywrightError,),
+        )
         names: list[str] = []
         for line in raw_text.splitlines():
-            text = _plain_cell(line.strip())
+            text = normalize_text(line.strip(), rules=CELL_TEXT)
             if not text or text in ignored:
                 continue
             if _table_integer(text) is not None:
@@ -703,8 +772,16 @@ class AlertsPopulationPage(AlertsAnalysisPage):
             if opened:
                 try:
                     self._leave_visual_table(self.DATES_CHART)
-                except (AssertionError, Error):
-                    self._dismiss_overlay()
+                except (AssertionError, Error) as cleanup_error:
+                    # Cleanup: dismiss any overlay, then preserve the primary error or fail
+                    # because the report could not be restored.
+                    try:
+                        self._dismiss_overlay()
+                    except (AssertionError, Error) as overlay_error:
+                        cleanup_error.add_note(
+                            f"AlertsPopulationPage.read_date_counts: overlay cleanup failed: {type(overlay_error).__name__}"
+                        )
+                    handle_cleanup_error(cleanup_error, "AlertsPopulationPage.read_date_counts: cleanup for returning to report")
 
     def read_hour_buckets(self) -> dict[str, int]:
         """Hour token to integer from hour-chart SVG labels.
@@ -818,8 +895,16 @@ class AlertsPopulationPage(AlertsAnalysisPage):
             if opened:
                 try:
                     self._leave_visual_table(self.DATES_CHART)
-                except (AssertionError, Error):
-                    self._dismiss_overlay()
+                except (AssertionError, Error) as cleanup_error:
+                    # Cleanup: dismiss any overlay, then preserve the primary error or fail
+                    # because the report could not be restored.
+                    try:
+                        self._dismiss_overlay()
+                    except (AssertionError, Error) as overlay_error:
+                        cleanup_error.add_note(
+                            f"AlertsPopulationPage._dates_table_total: overlay cleanup failed: {type(overlay_error).__name__}"
+                        )
+                    handle_cleanup_error(cleanup_error, "AlertsPopulationPage._dates_table_total: cleanup for returning to report")
 
     def _click_show_as_table(self, title: str | None = None) -> None:
         """Click the bilingual menu item that opens a visual as a table.
@@ -890,16 +975,14 @@ class AlertsPopulationPage(AlertsAnalysisPage):
         self, tables: Locator, header: str, *, contains: bool = False
     ) -> tuple[Locator, int] | None:
         found: tuple[Locator, int] | None = None
-        try:
-            count = tables.count()
-        except Error:
-            return None
+        count = self.retry_with_backoff(
+            lambda _retry_step: (tables.count()),
+            description=f"AlertsPopulationPage._last_table_with_header: read for tables={redact_read_error(tables)}",
+            retry_on=(PlaywrightError,),
+        )
         for index in range(count):
             table = tables.nth(index)
-            try:
-                if not table.is_visible():
-                    continue
-            except Error:
+            if self.retry_with_backoff(lambda _retry_step: (not table.is_visible()), description=f"AlertsPopulationPage._last_table_with_header: read for tables={redact_read_error(tables)}", retry_on=(PlaywrightError,)):
                 continue
             column = self._header_index(table, header, contains=contains)
             if column is None:
@@ -913,14 +996,15 @@ class AlertsPopulationPage(AlertsAnalysisPage):
     def _header_index(
         self, table: Locator, header: str, *, contains: bool = False
     ) -> int | None:
-        try:
-            labels = table.get_by_role("columnheader").evaluate_all(
+        labels = self.retry_with_backoff(
+            lambda _retry_step: (table.get_by_role("columnheader").evaluate_all(
                 "nodes => nodes.map(node => (node.textContent || '').trim())"
-            )
-        except Error:
-            return None
+            )),
+            description=f"AlertsPopulationPage._header_index: read for table={redact_read_error(table)}",
+            retry_on=(PlaywrightError,),
+        )
         for index, label in enumerate(labels):
-            cleaned = _plain_cell(label)
+            cleaned = normalize_text(label, rules=CELL_TEXT)
             if contains:
                 if header in cleaned:
                     return index
@@ -931,18 +1015,16 @@ class AlertsPopulationPage(AlertsAnalysisPage):
     def _sum_visible_alert_column(self, table: Locator, column: int) -> tuple[int, int]:
         """Integers in visible rows of one grid-cell column."""
         rows = table.get_by_role("row")
-        try:
-            count = rows.count()
-        except Error:
-            return 0, 0
+        count = self.retry_with_backoff(
+            lambda _retry_step: (rows.count()),
+            description=f"AlertsPopulationPage._sum_visible_alert_column: read for table={redact_read_error(table)}",
+            retry_on=(PlaywrightError,),
+        )
         total = 0
         included = 0
         for index in range(count):
             row = rows.nth(index)
-            try:
-                if not row.is_visible():
-                    continue
-            except Error:
+            if self.retry_with_backoff(lambda _retry_step: (not row.is_visible()), description=f"AlertsPopulationPage._sum_visible_alert_column: read for table={redact_read_error(table)}", retry_on=(PlaywrightError,)):
                 continue
             parsed = self._visible_alert_value(row, column)
             if parsed is None:
@@ -953,16 +1035,17 @@ class AlertsPopulationPage(AlertsAnalysisPage):
 
     def _visible_alert_value(self, row: Locator, column: int) -> int | None:
         """Integer in one visible row, or none when the row is a header or a summary."""
-        try:
-            payload = row.evaluate(_ROW_CELLS_JS)
-        except Error:
-            return None
+        payload = self.retry_with_backoff(
+            lambda _retry_step: (row.evaluate(_ROW_CELLS_JS)),
+            description=f"AlertsPopulationPage._visible_alert_value: read for row={redact_read_error(row)}, column={redact_read_error(column)}",
+            retry_on=(PlaywrightError,),
+        )
         if not payload or not payload.get("cells"):
             return None
         cells = payload["cells"]
         if column >= len(cells):
             return None
-        texts = [_plain_cell(cell["text"]) for cell in cells]
+        texts = [normalize_text(cell["text"], rules=CELL_TEXT) for cell in cells]
         if any(text == 'סה"כ' or text.startswith('סה"כ') for text in texts):
             return None
         if cells[column].get("role") not in ("gridcell", "cell"):
@@ -1005,16 +1088,14 @@ class AlertsPopulationPage(AlertsAnalysisPage):
     ) -> None:
         """Add visible rows that are not already stored."""
         rows = table.get_by_role("row")
-        try:
-            count = rows.count()
-        except Error:
-            return
+        count = self.retry_with_backoff(
+            lambda _retry_step: (rows.count()),
+            description=f"AlertsPopulationPage._collect_visible_keyed_rows: read for table={redact_read_error(table)}",
+            retry_on=(PlaywrightError,),
+        )
         for index in range(count):
             row = rows.nth(index)
-            try:
-                if not row.is_visible():
-                    continue
-            except Error:
+            if self.retry_with_backoff(lambda _retry_step: (not row.is_visible()), description=f"AlertsPopulationPage._collect_visible_keyed_rows: read for table={redact_read_error(table)}", retry_on=(PlaywrightError,)):
                 continue
             if key == "header":
                 label, value = self._visible_date_entry(row, column)
@@ -1027,19 +1108,25 @@ class AlertsPopulationPage(AlertsAnalysisPage):
     def _first_visible_row_key(self, table: Locator) -> str:
         """Text of the first visible row, so a scroll can be seen to move."""
         rows = table.get_by_role("row")
-        try:
-            count = rows.count()
-        except Error:
-            return ""
+        count = self.retry_with_backoff(
+            lambda _retry_step: (rows.count()),
+            description=f"AlertsPopulationPage._first_visible_row_key: read for table={redact_read_error(table)}",
+            retry_on=(PlaywrightError,),
+        )
         for index in range(count):
             row = rows.nth(index)
-            try:
+            if False:  # Keep callback assignments local to the enclosing function.
+                text = None
+            def _read_attempt_N024(_retry_step):
+                nonlocal text
                 if not row.is_visible():
-                    continue
+                    return ("continue", None)
                 text = row.inner_text(timeout=300) or ""
-            except Error:
-                continue
-            cleaned = _plain_cell(" ".join(text.split()))
+            _read_signal_N024 = self.retry_with_backoff(_read_attempt_N024, description=f"AlertsPopulationPage._first_visible_row_key: read for table={redact_read_error(table)}", retry_on=(PlaywrightError,))
+            if _read_signal_N024 is not None:
+                if _read_signal_N024[0] == 'continue':
+                    continue
+            cleaned = normalize_text(" ".join(text.split()), rules=CELL_TEXT)
             if cleaned:
                 return cleaned[:80]
         return ""
@@ -1048,8 +1135,16 @@ class AlertsPopulationPage(AlertsAnalysisPage):
         """Wait until a row is visible. A missing row does not raise."""
         try:
             table.get_by_role("row").first.wait_for(state="visible", timeout=1000)
-        except Error:
+        except PlaywrightTimeoutError as exc:
+            # Optional UI: a table can legitimately contain no rows.
+            if self.page.is_closed() is True:
+                raise ReadError("AlertsPopulationPage._wait_for_visible_row: wait failed for table row: browser closed") from exc
             return
+        except Error as exc:
+            raise ReadError(
+                f"AlertsPopulationPage._wait_for_visible_row: wait failed for table row: "
+                f"{type(exc).__name__}: {redact_read_error(exc)}"
+            ) from exc
 
     def _wait_for_row_shift(self, table: Locator, previous: str) -> None:
         """Poll until the first visible row changes or the step budget ends.
@@ -1065,16 +1160,17 @@ class AlertsPopulationPage(AlertsAnalysisPage):
 
     def _visible_alert_entry(self, row: Locator, column: int) -> tuple[str | None, int | None]:
         """Key and alerts integer for one visible row, or empty when it is skipped."""
-        try:
-            payload = row.evaluate(_ROW_CELLS_JS)
-        except Error:
-            return None, None
+        payload = self.retry_with_backoff(
+            lambda _retry_step: (row.evaluate(_ROW_CELLS_JS)),
+            description=f"AlertsPopulationPage._visible_alert_entry: read for row={redact_read_error(row)}, column={redact_read_error(column)}",
+            retry_on=(PlaywrightError,),
+        )
         if not payload or not payload.get("cells"):
             return None, None
         cells = payload["cells"]
         if column >= len(cells):
             return None, None
-        texts = [_plain_cell(cell["text"]) for cell in cells]
+        texts = [normalize_text(cell["text"], rules=CELL_TEXT) for cell in cells]
         if any(text == 'סה"כ' or text.startswith('סה"כ') for text in texts):
             return None, None
         if cells[column].get("role") != "gridcell":
@@ -1097,16 +1193,17 @@ class AlertsPopulationPage(AlertsAnalysisPage):
 
     def _visible_date_entry(self, row: Locator, column: int) -> tuple[str | None, int | None]:
         """Row-header text and alerts integer, or empty when the row is skipped."""
-        try:
-            payload = row.evaluate(_ROW_CELLS_JS)
-        except Error:
-            return None, None
+        payload = self.retry_with_backoff(
+            lambda _retry_step: (row.evaluate(_ROW_CELLS_JS)),
+            description=f"AlertsPopulationPage._visible_date_entry: read for row={redact_read_error(row)}, column={redact_read_error(column)}",
+            retry_on=(PlaywrightError,),
+        )
         if not payload or not payload.get("cells"):
             return None, None
         cells = payload["cells"]
         if column >= len(cells):
             return None, None
-        texts = [_plain_cell(cell["text"]) for cell in cells]
+        texts = [normalize_text(cell["text"], rules=CELL_TEXT) for cell in cells]
         if any(text == 'סה"כ' or text.startswith('סה"כ') for text in texts):
             return None, None
         if cells[column].get("role") != "gridcell":
@@ -1128,8 +1225,8 @@ class AlertsPopulationPage(AlertsAnalysisPage):
 
     def _scroll_dates_table(self, table: Locator, mode: str) -> bool:
         """Move the table scroll parent to the top, down one overlapping page, or to the end."""
-        try:
-            moved = table.evaluate(
+        moved = self.retry_with_backoff(
+            lambda _retry_step: (table.evaluate(
                 """(el, mode) => {
                     const nodes = [el];
                     let parent = el.parentElement;
@@ -1161,9 +1258,10 @@ class AlertsPopulationPage(AlertsAnalysisPage):
                     return best.scrollTop !== before;
                 }""",
                 mode,
-            )
-        except Error:
-            return False
+            )),
+            description=f"AlertsPopulationPage._scroll_dates_table: read for table={redact_read_error(table)}",
+            retry_on=(PlaywrightError,),
+        )
         return bool(moved)
 
     def _leave_visual_table(self, title: str) -> None:
@@ -1226,32 +1324,53 @@ class AlertsPopulationPage(AlertsAnalysisPage):
                 header, title=title, contains=contains
             )
             return self._collect_scrolled_rows(table, column, key="header")
-        except (AssertionError, Error):
-            self._dismiss_overlay()
-            return {}
+        except (AssertionError, Error) as exc:
+            try:
+                self._dismiss_overlay()
+            except (AssertionError, Error) as cleanup_error:
+                # Cleanup: preserve the original table-read error.
+                handle_cleanup_error(cleanup_error, f"AlertsPopulationPage._visual_table_map: cleanup for {title!r}")
+            if isinstance(exc, (ReadError, LoadTimeoutError)):
+                raise
+            raise ReadError(
+                f"AlertsPopulationPage._visual_table_map: read failed for title={redact_read_error(title)}: "
+                f"{type(exc).__name__}: {redact_read_error(exc)}"
+            ) from exc
         finally:
             if opened:
                 try:
                     self._leave_visual_table(title)
-                except (AssertionError, Error):
-                    self._dismiss_overlay()
+                except (AssertionError, Error) as cleanup_error:
+                    # Cleanup: dismiss any overlay, then preserve the primary error or fail
+                    # because the report could not be restored.
+                    try:
+                        self._dismiss_overlay()
+                    except (AssertionError, Error) as overlay_error:
+                        cleanup_error.add_note(
+                            f"AlertsPopulationPage._visual_table_map: overlay cleanup failed: {type(overlay_error).__name__}"
+                        )
+                    handle_cleanup_error(cleanup_error, "AlertsPopulationPage._visual_table_map: cleanup for returning to report")
 
     def _listbox_name_counts(self, container: Locator, measure: str) -> dict[str, int]:
         """Pair category listbox options with a measure listbox in draw order."""
-        try:
+        if False:  # Keep callback assignments local to the enclosing function.
+            boxes = None
+            count = None
+        def _read_attempt_N028(_retry_step):
+            nonlocal boxes, count
             boxes = container.get_by_role("listbox")
             count = boxes.count()
-        except Error:
-            return {}
+        self.retry_with_backoff(_read_attempt_N028, description=f"AlertsPopulationPage._listbox_name_counts: read for container={redact_read_error(container)}, measure={redact_read_error(measure)}", retry_on=(PlaywrightError,))
         categories: list[str] | None = None
         measures: list[str] | None = None
         for index in range(count):
             box = boxes.nth(index)
             label = ""
-            try:
-                label = (box.get_attribute("aria-label") or "").strip()
-            except Error:
-                label = ""
+            label = self.retry_with_backoff(
+                lambda _retry_step: ((box.get_attribute("aria-label") or "").strip()),
+                description=f"AlertsPopulationPage._listbox_name_counts: read for container={redact_read_error(container)}, measure={redact_read_error(measure)}",
+                retry_on=(PlaywrightError,),
+            )
             texts = self._listbox_option_texts(box)
             if not texts:
                 continue
@@ -1278,15 +1397,17 @@ class AlertsPopulationPage(AlertsAnalysisPage):
         """Visible option labels inside one listbox, in draw order."""
         options = box.get_by_role("option")
         texts: list[str] = []
-        try:
-            count = options.count()
-        except Error:
-            return texts
+        count = self.retry_with_backoff(
+            lambda _retry_step: (options.count()),
+            description=f"AlertsPopulationPage._listbox_option_texts: read for box={redact_read_error(box)}",
+            retry_on=(PlaywrightError,),
+        )
         for index in range(count):
-            try:
-                text = _plain_cell(options.nth(index).inner_text(timeout=500) or "")
-            except Error:
-                continue
+            text = self.retry_with_backoff(
+                lambda _retry_step: (normalize_text(options.nth(index).inner_text(timeout=500) or "", rules=CELL_TEXT)),
+                description=f"AlertsPopulationPage._listbox_option_texts: read for box={redact_read_error(box)}",
+                retry_on=(PlaywrightError,),
+            )
             if text:
                 texts.append(text)
         return texts
@@ -1305,15 +1426,17 @@ class AlertsPopulationPage(AlertsAnalysisPage):
         """aria-label values for the selected marks. Text content is not read."""
         nodes = container.locator(selector)
         labels: list[str] = []
-        try:
-            count = nodes.count()
-        except Error:
-            return labels
+        count = self.retry_with_backoff(
+            lambda _retry_step: (nodes.count()),
+            description=f"AlertsPopulationPage._aria_labels: read for container={redact_read_error(container)}, selector={redact_read_error(selector)}",
+            retry_on=(PlaywrightError,),
+        )
         for index in range(count):
-            try:
-                raw = nodes.nth(index).get_attribute("aria-label", timeout=500) or ""
-            except Error:
-                continue
+            raw = self.retry_with_backoff(
+                lambda _retry_step: (nodes.nth(index).get_attribute("aria-label", timeout=500) or ""),
+                description=f"AlertsPopulationPage._aria_labels: read for container={redact_read_error(container)}, selector={redact_read_error(selector)}",
+                retry_on=(PlaywrightError,),
+            )
             cleaned = raw.strip()
             if cleaned:
                 labels.append(cleaned)
@@ -1360,23 +1483,22 @@ class AlertsPopulationPage(AlertsAnalysisPage):
     def _sum_visible_district_marks(self, container: Locator) -> tuple[int, int]:
         """Integers on visible district marks. A hidden mark contributes nothing."""
         marks = container.locator(_DISTRICT_MARKS)
-        try:
-            count = marks.count()
-        except Error:
-            return 0, 0
+        count = self.retry_with_backoff(
+            lambda _retry_step: (marks.count()),
+            description=f"AlertsPopulationPage._sum_visible_district_marks: read for container={redact_read_error(container)}",
+            retry_on=(PlaywrightError,),
+        )
         total = 0
         included = 0
         for index in range(count):
             mark = marks.nth(index)
-            try:
-                if not mark.is_visible():
-                    continue
-            except Error:
+            if self.retry_with_backoff(lambda _retry_step: (not mark.is_visible()), description=f"AlertsPopulationPage._sum_visible_district_marks: read for container={redact_read_error(container)}", retry_on=(PlaywrightError,)):
                 continue
-            try:
-                raw = mark.get_attribute("aria-label", timeout=300) or ""
-            except Error:
-                continue
+            raw = self.retry_with_backoff(
+                lambda _retry_step: (mark.get_attribute("aria-label", timeout=300) or ""),
+                description=f"AlertsPopulationPage._sum_visible_district_marks: read for container={redact_read_error(container)}",
+                retry_on=(PlaywrightError,),
+            )
             value = _integer_from_mark_label(raw)
             if value is None:
                 continue
@@ -1388,18 +1510,16 @@ class AlertsPopulationPage(AlertsAnalysisPage):
         """Integers from visible district rows. A hidden row contributes nothing."""
         column = self._header_index(container, "התרעות")
         rows = container.get_by_role("row")
-        try:
-            count = rows.count()
-        except Error:
-            return 0, 0
+        count = self.retry_with_backoff(
+            lambda _retry_step: (rows.count()),
+            description=f"AlertsPopulationPage._sum_visible_district_rows: read for container={redact_read_error(container)}",
+            retry_on=(PlaywrightError,),
+        )
         total = 0
         included = 0
         for index in range(count):
             row = rows.nth(index)
-            try:
-                if not row.is_visible():
-                    continue
-            except Error:
+            if self.retry_with_backoff(lambda _retry_step: (not row.is_visible()), description=f"AlertsPopulationPage._sum_visible_district_rows: read for container={redact_read_error(container)}", retry_on=(PlaywrightError,)):
                 continue
             value = self._visible_district_value(row, column)
             if value is None:
@@ -1410,14 +1530,15 @@ class AlertsPopulationPage(AlertsAnalysisPage):
 
     def _visible_district_value(self, row: Locator, column: int | None) -> int | None:
         """Alerts integer in one visible district row, or none for a header or a summary."""
-        try:
-            payload = row.evaluate(_ROW_CELLS_JS)
-        except Error:
-            return None
+        payload = self.retry_with_backoff(
+            lambda _retry_step: (row.evaluate(_ROW_CELLS_JS)),
+            description=f"AlertsPopulationPage._visible_district_value: read for row={redact_read_error(row)}, column={redact_read_error(column)}",
+            retry_on=(PlaywrightError,),
+        )
         if not payload or not payload.get("cells"):
             return None
         cells = payload["cells"]
-        texts = [_plain_cell(cell["text"]) for cell in cells]
+        texts = [normalize_text(cell["text"], rules=CELL_TEXT) for cell in cells]
         if any(text == 'סה"כ' or text.startswith('סה"כ') for text in texts):
             return None
         if column is not None and column < len(cells):
@@ -1437,14 +1558,15 @@ class AlertsPopulationPage(AlertsAnalysisPage):
         self, row: Locator, column: int | None
     ) -> tuple[str | None, int | None]:
         """District name and alerts integer, or empty for a header or a summary."""
-        try:
-            payload = row.evaluate(_ROW_CELLS_JS)
-        except Error:
-            return None, None
+        payload = self.retry_with_backoff(
+            lambda _retry_step: (row.evaluate(_ROW_CELLS_JS)),
+            description=f"AlertsPopulationPage._visible_district_label: read for row={redact_read_error(row)}, column={redact_read_error(column)}",
+            retry_on=(PlaywrightError,),
+        )
         if not payload or not payload.get("cells"):
             return None, None
         cells = payload["cells"]
-        texts = [_plain_cell(cell["text"]) for cell in cells]
+        texts = [normalize_text(cell["text"], rules=CELL_TEXT) for cell in cells]
         if any(text == 'סה"כ' or text.startswith('סה"כ') for text in texts):
             return None, None
         label = next(
@@ -1497,19 +1619,19 @@ class AlertsPopulationPage(AlertsAnalysisPage):
             )
             if name != title
         ]
-        ancestor = (
-            "ancestor::*[contains(@class,'visualContainer')"
-            " or contains(@class,'visual-container')]"
+        return find_visual_container(
+            None,
+            title,
+            anchor=title_node,
+            options=VisualContainerOptions(
+                selection="walk",
+                ancestor_paths=("xpath=" + VISUAL_ANCESTOR,),
+                max_depth=11,
+                include_anchor=True,
+                accept=lambda node: self._container_is_one_chart(node, others),
+                missing="raise",
+            ),
         )
-        if self._container_is_one_chart(title_node, others):
-            return title_node
-        for index in range(1, 12):
-            node = title_node.locator(f"xpath={ancestor}[{index}]")
-            if node.count() == 0:
-                break
-            if self._container_is_one_chart(node, others):
-                return node
-        raise AssertionError(f"Chart {title!r} has no visual container")
 
     def _title_anchor(self, title: str) -> Locator:
         """Visible title, or the group whose accessible name is that title.
@@ -1526,11 +1648,8 @@ class AlertsPopulationPage(AlertsAnalysisPage):
             # Power BI exposes this title as "גרף התרעות and ממוצע by שעה".
             # That name is not the Hebrew constant, and it is often not visible.
             group = frame.get_by_role("group", name=self._HOUR_CHART_GROUP)
-            try:
-                if group.count() > 0:
-                    return group.first
-            except Error:
-                pass
+            if self.retry_with_backoff(lambda _retry_step: (group.count() > 0), description=f"AlertsPopulationPage._title_anchor: read for title={redact_read_error(title)}", retry_on=(PlaywrightError,)):
+                return group.first
             # A hidden tooltip is not the chart. The title must sit in a visual.
             attached = self._node_in_visual(frame.get_by_text(title))
             if attached is None:
@@ -1551,24 +1670,23 @@ class AlertsPopulationPage(AlertsAnalysisPage):
             "xpath=ancestor::*[contains(@class,'visualContainer')"
             " or contains(@class,'visual-container')][1]"
         )
-        try:
-            count = nodes.count()
-        except Error:
-            return None
+        count = self.retry_with_backoff(
+            lambda _retry_step: (nodes.count()),
+            description=f"AlertsPopulationPage._node_in_visual: read for nodes={redact_read_error(nodes)}",
+            retry_on=(PlaywrightError,),
+        )
         for index in range(count):
             node = nodes.nth(index)
-            try:
-                if node.locator(ancestor).count() > 0:
-                    return node
-            except Error:
-                continue
+            if self.retry_with_backoff(lambda _retry_step: (node.locator(ancestor).count() > 0), description=f"AlertsPopulationPage._node_in_visual: read for nodes={redact_read_error(nodes)}", retry_on=(PlaywrightError,)):
+                return node
         return None
 
     def _container_is_one_chart(self, node: Locator, other_titles: list[str]) -> bool:
-        try:
-            text = node.inner_text(timeout=2000) or ""
-        except Error:
-            return False
+        text = self.retry_with_backoff(
+            lambda _retry_step: (node.inner_text(timeout=2000) or ""),
+            description=f"AlertsPopulationPage._container_is_one_chart: read for other_titles={redact_read_error(other_titles)}",
+            retry_on=(PlaywrightError,),
+        )
         if not any(character.isdigit() for character in text):
             return False
         return not any(other in text for other in other_titles)
@@ -1589,28 +1707,32 @@ class AlertsPopulationPage(AlertsAnalysisPage):
     def _fill_input(self, label_prefix: str, value: str) -> None:
         """Fill an input by Hebrew aria-label prefix, or the English pair."""
         frame = self._report_frame()
-        field = frame.locator(f"input[aria-label^='{label_prefix}']")
+        labels = [label_prefix]
         english = self._DATE_LABEL_EN.get(label_prefix)
         if english:
-            field = field.or_(frame.locator(f"input[aria-label^='{english}']"))
-        self._commit_field(field.first, value)
+            labels.append(english)
+        self._commit_field(find_input(frame, labels), value)
 
     def _fill_exact(self, label: str, value: str) -> None:
-        field = self._report_frame().locator(f"input[aria-label='{label}']").first
+        field = find_input(self._report_frame(), [label], exact=True)
         self._commit_field(field, value)
 
     def _dismiss_overlay(self) -> None:
         """Close a date picker or menu whose backdrop would block the next click."""
-        backdrop = self._report_frame().locator(".cdk-overlay-backdrop-showing")
-        if backdrop.count() == 0:
-            return
-        backdrop.first.click()
+        self.dismiss_overlay()
 
     def _commit_field(self, field: Locator, value: str) -> None:
         """Fill one input. A forced click reaches it under a leftover backdrop."""
-        self._dismiss_overlay()
-        expect(field).to_be_visible(timeout=self.timeout)
-        field.click(force=True)
-        field.fill(value)
-        field.press("Enter")
-        self._dismiss_overlay()
+        fill_input(
+            self.page,
+            field,
+            value,
+            options=InputOptions(
+                click="force",
+                require_visible=True,
+                timeout_ms=self.timeout,
+                commit=("Enter",),
+                before=self._dismiss_overlay,
+                after=self._dismiss_overlay,
+            ),
+        )

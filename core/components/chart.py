@@ -15,6 +15,7 @@ from typing import Literal
 from playwright.sync_api import FrameLocator, Locator, Page, expect
 
 from config.settings import settings
+from core.base_page import BasePage, resolve_retry_page
 from core.components.kpi import normalize_kpi_text
 from core.components.visual import (
     classify_presence,
@@ -22,8 +23,11 @@ from core.components.visual import (
     displayed_title_text,
     scope_host,
 )
+from playwright.sync_api import Error as PlaywrightError
+from core.errors import redact_read_error
+from core.components.visual import VISUAL_GROUP_ANCESTOR, VISUAL_HOST_ANCESTORS, VisualContainerOptions, find_visual_container
+from core.text import dedupe_doubled, strip_bidi
 
-_BIDI_MARKS = ("\u200f", "\u200e", "\u202a", "\u202b", "\u202c")
 _COMPACT_NUMBER = re.compile(r"-?\d[\d.,\u00a0\u202f]*\d|-?\d")
 _PURE_NUMBER = re.compile(r"-?\d[\d.,\u00a0\u202f ]*%?")
 _PERCENT_LABEL = re.compile(r"-?\d[\d.,\s]*\(\s*\d+([.,]\d+)?\s*%\s*\)")
@@ -33,14 +37,6 @@ _TICKS = (
     "svg text, .axis text, [class*='tick'] text, "
     "[class*='category'] text, [class*='dataLabel'] text"
 )
-
-
-def _strip_bidi(raw: str) -> str:
-    """Remove the invisible RTL/LTR marks Power BI injects around text."""
-    text = raw or ""
-    for mark in _BIDI_MARKS:
-        text = text.replace(mark, "")
-    return text
 
 
 def _parse_token(token: str | None) -> int | float | None:
@@ -57,15 +53,6 @@ def _parse_token(token: str | None) -> int | float | None:
     if number.is_integer():
         return int(number)
     return number
-
-
-def _dedupe_doubled(text: str) -> str:
-    """Collapse a label Power BI painted twice in one text node."""
-    if len(text) >= 4 and len(text) % 2 == 0:
-        half = len(text) // 2
-        if text[:half] == text[half:]:
-            return text[:half]
-    return text
 
 
 def _is_pure_number(text: str) -> bool:
@@ -152,7 +139,7 @@ def parse_mark_label(raw: str) -> tuple[str, str | None, int | float] | None:
     Two remaining parts are category then series. Returns None when no number
     is present.
     """
-    cleaned = _strip_bidi(raw).strip()
+    cleaned = strip_bidi(raw or "").strip()
     if not cleaned:
         return None
     compact = [token.strip() for token in _COMPACT_NUMBER.findall(cleaned)]
@@ -224,53 +211,60 @@ class Chart:
         page: Page,
         frame: FrameLocator,
         timeout_ms: int | None = None,
+        *,
+        retry_page: BasePage | None = None,
     ) -> None:
         self._page = page
         self._frame = frame
         self._timeout = (
             timeout_ms if timeout_ms is not None else settings.DEFAULT_TIMEOUT
         )
+        self._retry_page = retry_page
+
+    def retry_owner(self) -> BasePage:
+        """Return the page object that performs this component's read retries."""
+        owner = getattr(self, "_retry_page", None)
+        if owner is None:
+            owner = resolve_retry_page(
+                self._page, timeout_ms=getattr(self, "_timeout", settings.DEFAULT_TIMEOUT)
+            )
+            self._retry_page = owner
+        return owner
+
 
     def _container(self, title: str, scope: str | None) -> Locator:
         """Visual that contains the opaque title anchor. Not a report-specific id."""
         host = scope_host(self._frame, scope)
-        pattern = re.compile(re.escape(title))
-        title_node = host.get_by_text(pattern).first
-        for xpath in (
-            'xpath=ancestor::*[contains(@class,"visualContainerHost")][1]',
-            'xpath=ancestor::*[contains(@class,"visual-container-host")][1]',
-            'xpath=ancestor::*[contains(@class,"visualContainer")][1]',
-            'xpath=ancestor::*[contains(@class,"visual-container")][1]',
-            'xpath=ancestor::*[@role="group"][1]',
-        ):
-            try:
-                node = title_node.locator(xpath)
-                if node.count() > 0:
-                    return node.first
-            except Exception:
-                continue
-        named = host.get_by_role("group", name=pattern)
-        try:
-            if named.count() > 0:
-                return named.first
-        except Exception:
-            pass
-        return title_node
+        return find_visual_container(
+            host,
+            title,
+            options=VisualContainerOptions(
+                lookup=("regex",),
+                ancestor_paths=VISUAL_HOST_ANCESTORS + (VISUAL_GROUP_ANCESTOR,),
+                fallback_named_group=True,
+                retry=True,
+                context=lambda: f"Chart._container: read for title={redact_read_error(title)}",
+                missing="anchor",
+            ),
+            retry_page=self.retry_owner(),
+        )
 
     def _texts(self, root: Locator, selector: str, limit: int = 60) -> list[str]:
         """Visible text nodes under ``root``, bidi marks removed, blanks dropped."""
         nodes = root.locator(selector)
         found: list[str] = []
-        try:
-            count = min(nodes.count(), limit)
-        except Exception:
-            return found
+        count = self.retry_owner().retry_with_backoff(
+            lambda _retry_step: (min(nodes.count(), limit)),
+            description=f"Chart._texts: read for root={redact_read_error(root)}, selector={redact_read_error(selector)}",
+            retry_on=(PlaywrightError,),
+        )
         for index in range(count):
-            try:
-                text = nodes.nth(index).text_content(timeout=500) or ""
-            except Exception:
-                continue
-            cleaned = _dedupe_doubled(_strip_bidi(text).strip())
+            text = self.retry_owner().retry_with_backoff(
+                lambda _retry_step: (nodes.nth(index).text_content(timeout=500) or ""),
+                description=f"Chart._texts: read for root={redact_read_error(root)}, selector={redact_read_error(selector)}",
+                retry_on=(PlaywrightError,),
+            )
+            cleaned = dedupe_doubled(strip_bidi(text or "").strip())
             if cleaned:
                 found.append(cleaned)
         return found
@@ -291,18 +285,20 @@ class Chart:
         """Prefer each data mark's accessible name."""
         nodes = container.locator(_MARKS)
         points: list[tuple[str, str | None, int | float]] = []
-        try:
-            total = min(nodes.count(), 80)
-        except Exception:
-            return points
+        total = self.retry_owner().retry_with_backoff(
+            lambda _retry_step: (min(nodes.count(), 80)),
+            description=f"Chart._points_from_marks: read for container={redact_read_error(container)}",
+            retry_on=(PlaywrightError,),
+        )
         for index in range(total):
             node = nodes.nth(index)
             raw = ""
             for attr in ("aria-label", "title"):
-                try:
-                    value = node.get_attribute(attr, timeout=500)
-                except Exception:
-                    value = None
+                value = self.retry_owner().retry_with_backoff(
+                    lambda _retry_step: (node.get_attribute(attr, timeout=500)),
+                    description=f"Chart._points_from_marks: read for container={redact_read_error(container)}",
+                    retry_on=(PlaywrightError,),
+                )
                 if value:
                     raw = value
                     break
@@ -356,7 +352,7 @@ class Chart:
         """Categories, legend series, and a data-mark count for presence."""
         legend = self._legend_names(container, title_text)
         points = self._points_from_marks(container)
-        mark_count = count_data_marks(container)
+        mark_count = count_data_marks(container, retry_page=self.retry_owner())
         if points:
             categories, series = _assemble(points, legend)
             return categories, series, max(mark_count, len(points))
@@ -379,7 +375,7 @@ class Chart:
         """Read one bar or column visual located by an opaque title anchor."""
         container = self._container(title, scope)
         expect(container).to_be_visible(timeout=self._timeout)
-        shown = displayed_title_text(container)
+        shown = displayed_title_text(container, retry_page=self.retry_owner())
         categories, series, mark_count = self._parse(container, shown)
         state = reading_state(categories, mark_count)
         if state == "empty":
@@ -410,4 +406,4 @@ class Chart:
         """Full title currently shown. May be longer than the lookup anchor."""
         container = self._container(title, scope)
         expect(container).to_be_visible(timeout=self._timeout)
-        return displayed_title_text(container)
+        return displayed_title_text(container, retry_page=self.retry_owner())

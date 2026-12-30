@@ -11,10 +11,24 @@ description: "Task list template for feature implementation"
 
 **Tests**: The examples below include test tasks. Tests are OPTIONAL unless the
 feature touches `core/portal`, `ReportShell`, or shared page-object navigation —
-then fleet smoke validation (`pytest` on `tests/ui/fleet_dashboard/`) is
+then fleet smoke validation (`pytest` on `tests/ui/fleet/`) is
 MANDATORY and MUST appear as a task that gates completion.
 
 **Organization**: Tasks are grouped by user story to enable independent implementation and testing of each story.
+
+**Constitution requirements**:
+
+- Divide every feature into small delivery steps. Each step MUST end with a
+  verification task that can be run independently, and that verification MUST
+  pass before a dependent step begins.
+- Every refactoring MUST include tasks to record baseline results, compare
+  results after the change, and list and explain each pass/fail/skip change.
+  Refactoring MUST NOT change what a test validates.
+- Tasks that add or change readers MUST verify that a failed read causes a
+  test failure, never an empty value or a skip.
+- Implementation tasks MUST keep all dashboard-specific knowledge out of
+  `core/`, reuse the single implementation of shared logic, and avoid
+  importing `_private` functions across modules.
 
 ## Format: `[ID] [P?] [Story] Description`
 
@@ -26,7 +40,9 @@ MANDATORY and MUST appear as a task that gates completion.
 
 - **Validation Core**: `core/portal/` (Layer 0), `core/components/` (Layer 2
   visual readers), `pages/<report>/` (domain pages), `data/<report>/` (Layer 3),
-  `tests/ui/<suite>/` (smoke), `tests/e2e/`, `db/connection.py` (generic),
+  `tests/ui/<report>/` (smoke), `tests/sanity/<report>/` (golden YAML),
+  `tests/e2e/<report>/` (database), `tests/plugins/` (pytest plugins),
+  `db/connection.py` (generic),
   `db/clients/<report>.py` (report SQL)
 - **Single project**: `src/`, `tests/` at repository root
 - **Web app**: `backend/src/`, `frontend/src/`
@@ -169,8 +185,14 @@ Examples of foundational tasks (adjust based on your project):
 - [ ] TXXX [P] Additional unit tests (if requested) in tests/unit/
 - [ ] TXXX Security hardening
 - [ ] TXXX Run quickstart.md validation
-- [ ] TXXX Run fleet smoke tests (`pytest tests/ui/fleet_dashboard/`) —
+- [ ] TXXX Run fleet smoke tests (`pytest tests/ui/fleet/`) —
   MUST pass 100% after Layer 0 or navigation changes
+- [ ] TXXX For refactoring, compare before/after test results, confirm tests
+  validate the same behavior, and list and explain every pass/fail/skip change
+- [ ] TXXX Verify that failed reads fail tests and do not return empty values
+  or cause skips
+- [ ] TXXX Review changes for dashboard-specific knowledge in `core/`,
+  duplicated shared logic, and cross-module imports of `_private` functions
 
 ---
 
@@ -241,6 +263,8 @@ Task: "Create [Entity2] model in src/models/[entity2].py"
 3. Add User Story 2 → Test independently → Deploy/Demo
 4. Add User Story 3 → Test independently → Deploy/Demo
 5. Each story adds value without breaking previous stories
+6. Within each story, deliver small steps and verify each step before
+   proceeding to a dependent step
 
 ### Parallel Team Strategy
 

@@ -5,6 +5,12 @@ from pathlib import Path
 import yaml
 
 
+def load_yaml(path: Path):
+    """Return the complete contents of a UTF-8 YAML file."""
+    with Path(path).open(encoding="utf-8") as handle:
+        return yaml.safe_load(handle)
+
+
 def load_dashboard(path: Path) -> dict:
     """Return the ``dashboard`` mapping from a UTF-8 YAML file.
 
@@ -14,8 +20,7 @@ def load_dashboard(path: Path) -> dict:
     location = Path(path)
     if not location.is_file():
         raise AssertionError(f"schema: {location}: file is missing")
-    with location.open(encoding="utf-8") as handle:
-        loaded = yaml.safe_load(handle)
+    loaded = load_yaml(location)
     if not isinstance(loaded, dict):
         raise AssertionError(f"schema: {location}: root is not a mapping")
     block = loaded.get("dashboard")

@@ -147,6 +147,21 @@ Expected Result: Row without an integer is omitted.
         assert rows_to_label_values([{"name": "alpha", "share": "50%"}]) == {}
 
 
+def test_subunit_code_stays_when_the_count_is_a_separate_cell():
+    """Objective: A SubUnit code stays on the label when the count is a separate cell.
+
+    Preconditions / Active Filters: None. The row is a Show-as-a-table mapping.
+
+    Test Steps:
+    1. Convert a hierarchy label that ends with the SubUnit code, plus a count cell.
+
+    Expected Result: The label keeps גלמ"ר דן 7721 and the count stays 5.
+    """
+    with validation_step("The SubUnit code stays on the label."):
+        rows = [{"name": 'מחוז דן, גלמ"ר דן 7721', "count": "5"}]
+        assert rows_to_label_values(rows) == {'מחוז דן, גלמ"ר דן 7721': 5}
+
+
 def test_empty_rows_return_an_empty_mapping():
     """Objective: Empty rows return an empty mapping.
 

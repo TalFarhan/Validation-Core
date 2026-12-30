@@ -1,7 +1,7 @@
 """Public Shelters report — Layer 0 binding only (no slicers / KPIs).
 
 Gated behind an ArcGIS secondary-auth/entry screen shown after the catalog
-click; ``_bypass_secondary_auth`` drives it via the shared helper.
+click; ``secondary_auth_handler`` registers the shared sign-in flow.
 """
 
 from playwright.sync_api import Page
@@ -25,7 +25,6 @@ class PublicSheltersPage(ReportShell):
             exact=True,
         )
 
-    def _bypass_secondary_auth(self) -> None:
-        # Dismiss the ArcGIS secondary sign-in shown after the catalog click.
-        # No-op when the screen is absent (reused/saved session).
-        bypass_secondary_auth(self.page)
+    # Run the existing secondary sign-in shown after the catalog click.
+    # No-op when the screen is absent (reused/saved session).
+    secondary_auth_handler = staticmethod(bypass_secondary_auth)

@@ -1,8 +1,8 @@
 """Shared `dashboard` fixture body for Layer 0 report suites.
 
 Each suite that is not the fleet report shadows `dashboard` locally by binding
-its page class. Fleet and e2e register their own `dashboard` fixture. The root
-conftest keeps the browser session only.
+its page class. Fleet and e2e register their own `dashboard` fixture. The browser
+plugin in `tests/plugins/browser.py` keeps the browser session only.
 """
 
 from __future__ import annotations

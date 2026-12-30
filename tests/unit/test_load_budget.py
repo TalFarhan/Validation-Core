@@ -29,7 +29,7 @@ def test_load_budget_is_longer_than_the_action_budget():
         settings_text = _text("config/settings.py")
         assert '_env("DEFAULT_TIMEOUT", "15000")' in settings_text
         assert '_env("DASHBOARD_LOAD_SLA_MS", "30000")' in settings_text
-        conftest = _text("conftest.py")
+        conftest = _text("tests/plugins/browser.py")
         assert "set_default_navigation_timeout(settings.LOAD_TIMEOUT_MS)" in conftest
         assert "set_default_timeout(settings.DEFAULT_TIMEOUT)" in conftest
         assert "LOAD_TIMEOUT" not in _text("core/components/visual_table.py")

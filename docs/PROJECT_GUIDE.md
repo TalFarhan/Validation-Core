@@ -98,7 +98,7 @@ flowchart TD
 | איזה גרף, ואיזו שורת סיכום לדלג? | הדוח | `read_chart_segments` בצי, עם האסימון `סה"כ` |
 | מה המספר הנכון? | החוזה | YAML, או SQL ב-`db/clients/` |
 
-אחרי שינוי בקורא גנרי, שער העשן של הצי (`tests/ui/fleet_dashboard/`) חייב לעבור. זה החוזה של השכבה המשותפת.
+אחרי שינוי בקורא גנרי, שער העשן של הצי (`tests/ui/fleet/`) חייב לעבור. זה החוזה של השכבה המשותפת.
 
 ### 2.2 חמש משפחות בדיקה
 
@@ -111,10 +111,10 @@ flowchart TD
 
 | קובץ | תרחיש קפוא | מי צורך אותו |
 |------|------------|--------------|
-| `data/fleet/db_sanity_all.yaml` | תמונת צי: סיכום, פילוח יחידות, מקור משיכה, קטגוריות, סיבות זיכוי, שורות כרטסת | `tests/sanity/fleet_dashboard/` |
-| `data/alerts/db_sanity_am_kalavi.yaml` | מבצע "עם כלביא" במסך תמונת מצב, וטווח תאריכים במסך אוכלוסייה | `tests/sanity/status_picture_dashboard/`, `tests/sanity/alerts_analysis_dashboard/` |
-| `data/credit/db_sanity_purim2026.yaml` | פורים 2026: KPI, מגמות, התרעות יומיות, טבלת ייצוא | `tests/sanity/credit_consumption_dashboard/` |
-| `data/hasbara/db_sanity.yaml` | פניות הסברה, מענה כתוב, אוקטובר 2026 | הקובץ קיים. אין עדיין סוויטת טסטים שקוראת אותו |
+| `data/fleet/db_sanity_all.yaml` | תמונת צי: סיכום, פילוח יחידות, מקור משיכה, קטגוריות, סיבות זיכוי, שורות כרטסת | `tests/sanity/fleet/` |
+| `data/alerts_analysis/db_sanity_am_kalavi.yaml` | מבצע "עם כלביא" במסך תמונת מצב, וטווח תאריכים במסך אוכלוסייה | `tests/sanity/alerts_analysis/`, `tests/sanity/alerts_analysis/` |
+| `data/credit_consumption/db_sanity_purim2026.yaml` | פורים 2026: KPI, מגמות, התרעות יומיות, טבלת ייצוא | `tests/sanity/credit_consumption/` |
+| `data/public_inquiries/db_sanity.yaml` | פניות הסברה, מענה כתוב, אוקטובר 2026 | הקובץ קיים. אין עדיין סוויטת טסטים שקוראת אותו |
 
 דוגמה מהצי. ה-YAML מחזיק את המספרים. הטסט לא ממציא אותם:
 
@@ -126,10 +126,10 @@ units_breakdown:
   מחוז צפון: 71
 ```
 
-הטסט של הגרף קורא את הוויזואל דרך "הצג כטבלה" ומשווה כל תווית לערך בקובץ. אם הגרף לא חשף אף תווית מהרשומה, הבדיקה מדווחת `skip`. ערך גלוי שגוי הוא כשל.
+הטסט של הגרף קורא את הוויזואל דרך "הצג כטבלה" ומשווה כל תווית לערך בקובץ. אם הגרף לא חשף אף תווית מהרשומה, הבדיקה הקיימת מדווחת `skip`. לפי עיקרון IX ב[חוקה](../.specify/memory/constitution.md), קריאה שנכשלה חייבת לגרום לכשל של הטסט, ולא לערך ריק או ל-`skip`. ערך גלוי שגוי הוא כשל.
 
 **ג. Parity — YAML עם SQL, קוראים גנריים**  
-`data/alerts/alerts_contract.yaml` אינו רשימת מספרים. כל מדד הוא:
+`data/alerts_analysis/alerts_contract.yaml` אינו רשימת מספרים. כל מדד הוא:
 
 - `name` — כותרת הוויזואל על המסך
 - `visual` — `kpi`, `gauge`, `chart` או `map`
@@ -138,15 +138,15 @@ units_breakdown:
 
 `tests/helpers/db_parity_engine.py` (`validate_dashboard_generic`) טוען את הרשימה, קורא את המסך עם `KPI` ו-`Chart`, מריץ את ה-SQL דרך לקוח שמספק `scalar` / `rows` / `cell`, ונכשל על פער.  
 המנוע לא יודע שזו התרעה. הכותרת וה-SQL נשארים בקובץ.  
-הטסט `tests/ui/alerts_analysis_dashboard/test_db_parity.py` מסומן `db_parity` וכרגע מדולג (`skip`), כדי שהמיקוד יישאר על רשומת הזהב.
+הטסט `tests/e2e/alerts_analysis/test_db_parity.py` מסומן `db_parity` וכרגע מדולג (`skip`), כדי שהמיקוד יישאר על רשומת הזהב.
 
 **ד. מחסן חי בלי YAML של מספרים — הצי**  
-`tests/e2e/` משווה KPI, טבלה, גרפים וטולטיפים אל `db/clients/fleet.py`.  
+`tests/e2e/fleet/` משווה KPI, טבלה, גרפים וטולטיפים אל `db/clients/fleet.py`.  
 הפילטרים שמפעילים את התרחיש יושבים ב-`data/fleet/filters.json` וב-`data/fleet/filter_matrix.json`.  
 המיפוי העסקי KPI ↔ טבלה ↔ טסט מתועד ב-[`COVERAGE_CATALOG.md`](COVERAGE_CATALOG.md).
 
 **ה. אינווריאנטים על המסך**  
-`tests/ui/alerts_analysis_dashboard/test_population_invariants.py` לא פונה ל-YAML ולמחסן.  
+`tests/ui/alerts_analysis/test_population_invariants.py` לא פונה ל-YAML ולמחסן.  
 הוא בודק שהמסך עקבי עם עצמו: ניקוי פילטרים מחזיר את התמונה, וסכום שעות היום והלילה שווה לגרף בלי המתג.
 
 ### 2.3 מה קורה בפועל בריצה אחת של רשומת זהב
@@ -203,12 +203,14 @@ units_breakdown:
 
 | דוח | מחלקה | קובץ |
 |-----|--------|------|
-| צי | `MainDashboardPage` | `pages/fleet_dashboard/main_dashboard_page.py` |
+| צי | `MainDashboardPage` | `pages/fleet/page.py` |
 | התרעות | `AlertsAnalysisPage` | `pages/alerts_analysis/page.py` |
 | אוכלוסייה (עמוד 2 של התרעות) | `AlertsPopulationPage` | `pages/alerts_analysis/population_page.py` |
-| תמונת מצב (עמוד 1 של התרעות) | `StatusPicturePage` | `pages/status_picture/status_picture_page.py` |
-| צריכת אשראי | `CreditConsumptionPage` | `pages/credit_consumption/credit_consumption_page.py` |
+| תמונת מצב (עמוד 1 של התרעות) | `StatusPicturePage` | `pages/alerts_analysis/status_picture_page.py` |
+| צריכת אשראי | `CreditConsumptionPage` | `pages/credit_consumption/page.py` |
 | שאר המוצרים | מחלקה דקה על `ReportShell` | `pages/<שם>/page.py` |
+
+עמודים גדולים מפוצלים לפי תחום אחריות לקבצים נוספים באותה תיקייה, והמחלקה הראשית מרכיבה אותם. כך בנויים `pages/authorities_status/`, `pages/public_inquiries/` ו־`pages/hosen_status/`.
 
 ### 3.3 שכבה 2 — `core/components/`
 
@@ -220,6 +222,21 @@ units_breakdown:
 | `visual.py` | scope, ריק מול אפס, ספירת סימנים | שמות דוחות |
 | `visual_table.py` | קליק ימני, "הצג כטבלה" / "Show as a table", קריאת גריד, "חזרה לדוח" | כותרת גרף של הצי, אסימון `סה"כ` |
 
+#### Shared Power BI actions
+
+Dashboard pages use these public actions and supply their own titles, labels, and generic options.
+
+| Action | Public API |
+| --- | --- |
+| Dismiss a menu or backdrop | `ReportShell.dismiss_overlay(options=OverlayOptions(...), target=...)`. Standalone components call `ReportShell.dismiss_overlay_for(page, frame_provider, options=..., target=...)`. |
+| Secondary authentication | A gated dashboard sets `secondary_auth_handler = staticmethod(bypass_secondary_auth)`. `ReportShell` dispatches the handler; the default is a no-op. The sign-in flow remains in `pages/secondary_auth.py`. |
+| Find a visual container | `find_visual_container(root, title, anchor=..., options=VisualContainerOptions(...), retry_page=...)` in `core/components/visual.py`. |
+| Find and fill an input | `find_input(frame, labels, exact=...)` and `fill_input(page, target, value, options=InputOptions(...), retry_page=...)` in `core/components/input.py`. |
+| Read a KPI | `KPI.read(title, container=..., scope=..., options=KPIReadOptions(...))`, `read_kpi_locator(locator, output=...)`, and `read_kpi_snapshot(title, options)` in `core/components/kpi.py`. |
+| Scroll a virtual grid | `scroll_grid(grid, mode)` and `wait_for_grid_paint(grid)` in `core/components/virtual_grid.py`. |
+
+`tests/unit/test_core_public_imports.py` checks that dashboard pages use only public functions from `core/`.
+
 ### 3.4 שכבה 3 — `data/<report>/`
 
 `core/` לא קורא את הקבצים האלה.
@@ -229,28 +246,32 @@ units_breakdown:
 | `data/fleet/db_sanity_all.yaml` | רשומת זהב של הצי |
 | `data/fleet/filters.json` | ערכי סלייסר לתרחישים |
 | `data/fleet/filter_matrix.json` | צירופי סינון לרגרסיה |
-| `data/alerts/db_sanity_am_kalavi.yaml` | רשומת זהב של שני מסכי ההתרעות |
-| `data/alerts/alerts_contract.yaml` | חוזה parity: כותרת + SQL |
-| `data/credit/db_sanity_purim2026.yaml` | רשומת זהב פורים 2026 |
-| `data/hasbara/db_sanity.yaml` | רשומת זהב להסברה, בלי סוויטה עדיין |
+| `data/alerts_analysis/db_sanity_am_kalavi.yaml` | רשומת זהב של שני מסכי ההתרעות |
+| `data/alerts_analysis/alerts_contract.yaml` | חוזה parity: כותרת + SQL |
+| `data/credit_consumption/db_sanity_purim2026.yaml` | רשומת זהב פורים 2026 |
+| `data/public_inquiries/db_sanity.yaml` | רשומת זהב להסברה, בלי סוויטה עדיין |
 | `data/raw/*.xlsx` | ייצוא גולמי של טבלאות הצי |
 
 ### 3.5 מחסן — `db/`
 
 `db/connection.py` בונה מחרוזת `mssql+pyodbc` עם `Trusted_Connection`. הוא לא מכיל SQL עסקי.  
-`db/clients/fleet.py` ו-`db/clients/alerts.py` הם קריאה בלבד, קובץ לכל דוח.  
-`core/` לא מייבא את `db.clients`. ה-`conftest` בשורש לא מייבא עמוד של דוח ולא לקוח SQL, כדי שאיסוף בדיקות של דוח אחד לא יטען דוח אחר.
+`db/clients/fleet.py` ו-`db/clients/alerts_analysis.py` הם קריאה בלבד, קובץ לכל דוח.  
+`core/` לא מייבא את `db.clients`. ה-`conftest` בשורש והתוספים שב־`tests/plugins/` לא מייבאים עמוד של דוח ולא לקוח SQL, כדי שאיסוף בדיקות של דוח אחד לא יטען דוח אחר.
 
 ### 3.6 בדיקות ועוזרים
 
 | נתיב | תפקיד |
 |------|--------|
-| `tests/conftest.py` | דפדפן, סשן, התחברות, דוח ריצה |
+| `conftest.py` | רישום תוספי pytest |
+| `tests/plugins/` | דפדפן, סשן, התחברות, אבחון כשלים, דוח ריצה |
 | `tests/helpers/dashboard_fixture.py` | `bind_dashboard` — פותח את מחלקת העמוד על הטאב המשותף |
 | `tests/helpers/db_parity_engine.py` | המנוע הגנרי של חוזה ה-YAML |
+| `core/text.py` | מודול נרמול הטקסט המשותף: הסרת תווי BiDi, קיפול מירכאות, רווחים, מספרים ותאריכים. סקריפטי דפדפן מקבלים את תווי ה־BiDi דרך `render_bidi_patterns` |
+| `tests/helpers/sanity_yaml/loader.py` | `load_yaml` ו־`load_dashboard` — טעינת כל קובצי ה־YAML |
+| `tests/helpers/sanity_yaml/compare.py` | `assert_matches` — מנוע ההשוואה המשותף לרשומות זהב. כל דשבורד מעביר `ComparisonRules` ו־`RowRules` משלו |
 | `tests/ui/<דוח>/` | עשן, פילטרים, אינווריאנטים |
 | `tests/sanity/<דוח>/` | רשומת זהב |
-| `tests/e2e/` | רגרסיית הצי מול המחסן |
+| `tests/e2e/<דוח>/` | רגרסיה מול המחסן |
 | `tests/unit/` | פונקציות טהורות בלי דפדפן |
 | `reports/test_run_report.py` | CSV בעברית: שם, סטטוס, משך, פעולה, שאילתה, פלט |
 
@@ -260,6 +281,33 @@ units_breakdown:
 - טסט מפעיל את הדפדפן דרך אובייקט העמוד.
 - שינוי בשכבה 0 או 2 נמדד מול עשן הצי.
 - שאילתה עסקית נשארת ב-`db/clients/` ונשארת `SELECT`.
+- רפקטורינג אינו משנה את מה שטסט מאמת. כל שינוי בתוצאות pass/fail/skip חייב להיות מפורט ומוסבר.
+- קריאה שנכשלה היא כשל של הטסט, ולא ערך ריק או skip.
+- `core/` אינו מכיל ידע ייחודי לדשבורד מסוים.
+- לוגיקה משותפת קיימת במקום אחד; אסור לייבא פונקציות `_private` בין מודולים.
+- כל פיצ'ר נמסר בשלבים קטנים, שכל אחד מהם ניתן לאימות בנפרד.
+
+### 3.8 Page reader errors, optional UI, and cleanup
+
+**Failed reads.** A reader that supplies data to an assertion must fail explicitly when it cannot locate, retrieve, or parse that data. Raise `ReadError` from `core/errors.py`, chained with `from exc`. The message identifies the page object, reader, step, and target, followed by the original error type and message. Use `redact_read_error()` for diagnostic values. Callers propagate `ReadError` and `LoadTimeoutError`; both inherit from `AssertionError`, so a caller that handles an ordinary assertion must re-raise these two errors first. A failed read must not become an empty value, an omitted assertion, or a skipped test.
+
+**Retries.** Catch specific exceptions, such as `playwright.sync_api.TimeoutError` for waits and `playwright.sync_api.Error` for browser reads. For a repeatable read, use the existing retry method:
+
+```python
+text = self.retry_with_backoff(
+    lambda step_ms: locator.inner_text(timeout=step_ms),
+    description="ReportShell.read_title: read failed for report title",
+    retry_on=(PlaywrightError,),
+)
+```
+
+A successful value, including `0`, `False`, empty text, or an empty collection, is returned immediately. Exhausted retries raise `LoadTimeoutError` with the original cause. Inner `ReadError` and `LoadTimeoutError` propagate without another retry cycle. A closed page or browser fails immediately. Parsing errors (`ValueError`, `TypeError`, `KeyError`) fail immediately with context, and unexpected programming errors propagate. Shared components receive the owning page through the optional `retry_page` argument and use `resolve_retry_page()` when used independently. Existing retry callers that omit `retry_on` retain their previous behavior.
+
+**Optional UI.** Confirm absence with a successful presence check. Document beside the reader which element is optional, which condition is tolerated, and why. For example, a loading spinner may never appear if the report has already loaded; a spinner that appears and remains visible fails. If an optional element is present and its content is required, failing to read that content fails the test. A closed browser is never treated as optional absence.
+
+**Cleanup.** Catch only expected browser errors for browser cleanup and expected file errors for file cleanup. If cleanup fails while another error is active, preserve the original error and attach the cleanup details with `add_note()`. If required cleanup fails after a successful operation, raise a contextual failure. `handle_cleanup_error()` in `core/errors.py` implements this behavior for cleanup performed inside an active exception handler. Supplementary diagnostics for an already failing test may be omitted if collecting them fails, provided the original test failure remains.
+
+Report newly failing tests as findings. Keep assertions, reference data, and skip conditions intact, and run `tests/ui/fleet/` after changing shared or navigation code.
 
 ---
 
@@ -277,7 +325,7 @@ units_breakdown:
 | `pytest -m data` | בדיקות הצי מול המחסן |
 | `pytest -m regression` | רגרסיית הצי: KPI, פילטרים, טבלאות, גרפים |
 | `pytest -m db_parity` | חוזה ה-SQL הגנרי. כרגע מדולג |
-| `pytest tests/ui/fleet_dashboard/` | שער אחרי שינוי בשכבה המשותפת |
+| `pytest tests/ui/fleet/` | שער אחרי שינוי בשכבה המשותפת |
 | `pytest --reportportal` | אותו ריצה, עם דיווח ל-ReportPortal אם המפתח הוגדר |
 
 אחרי ריצה, תחת `result/` (לא ב-git): HTML, CSV בעברית, צילומי מסך, ו-trace כשהמעקב דולק.
@@ -295,7 +343,7 @@ units_breakdown:
 עמוד: `MainDashboardPage`.  
 ארבעה KPI: סה"כ רכבים שנקלטו, סה"כ רכבים בשימוש, רכבים שזוכו, רכבים שווסתו.  
 ארבעה גרפים: מקור משיכה, יחידות, קטגוריות, סיבות זיכוי. טאבים וטבלת רכבים.  
-בדיקות: עשן ו-SLA טעינה, UX של סלייסרים, רגרסיה מול SQL (`tests/e2e/`), רשומת זהב (`data/fleet/db_sanity_all.yaml`).  
+בדיקות: עשן ו-SLA טעינה, UX של סלייסרים, רגרסיה מול SQL (`tests/e2e/fleet/`), רשומת זהב (`data/fleet/db_sanity_all.yaml`).  
 המחסן: `[DIM].[Vehicle]`, `[FACT].[SigningReturnVehicle]`, `[FACT].[VehicleFlow]` דרך `db/clients/fleet.py`.  
 פירוט המידות: [`COVERAGE_CATALOG.md`](COVERAGE_CATALOG.md).
 
@@ -306,12 +354,12 @@ units_breakdown:
 | תמונת מצב, נחיתה | `StatusPicturePage` | אזורי התרעה, אוכלוסייה, סוגי התרעות, עשרת היישובים. בחירת מבצע "עם כלביא" |
 | ניתוח אוכלוסייה, עמוד 2 | `AlertsPopulationPage` | כרטיסי אוכלוסייה, יישובים, היררכיה, גרפי תאריך ושעה |
 
-בנוסף: עשן טריות, אינווריאנטים על עמוד 2, וחוזה parity ב-`data/alerts/alerts_contract.yaml` (ההרצה מדולגת).  
-לקוח SQL: `db/clients/alerts.py`, בסיס `DB_ALERTS_NAME`.
+בנוסף: עשן טריות, אינווריאנטים על עמוד 2, וחוזה parity ב-`data/alerts_analysis/alerts_contract.yaml` (ההרצה מדולגת).  
+לקוח SQL: `db/clients/alerts_analysis.py`, בסיס `DB_ALERTS_NAME`.
 
 **צריכת אשראי** — מילת קטלוג `צריכת אשראי`.  
 עמוד: `CreditConsumptionPage`. סוגר חלון "דף מידע" אם הוא מופיע.  
-שני מסכים ברשומה `data/credit/db_sanity_purim2026.yaml`: סיכום (KPI, מגמות לפי מתג, התרעות יומיות) וייצוא נתונים.  
+שני מסכים ברשומה `data/credit_consumption/db_sanity_purim2026.yaml`: סיכום (KPI, מגמות לפי מתג, התרעות יומיות) וייצוא נתונים.  
 יש גם עשן טריות. אין עדיין לקוח SQL ייעודי במחסן.
 
 ### 5.2 עשן טריות בלבד
@@ -326,13 +374,15 @@ units_breakdown:
 | הערכת מצב רשויות | `AuthoritiesStatusPage` | |
 | תמ"צ חוסן | `HosenStatusPage` | |
 | כשירויות חילוץ במרחב האזרחי | `RescueCapabilitiesPage` | |
-| ניתוח פניות הסברה | `PublicInquiriesPage` | רשומת הזהב של ההסברה כבר ב-`data/hasbara/db_sanity.yaml`, בלי טסטים |
+| ניתוח פניות הסברה | `PublicInquiriesPage` | רשומת הזהב של ההסברה כבר ב-`data/public_inquiries/db_sanity.yaml`, בלי טסטים |
 | תמ"צ אירועים המוניים | `MassEventsPage` | אחרי הקטלוג: מסך כניסה משני (ArcGIS) |
 | תמ"צ שליטה - סטטוס הנחיות מצילות חיים | `LifeSavingGuidelinesPage` | אותו מסך כניסה משני |
 | מערכת המא"יה | `MayaSystemPage` | אותו מסך כניסה משני |
 | תמ"צ מחסים ציבוריים | `PublicSheltersPage` | אותו מסך כניסה משני |
 
 מסך הכניסה המשותף יושב ב-`pages/secondary_auth.py`. `ReportShell` רק קורא ל-hook. מימוש הלחיצות נשאר מחוץ ל-`core/`.
+
+**הערכת מצב רשויות** — `pages/authorities_status/page.py` מכיל את ה-facade‏ `AuthoritiesStatusPage`, שמאחד שבע מחלקות מסך: `AuthoritiesStatusScreen1` עד `AuthoritiesStatusScreen7` בקבצים `pages/authorities_status/screen1.py` עד `pages/authorities_status/screen7.py`. כל אחת מהן יורשת מ-`AuthoritiesStatusCommon` ב-`pages/authorities_status/common.py`, שבו נמצאים הניווט, הפילטרים והקריאה המשותפים. סקריפטי JavaScript ארוכים שמורים ב-`pages/authorities_status/js/`. הטסטים ממשיכים לייבא את `AuthoritiesStatusPage` מ-`pages.authorities_status.page`.
 
 ### 5.3 עומק במבט אחד
 
@@ -342,7 +392,7 @@ units_breakdown:
 | שני מסכים + רשומת זהב + אינווריאנטים + חוזה SQL מדולג | ניתוח התרעות |
 | שני מסכים + רשומת זהב + עשן | צריכת אשראי |
 | הדוח נפתח והכיתוב טרי | שאר עשרת המוצרים |
-| קובץ מספרים בלי סוויטה | הסברה (`data/hasbara/`) |
+| קובץ מספרים בלי סוויטה | הסברה (`data/public_inquiries/`) |
 
 ---
 

@@ -103,6 +103,18 @@
 - **[Entity 1]**: [What it represents, key attributes without implementation]
 - **[Entity 2]**: [What it represents, relationships to other entities]
 
+## Validation and Delivery Constraints *(mandatory)*
+
+- **VC-001**: Refactoring MUST NOT change what a test validates. Any change
+  in pass/fail/skip results MUST be listed and explained.
+- **VC-002**: A failed read MUST cause a test failure, never an empty value
+  or a skip.
+- **VC-003**: `core/` MUST contain no dashboard-specific knowledge.
+- **VC-004**: Shared logic MUST exist in one place. Modules MUST NOT import
+  `_private` functions across modules.
+- **VC-005**: Each feature MUST be delivered in small, independently
+  verifiable steps.
+
 ## Architectural Constraints *(mandatory for core/portal and page-object work)*
 
 <!--
@@ -126,8 +138,10 @@
 - **AC-005**: Layer 2 (`core/components/`) MUST remain report-agnostic when
   present. Domain pages compose `Slicer` and supply definitions plus settle;
   `core/` MUST NOT load `data/<report>/` or hardcode fleet filter names.
-- **AC-006**: Report pages MUST live in `pages/<report>/`. Report SQL MUST
-  live in `db/clients/<report>.py`.
+- **AC-006**: Report pages MUST live in `pages/<report>/`, with the main page
+  in `pages/<report>/page.py`. Report SQL MUST live in `db/clients/<report>.py`.
+  Pages, data, report SQL, and tests of one dashboard MUST use the same
+  `<report>` identifier.
 
 ## Success Criteria *(mandatory)*
 
@@ -143,7 +157,7 @@
 - **SC-003**: [User satisfaction metric, e.g., "90% of users successfully complete primary task on first attempt"]
 - **SC-004**: [Business metric, e.g., "Reduce support tickets related to [X] by 50%"]
 - **SC-005**: [For Layer 0 / navigation refactors] Fleet smoke suite
-  (`tests/ui/fleet_dashboard/`) MUST pass at 100% under `pytest`
+  (`tests/ui/fleet/`) MUST pass at 100% under `pytest`
 
 ## Assumptions
 

@@ -2,29 +2,20 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 import re
 import time
 
-from playwright.sync_api import Locator, Page, expect
+from playwright.sync_api import Error as PlaywrightError
+from playwright.sync_api import Frame, Locator, Page, expect
 from playwright.sync_api import TimeoutError as PlaywrightTimeoutError
 
 from config.settings import settings
-from core.errors import LoadTimeoutError
+from core.errors import LoadTimeoutError, ReadError, handle_cleanup_error, redact_read_error
 from core.portal.page import ReportShell
-from pages.secondary_auth import (
-    _agamim_auth_tab,
-    _arcgis_root,
-    _choose_account,
-    _choose_account_type,
-    _choose_sms_verification,
-    _complete_otp,
-    _confirm_arcgis_dialog,
-    _enter_password,
-    bypass_secondary_auth,
-)
+import pages.secondary_auth as secondary_auth
+from core.text import TRIM_DOUBLE_QUOTED_TEXT, normalize_text
 
-_BIDI = ("\u200e", "\u200f", "\u202a", "\u202b", "\u202c")
 _NUMBER = re.compile(r"-?\d[\d,.\u00a0\u202f]*")
 _FILTER_NAMES = {
     "date": "בחר תאריך התחלה",
@@ -93,18 +84,39 @@ _HEBREW_WEEKDAYS = (
 )
 _DISPLAY_DATE = re.compile(r"(\d{1,2})\.(\d{1,2})\.(\d{4})")
 _DEFAULT_DATE_TOKENS = {"", "today", "current", "default"}
+_ARCGIS_UPDATE_PHRASES = (
+    "הדשבורד עודכן לאחרונה ב:",
+    "עודכן לאחרונה",
+    "מועד רענון",
+    "מועד עדכון",
+    "Last updated",
+    "Last Updated",
+    "Data updated",
+    "Updated:",
+)
+_UPDATE_DATETIME = re.compile(
+    r"(\d{1,4}[./-]\d{1,2}[./-]\d{1,4}"
+    r"(?:\s+\d{1,2}:\d{2}(?::\d{2})?(?:\s*[AaPp][Mm])?)?)"
+)
+_UPDATE_FORMATS = (
+    "%d/%m/%Y %H:%M:%S",
+    "%d/%m/%Y %H:%M",
+    "%d/%m/%Y %I:%M:%S %p",
+    "%d/%m/%Y %I:%M %p",
+    "%m/%d/%Y %H:%M:%S",
+    "%m/%d/%Y %H:%M",
+    "%d.%m.%Y %H:%M:%S",
+    "%d.%m.%Y %H:%M",
+    "%d.%m.%Y",
+    "%d/%m/%Y",
+    "%Y-%m-%d %H:%M:%S",
+    "%Y-%m-%dT%H:%M:%S",
+    "%Y-%m-%d",
+)
 
 
 def _plain(raw) -> str:
-    text = "" if raw is None else str(raw)
-    for mark in _BIDI:
-        text = text.replace(mark, "")
-    return (
-        text.replace("\u05f4", '"')
-        .replace("״", '"')
-        .replace('\\"', '"')
-        .strip()
-    )
+    return normalize_text(raw, rules=TRIM_DOUBLE_QUOTED_TEXT).replace('\\"', '"')
 
 
 def _compact(raw) -> str:
@@ -187,6 +199,14 @@ class MassEventsPage(ReportShell):
         self.url = settings.LOGIN_URL or settings.DASHBOARD_URL
         self._filter_names: dict[str, str] = {}
         self._screen_title = ""
+
+    def _raise_read(self, reader: str, target: str, read_error: BaseException) -> None:
+        if isinstance(read_error, (ReadError, LoadTimeoutError)):
+            raise read_error
+        raise ReadError(
+            f"MassEventsPage.{reader}: read for {target}: "
+            f"{type(read_error).__name__}: {redact_read_error(read_error)}"
+        ) from read_error
 
     def _title_variants(self) -> tuple[str, ...]:
         return (
@@ -291,11 +311,15 @@ class MassEventsPage(ReportShell):
         """Keep the ArcGIS popup alive. The shared tab policy otherwise closes
         postSignIn and navigates the portal tab onto that blank callback page.
         """
-        root = _arcgis_root(self.page)
+        root = secondary_auth.arcgis_root(
+            self.page,
+            timeout_ms=settings.LOAD_TIMEOUT_MS,
+            retry_page=self,
+        )
         if root is None:
-            if self._mass_events_ready():
-                return
-            bypass_secondary_auth(self.page)
+            # The shared flow is a no-op when the ArcGIS dialog is absent, and
+            # it keeps the gated-dashboard unit dispatch on this public helper.
+            secondary_auth.bypass_secondary_auth(self.page, retry_page=self)
             return
 
         page = self.page
@@ -324,24 +348,42 @@ class MassEventsPage(ReportShell):
         page.goto = guarded_goto
         Page.close = guarded_close
         try:
-            popup = _confirm_arcgis_dialog(page, root)
-            auth_tab = popup if popup is not None else _agamim_auth_tab(
-                page.context, page
+            try:
+                popup = secondary_auth.confirm_arcgis_dialog(page, root, retry_page=self)
+            except LoadTimeoutError:
+                # PR #7 continued when the ArcGIS popup never reached
+                # domcontentloaded. A reused session can finish on postSignIn
+                # and paint the dashboard while that wait is still failing.
+                popup = self._opened_secondary_auth_tab(page)
+                if self._mass_events_ready():
+                    return
+                if popup is None:
+                    raise
+            auth_tab = popup if popup is not None else secondary_auth.agamim_auth_tab(
+                page.context, page, retry_page=self
             )
             work = root if auth_tab is page else auth_tab
             try:
-                work.bring_to_front()
-            except Exception:
-                pass
-            _choose_account_type(work)
-            _choose_account(work)
-            _enter_password(work, page)
-            _choose_sms_verification(work)
-            _complete_otp(work, page)
+                focus_target = page if isinstance(work, Frame) else work
+                focus_target.bring_to_front()
+            except PlaywrightError as read_error:
+                raise ReadError(
+                    "MassEventsPage._bypass_secondary_auth: read for authentication screen: "
+                    f"{type(read_error).__name__}: {redact_read_error(read_error)}"
+                ) from read_error
+            secondary_auth.choose_account_type(work, retry_page=self)
+            work = self._choose_visible_secondary_account(page, work)
+            secondary_auth.choose_account(work, retry_page=self)
+            secondary_auth.enter_password(work, page, retry_page=self)
+            secondary_auth.choose_sms_verification(work, retry_page=self)
+            secondary_auth.complete_otp(work, page, retry_page=self)
             try:
                 page.bring_to_front()
-            except Exception:
-                pass
+            except (PlaywrightError, ReadError, LoadTimeoutError) as cleanup_error:
+                handle_cleanup_error(
+                    cleanup_error,
+                    "MassEventsPage._bypass_secondary_auth: cleanup for portal tab focus",
+                )
         finally:
             page.goto = original_goto
             Page.close = original_close
@@ -359,6 +401,83 @@ class MassEventsPage(ReportShell):
                         extra.close()
                     except Exception:
                         pass
+
+    def _opened_secondary_auth_tab(self, page: Page):
+        """Return the extra ArcGIS/Microsoft tab left open after confirm."""
+        for candidate in reversed(page.context.pages):
+            if candidate is page:
+                continue
+            try:
+                if candidate.is_closed():
+                    continue
+                url = (candidate.url or "").lower()
+            except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+                self._raise_read(
+                    "_opened_secondary_auth_tab",
+                    "authentication tab",
+                    read_error,
+                )
+            if (
+                url in {"", "about:blank"}
+                or "arcgis" in url
+                or "agamim" in url
+                or "postsignin" in url
+                or "microsoftonline" in url
+                or "login.live.com" in url
+            ):
+                return candidate
+        return None
+
+    def _secondary_auth_targets(self, page: Page, work) -> list:
+        """Open ArcGIS/Microsoft surfaces that may paint the account picker."""
+        targets = []
+        seen = set()
+        candidates = [work, *page.context.pages]
+        for candidate in candidates:
+            host = page if isinstance(candidate, Frame) else candidate
+            if host is None or id(host) in seen:
+                continue
+            seen.add(id(host))
+            try:
+                if getattr(host, "is_closed", lambda: False)():
+                    continue
+            except (PlaywrightError, ValueError, TypeError, KeyError) as read_error:
+                self._raise_read(
+                    "_secondary_auth_targets",
+                    "authentication tab",
+                    read_error,
+                )
+            targets.append(host)
+        return targets
+
+    def _choose_visible_secondary_account(self, page: Page, work):
+        """Select the live Microsoft account tile when it paints go.agamimp.net.
+
+        The shared helper looks for the configured mailbox. After the account-type
+        click the newest sign-in tab can still be empty while an earlier tab
+        already paints ``בחר חשבון`` and ``go.agamimp.net``.
+        """
+        deadline = time.monotonic() + settings.LOAD_TIMEOUT_MS / 1000
+        while time.monotonic() < deadline:
+            for target in self._secondary_auth_targets(page, work):
+                tile = target.get_by_text("go.agamimp.net", exact=False)
+                password = target.locator("input[type='password']")
+                try:
+                    if tile.count() and tile.first.is_visible():
+                        tile.first.click()
+                        return target
+                    if password.count() and password.first.is_visible():
+                        return target
+                except (PlaywrightError, PlaywrightTimeoutError, ValueError, TypeError, KeyError) as read_error:
+                    self._raise_read(
+                        "_choose_visible_secondary_account",
+                        "secondary-auth account tile",
+                        read_error,
+                    )
+            if self._mass_events_ready():
+                return work
+            page.wait_for_timeout(250)
+        return work
 
     def _ensure_authenticated(self) -> None:
         """Portal MSAL tokens live in sessionStorage, so a new context shows login.
@@ -510,22 +629,23 @@ class MassEventsPage(ReportShell):
         return seen
 
     def _visible_text(self, locator: Locator) -> str:
+        last_error = None
         try:
             text = _plain(locator.text_content(timeout=2000))
             if text:
                 return text
-        except Exception:
-            pass
+        except (PlaywrightError, PlaywrightTimeoutError, ValueError, TypeError, KeyError) as read_error:
+            last_error = read_error
         try:
             text = _plain(locator.inner_text(timeout=2000))
             if text:
                 return text
-        except Exception:
-            pass
+        except (PlaywrightError, PlaywrightTimeoutError, ValueError, TypeError, KeyError) as read_error:
+            last_error = read_error
         try:
             snapshot = locator.aria_snapshot(timeout=2000)
-        except Exception:
-            snapshot = ""
+        except (PlaywrightError, PlaywrightTimeoutError, ValueError, TypeError, KeyError) as read_error:
+            self._raise_read("_visible_text", "locator text", last_error or read_error)
         if not isinstance(snapshot, str) or not snapshot.strip():
             return ""
         pieces = []
@@ -589,14 +709,14 @@ class MassEventsPage(ReportShell):
         try:
             if spinner.count() > 0:
                 expect(spinner.first).to_be_hidden(timeout=self.timeout)
-        except Exception:
-            pass
+        except (PlaywrightError, PlaywrightTimeoutError, AssertionError, ValueError, TypeError, KeyError) as read_error:
+            self._raise_read("wait_for_screen_idle", "spinner", read_error)
         loading = frame.get_by_role("progressbar", name="טוען...")
         try:
             if loading.count() > 0:
                 expect(loading.first).to_be_hidden(timeout=self.timeout)
-        except Exception:
-            pass
+        except (PlaywrightError, PlaywrightTimeoutError, AssertionError, ValueError, TypeError, KeyError) as read_error:
+            self._raise_read("wait_for_screen_idle", "progressbar", read_error)
         target = title or self._screen_title or self.DASHBOARD_SEARCH_TERM
         for variant in (*self._quote_variants(target), *self._title_variants()):
             tab = frame.get_by_role("tab", name=variant)
@@ -613,10 +733,13 @@ class MassEventsPage(ReportShell):
                     timeout=self.timeout
                 )
                 return
-            except Exception as exc:
+            except (PlaywrightError, PlaywrightTimeoutError, AssertionError) as exc:
                 last_error = exc
-        if last_error is not None:
-            raise last_error
+        raise LoadTimeoutError(
+            f"screen title {target}",
+            steps_ms=[self.timeout],
+            cause=last_error,
+        )
 
     def open_screen(self, title: str) -> None:
         """Open the report page named by ``title``."""
@@ -648,8 +771,8 @@ class MassEventsPage(ReportShell):
         try:
             if article.count() > 0:
                 return article.first
-        except Exception:
-            return None
+        except (PlaywrightError, PlaywrightTimeoutError, ValueError, TypeError, KeyError) as read_error:
+            self._raise_read("_filter_article", name, read_error)
         return None
 
     def _filter_painted_value(self, key: str) -> str:
@@ -758,8 +881,8 @@ class MassEventsPage(ReportShell):
         inputs = frame.locator("input")
         try:
             count = inputs.count()
-        except Exception:
-            count = 0
+        except (PlaywrightError, PlaywrightTimeoutError, ValueError, TypeError, KeyError) as read_error:
+            self._raise_read("_apply_participants_range", "participant inputs", read_error)
         filled = 0
         targets = (minimum, maximum)
         for index in range(count):
@@ -876,8 +999,8 @@ class MassEventsPage(ReportShell):
         root = self._calendar_root()
         try:
             return _plain(self._visible_text(root))
-        except Exception:
-            return ""
+        except (PlaywrightError, PlaywrightTimeoutError, ReadError, ValueError, TypeError, KeyError) as read_error:
+            self._raise_read("_calendar_month_text", "calendar month", read_error)
 
     def _click_calendar_nav(self, direction: str) -> bool:
         frame = self._report_frame()
@@ -1051,14 +1174,14 @@ class MassEventsPage(ReportShell):
         regions = frame.get_by_role("region", name="אינדיקטור")
         try:
             count = regions.count()
-        except Exception:
-            return texts
+        except (PlaywrightError, PlaywrightTimeoutError, ValueError, TypeError, KeyError) as read_error:
+            self._raise_read("_indicator_texts", "indicator regions", read_error)
         for index in range(count):
             article = regions.nth(index).get_by_role("article")
             try:
                 text = self._visible_text(article.first) if article.count() else ""
-            except Exception:
-                text = ""
+            except (PlaywrightError, PlaywrightTimeoutError, ReadError, ValueError, TypeError, KeyError) as read_error:
+                self._raise_read("_indicator_texts", f"indicator {index}", read_error)
             if text:
                 texts.append(text)
         return texts
@@ -1096,31 +1219,31 @@ class MassEventsPage(ReportShell):
         rows = frame.get_by_role("row").filter(visible=True)
         try:
             count = rows.count()
-        except Exception:
-            return 0
+        except (PlaywrightError, PlaywrightTimeoutError, ValueError, TypeError, KeyError) as read_error:
+            self._raise_read("_visible_grid_row_count", "visible rows", read_error)
         visible = 0
         grid = frame.get_by_role("grid")
         grid_box = None
         try:
             if grid.count() > 0:
                 grid_box = grid.first.bounding_box()
-        except Exception:
-            grid_box = None
+        except (PlaywrightError, PlaywrightTimeoutError, ValueError, TypeError, KeyError) as read_error:
+            self._raise_read("_visible_grid_row_count", "grid box", read_error)
         for index in range(count):
             row = rows.nth(index)
             cells = row.get_by_role("gridcell")
             try:
                 if cells.count() == 0:
                     continue
-            except Exception:
-                continue
+            except (PlaywrightError, PlaywrightTimeoutError, ValueError, TypeError, KeyError) as read_error:
+                self._raise_read("_visible_grid_row_count", f"row {index} cells", read_error)
             if grid_box is None:
                 visible += 1
                 continue
             try:
                 box = row.bounding_box()
-            except Exception:
-                box = None
+            except (PlaywrightError, PlaywrightTimeoutError, ValueError, TypeError, KeyError) as read_error:
+                self._raise_read("_visible_grid_row_count", f"row {index} box", read_error)
             if not box:
                 continue
             row_bottom = box["y"] + box["height"]
@@ -1142,14 +1265,14 @@ class MassEventsPage(ReportShell):
                     }
                 }"""
             )
-        except Exception:
-            pass
+        except (PlaywrightError, PlaywrightTimeoutError, ValueError, TypeError, KeyError) as read_error:
+            self._raise_read("_scroll_grid_to_top", "grid scroll", read_error)
         try:
             rows = grid.get_by_role("row")
             if rows.count() > 0:
                 rows.first.scroll_into_view_if_needed(timeout=2000)
-        except Exception:
-            pass
+        except (PlaywrightError, PlaywrightTimeoutError, ValueError, TypeError, KeyError) as read_error:
+            self._raise_read("_scroll_grid_to_top", "first row", read_error)
         self.page.wait_for_timeout(400)
 
     def _read_grid_rows(self) -> list[dict]:
@@ -1157,8 +1280,8 @@ class MassEventsPage(ReportShell):
         grids = frame.get_by_role("grid")
         try:
             grid_count = grids.count()
-        except Exception:
-            return []
+        except (PlaywrightError, PlaywrightTimeoutError, ValueError, TypeError, KeyError) as read_error:
+            self._raise_read("_read_grid_rows", "grids", read_error)
         grid = None
         for index in range(grid_count):
             candidate = grids.nth(index)
@@ -1167,8 +1290,8 @@ class MassEventsPage(ReportShell):
                 if headers_probe.count() > 0:
                     grid = candidate
                     break
-            except Exception:
-                continue
+            except (PlaywrightError, PlaywrightTimeoutError, ValueError, TypeError, KeyError) as read_error:
+                self._raise_read("_read_grid_rows", f"grid {index} headers", read_error)
         if grid is None:
             return []
         self._scroll_grid_to_top(grid)
@@ -1176,8 +1299,8 @@ class MassEventsPage(ReportShell):
         header_cells = grid.get_by_role("columnheader")
         try:
             header_count = header_cells.count()
-        except Exception:
-            header_count = 0
+        except (PlaywrightError, PlaywrightTimeoutError, ValueError, TypeError, KeyError) as read_error:
+            self._raise_read("_read_grid_rows", "column headers", read_error)
         for index in range(header_count):
             headers.append(_plain(self._visible_text(header_cells.nth(index))))
         rows = []
@@ -1190,15 +1313,15 @@ class MassEventsPage(ReportShell):
             row_nodes = grid.get_by_role("row")
             try:
                 row_count = row_nodes.count()
-            except Exception:
-                row_count = 0
+            except (PlaywrightError, PlaywrightTimeoutError, ValueError, TypeError, KeyError) as read_error:
+                self._raise_read("_read_grid_rows", "rows", read_error)
             for row_index in range(row_count):
                 row_node = row_nodes.nth(row_index)
                 cells = row_node.get_by_role("gridcell")
                 try:
                     cell_count = cells.count()
-                except Exception:
-                    cell_count = 0
+                except (PlaywrightError, PlaywrightTimeoutError, ValueError, TypeError, KeyError) as read_error:
+                    self._raise_read("_read_grid_rows", f"row {row_index} cells", read_error)
                 if cell_count == 0:
                     continue
                 mapped = {}
@@ -1350,8 +1473,8 @@ class MassEventsPage(ReportShell):
         try:
             if heading.count() > 0:
                 return self._visible_text(heading.first)
-        except Exception:
-            pass
+        except (PlaywrightError, PlaywrightTimeoutError, ReadError, ValueError, TypeError, KeyError) as read_error:
+            self._raise_read("read_title", "heading", read_error)
         return ""
 
     def read_notice(self) -> str:
@@ -1360,8 +1483,8 @@ class MassEventsPage(ReportShell):
         try:
             if region.count() > 0:
                 return self._visible_text(region.first)
-        except Exception:
-            pass
+        except (PlaywrightError, PlaywrightTimeoutError, ReadError, ValueError, TypeError, KeyError) as read_error:
+            self._raise_read("read_notice", "notice", read_error)
         return ""
 
     def _legend_text(self) -> str:
@@ -1373,8 +1496,8 @@ class MassEventsPage(ReportShell):
             try:
                 if region.count() > 0:
                     text = self._visible_text(region.first)
-            except Exception:
-                text = ""
+            except (PlaywrightError, PlaywrightTimeoutError, ReadError, ValueError, TypeError, KeyError) as read_error:
+                self._raise_read("_legend_text", "map legend", read_error)
             if text and "אין מקרא" not in text:
                 return text
             try:
@@ -1389,18 +1512,161 @@ class MassEventsPage(ReportShell):
         tabs = frame.get_by_role("tab")
         try:
             tab_count = tabs.count()
-        except Exception:
-            tab_count = 0
+        except (PlaywrightError, PlaywrightTimeoutError, ValueError, TypeError, KeyError) as read_error:
+            self._raise_read("read_map_legend", "tabs", read_error)
         current = self._screen_title
         for index in range(tab_count):
             tab = tabs.nth(index)
             try:
                 name = self._visible_text(tab)
                 tab.click()
-            except Exception:
-                continue
+            except (PlaywrightError, PlaywrightTimeoutError, ReadError, ValueError, TypeError, KeyError) as read_error:
+                self._raise_read("read_map_legend", f"tab {index}", read_error)
             self.wait_for_screen_idle(name or current or self.DASHBOARD_SEARCH_TERM)
             texts.append(self._legend_text())
         if current:
             self.open_screen(current)
         return {"text": " ".join(item for item in texts if item)}
+
+    def _require_visible(self, locator: Locator, target: str) -> None:
+        try:
+            expect(locator.first).to_be_visible(timeout=self.timeout)
+        except (PlaywrightError, PlaywrightTimeoutError, AssertionError) as exc:
+            raise AssertionError(
+                f"{target}: העוגן לא נמצא ולכן הבלוק לא נבדק"
+            ) from exc
+
+    def _assert_key_content_visible(self) -> None:
+        """Fail unless the loaded ArcGIS dashboard paints its key content."""
+        frame = self._content_frame()
+        if frame is None:
+            raise LoadTimeoutError(
+                "report ready",
+                steps_ms=[settings.LOAD_TIMEOUT_MS],
+                cause=AssertionError(self._page_debug_summary()),
+            )
+        title = self.read_title()
+        if not any(variant in title for variant in self._title_variants()):
+            raise AssertionError(
+                f"dashboard.title: ui={title!r} golden={self.DASHBOARD_SEARCH_TERM!r}"
+            )
+        for tab_name in ("אירועים המוניים", "פעילויות מוקד טבע"):
+            self._require_visible(
+                frame.get_by_role("tab", name=tab_name),
+                f"tab {tab_name}",
+            )
+        notice = self.read_notice()
+        if not _plain(notice):
+            raise AssertionError("dashboard.notice: העוגן לא נמצא ולכן הבלוק לא נבדק")
+        self._require_visible(
+            frame.get_by_role("article", name="בחר תאריך התחלה"),
+            "date",
+        )
+        painted_date = self._read_filter_value("date")
+        if not _plain(painted_date):
+            raise AssertionError("date: העוגן לא נמצא ולכן הבלוק לא נבדק")
+        texts = self._indicator_texts()
+        if not any(
+            marker in text
+            for text in texts
+            for marker in ("אירועים תוכננו", "פעילויות שתוכננו", "אירועים המוניים")
+        ):
+            raise AssertionError(
+                "dashboard.summary: העוגן לא נמצא ולכן הבלוק לא נבדק"
+            )
+        legend = frame.get_by_role("region", name="מקרא מפה")
+        self._require_visible(legend, "dashboard.map_legend")
+        legend_text = self._legend_text()
+        if not _plain(legend_text) or "אין מקרא" in legend_text:
+            raise AssertionError(
+                "dashboard.map_legend: העוגן לא נמצא ולכן הבלוק לא נבדק"
+            )
+        self._require_visible(
+            frame.get_by_role("region", name="מפה"),
+            "dashboard.map",
+        )
+
+    def _parse_update_datetime(self, raw: str) -> datetime | None:
+        candidate = re.sub(r"\s+", " ", _plain(raw))
+        if not candidate:
+            return None
+        token_match = _UPDATE_DATETIME.search(candidate)
+        snippets = [candidate]
+        if token_match:
+            snippets.insert(0, token_match.group(1))
+        for snippet in snippets:
+            text = snippet.strip(" .,-;")
+            for fmt in _UPDATE_FORMATS:
+                try:
+                    return datetime.strptime(text, fmt)
+                except ValueError:
+                    continue
+        return None
+
+    def _caption_window(self, snapshot: str, phrase: str) -> str:
+        lines = [line.strip() for line in (snapshot or "").splitlines() if line.strip()]
+        needle = phrase.lower()
+        for index, line in enumerate(lines):
+            if needle in line.lower():
+                return " ".join(lines[index:index + 3])
+        return ""
+
+    def _arcgis_last_update_caption(self) -> str:
+        """Return ArcGIS last-update text when the dashboard paints it."""
+        frame = self._content_frame()
+        hosts = [host for host in (frame, self.page) if host is not None]
+        for host in hosts:
+            snapshot = ""
+            try:
+                snapshot = host.locator("body").aria_snapshot(timeout=2000)
+            except (PlaywrightError, PlaywrightTimeoutError, ValueError, TypeError, KeyError) as read_error:
+                self._raise_read(
+                    "_arcgis_last_update_caption",
+                    "last-update caption",
+                    read_error,
+                )
+            for phrase in _ARCGIS_UPDATE_PHRASES:
+                locator = host.get_by_text(phrase, exact=False)
+                try:
+                    visible = locator.count() > 0 and locator.first.is_visible()
+                except (PlaywrightError, PlaywrightTimeoutError, ValueError, TypeError, KeyError) as read_error:
+                    self._raise_read(
+                        "_arcgis_last_update_caption",
+                        phrase,
+                        read_error,
+                    )
+                if not visible:
+                    continue
+                painted = self._visible_text(locator.first)
+                window = self._caption_window(snapshot, phrase)
+                caption = " ".join(part for part in (painted, window) if part)
+                if caption:
+                    return caption
+        return ""
+
+    def verify_freshness(self, max_hours: int = 24) -> None:
+        """Assert the ArcGIS Mass Events report loaded and key content is visible.
+
+        ArcGIS does not paint the Power BI last-refresh caption. When the
+        dashboard paints its own last-update text, that timestamp must be
+        within ``max_hours``. A missing report still fails.
+        """
+        if not self._mass_events_ready():
+            self._wait_until_mass_events_ready()
+        self.wait_for_screen_idle(self.DASHBOARD_SEARCH_TERM)
+        self._assert_key_content_visible()
+        caption = self._arcgis_last_update_caption()
+        if not caption:
+            return
+        parsed = self._parse_update_datetime(caption)
+        if parsed is None:
+            raise AssertionError(
+                "Last-update timestamp could not be parsed from ArcGIS caption "
+                f"{caption!r}"
+            )
+        age = datetime.now() - parsed
+        print(f"\n---> EXTRACTED DASHBOARD DATE: {caption} <---\n")
+        assert age <= timedelta(hours=max_hours), (
+            f"Report last-update is older than {max_hours} hours: "
+            f"parsed={parsed.isoformat()}, age={age}, now={datetime.now().isoformat()}."
+        )

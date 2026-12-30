@@ -1,19 +1,19 @@
 """Offline binding tests for the Hasbara grid reader. No browser."""
 
-from core.components.virtual_grid import _store
+from core.components.virtual_grid import store_grid_rows
 from pages.public_inquiries.page import (
     PublicInquiriesPage,
-    _LOCKED_EMPTY,
-    _RowKeyState,
-    _bind_viewport,
-    _map_bound_rows,
-    _normalize_cell,
-    _project_bound_row,
+    LOCKED_EMPTY,
+    RowKeyState,
+    bind_viewport,
+    map_bound_rows,
+    normalize_cell,
+    project_bound_row,
 )
 from reports.test_run_report import validation_step
 
-_INVESTIGATION = PublicInquiriesPage._INVESTIGATION_HEADERS
-_FEEDBACK = PublicInquiriesPage._FEEDBACK_HEADERS
+_INVESTIGATION = PublicInquiriesPage.INVESTIGATION_HEADERS
+_FEEDBACK = PublicInquiriesPage.FEEDBACK_HEADERS
 
 
 def _headers() -> list[dict]:
@@ -46,8 +46,8 @@ def _row(aria: str, top: float, cells: list[dict]) -> dict:
 def _merge(passes: list[list[dict]]) -> list[dict]:
     found: dict[str, dict[str, str]] = {}
     for rows in passes:
-        _store(found, rows, lambda row: row["\x00row"])
-    return [_project_bound_row(row) for row in found.values()]
+        store_grid_rows(found, rows, lambda row: row["\x00row"])
+    return [project_bound_row(row) for row in found.values()]
 
 
 def test_store_keeps_sentinel_and_treats_nbsp_as_blank():
@@ -63,14 +63,14 @@ Expected Result: The non-breaking space is replaced. The sentinel stays locked.
 """
     with validation_step("The non-breaking space is replaced. The sentinel stays locked."):
         blank: dict[str, dict[str, str]] = {}
-        _store(blank, [{"\x00row": "y:1", "agent": "\u00a0"}], lambda row: row["\x00row"])
-        _store(blank, [{"\x00row": "y:1", "agent": "Admin"}], lambda row: row["\x00row"])
+        store_grid_rows(blank, [{"\x00row": "y:1", "agent": "\u00a0"}], lambda row: row["\x00row"])
+        store_grid_rows(blank, [{"\x00row": "y:1", "agent": "Admin"}], lambda row: row["\x00row"])
         assert blank["y:1"]["agent"] == "Admin"
 
         locked: dict[str, dict[str, str]] = {}
-        _store(locked, [{"\x00row": "y:1", "agent": _LOCKED_EMPTY}], lambda row: row["\x00row"])
-        _store(locked, [{"\x00row": "y:1", "agent": "Admin"}], lambda row: row["\x00row"])
-        assert locked["y:1"]["agent"] == _LOCKED_EMPTY
+        store_grid_rows(locked, [{"\x00row": "y:1", "agent": LOCKED_EMPTY}], lambda row: row["\x00row"])
+        store_grid_rows(locked, [{"\x00row": "y:1", "agent": "Admin"}], lambda row: row["\x00row"])
+        assert locked["y:1"]["agent"] == LOCKED_EMPTY
 
 
 def test_nbsp_and_entity_stay_in_agent_column():
@@ -85,9 +85,9 @@ Test Steps:
 Expected Result: agent_name is empty and the topic stays on נושא.
 """
     with validation_step("agent_name is empty and the topic stays on נושא."):
-        assert _normalize_cell("\u00a0") == ""
-        assert _normalize_cell("&nbsp;") == ""
-        assert _normalize_cell("Admin\u00a0") == "Admin"
+        assert normalize_cell("\u00a0") == ""
+        assert normalize_cell("&nbsp;") == ""
+        assert normalize_cell("Admin\u00a0") == "Admin"
         headers = _headers()
         for agent in ("\u00a0", "&nbsp;"):
             payload = _viewport(headers, [
@@ -98,7 +98,7 @@ Expected Result: agent_name is empty and the topic stays on נושא.
                     _cell("164403", "4", 320),
                 ]),
             ])
-            mapped = _map_bound_rows(_merge([_bind_viewport(payload, _RowKeyState())]), _INVESTIGATION)
+            mapped = map_bound_rows(_merge([bind_viewport(payload, RowKeyState())]), _INVESTIGATION)
             assert len(mapped) == 1
             assert mapped[0]["request_id"] == "124472"
             assert mapped[0]["agent_name"] == ""
@@ -126,7 +126,7 @@ Expected Result: agent_name is empty and topic keeps the topic text.
                 _cell("164403", "4", 320),
             ]),
         ])
-        mapped = _map_bound_rows(_merge([_bind_viewport(payload, _RowKeyState())]), _INVESTIGATION)
+        mapped = map_bound_rows(_merge([bind_viewport(payload, RowKeyState())]), _INVESTIGATION)
         assert mapped[0]["request_id"] == "124472"
         assert mapped[0]["agent_name"] == ""
         assert mapped[0]["topic"] == "ערכות מגן"
@@ -146,8 +146,8 @@ Expected Result: Each request keeps its own agent_name and topic.
 """
     with validation_step("Each request keeps its own agent_name and topic."):
         headers = _headers()
-        state = _RowKeyState()
-        first = _bind_viewport(_viewport(headers, [
+        state = RowKeyState()
+        first = bind_viewport(_viewport(headers, [
             _row("3", 80, [
                 _cell("124472", "1", 40),
                 _cell("\u00a0", "2", 120),
@@ -155,7 +155,7 @@ Expected Result: Each request keeps its own agent_name and topic.
                 _cell("164403", "4", 320),
             ]),
         ]), state)
-        second = _bind_viewport(_viewport(headers, [
+        second = bind_viewport(_viewport(headers, [
             _row("3", 400, [
                 _cell("124473", "1", 40),
                 _cell("Admin", "2", 120),
@@ -163,12 +163,12 @@ Expected Result: Each request keeps its own agent_name and topic.
                 _cell("164403", "4", 320),
             ]),
         ]), state)
-        later = _bind_viewport(_viewport(headers, [
+        later = bind_viewport(_viewport(headers, [
             _row("3", 80, [
                 _cell("Admin", "2", 120),
             ]),
         ]), state)
-        mapped = _map_bound_rows(_merge([first, second, later]), _INVESTIGATION)
+        mapped = map_bound_rows(_merge([first, second, later]), _INVESTIGATION)
         by_id = {row["request_id"]: row for row in mapped}
         assert set(by_id) == {"124472", "124473"}
         assert by_id["124472"]["agent_name"] == ""
@@ -191,20 +191,20 @@ Test Steps:
 Expected Result: topic is filled and agent_name stays empty.
 """
     with validation_step("topic is filled and agent_name stays empty."):
-        state = _RowKeyState()
+        state = RowKeyState()
         opening = _headers()[:2]
-        first = _bind_viewport(_viewport(opening, [
+        first = bind_viewport(_viewport(opening, [
             _row("5", 80, [
                 _cell("124472", "1", 40),
                 _cell("&nbsp;", "2", 120),
             ]),
         ]), state)
-        second = _bind_viewport(_viewport(_headers(), [
+        second = bind_viewport(_viewport(_headers(), [
             _row("5", 81, [
                 _cell("ערכות מגן", "3", 200),
             ]),
         ]), state)
-        mapped = _map_bound_rows(_merge([first, second]), _INVESTIGATION)
+        mapped = map_bound_rows(_merge([first, second]), _INVESTIGATION)
         assert len(mapped) == 1
         assert mapped[0]["request_id"] == "124472"
         assert mapped[0]["agent_name"] == ""
@@ -227,17 +227,17 @@ Expected Result: Both phone numbers are present and agent_name is empty on each.
             {"text": "שם מטפל", "queryRef": "", "columnIndex": "", "ariaCol": "2", "left": 80, "right": 160},
             {"text": "מספר טלפון", "queryRef": "", "columnIndex": "", "ariaCol": "3", "left": 160, "right": 260},
         ]
-        state = _RowKeyState()
+        state = RowKeyState()
         rows = []
         for top, phone in ((70, "054364285"), (360, "0505383736")):
-            rows.append(_bind_viewport(_viewport(headers, [
+            rows.append(bind_viewport(_viewport(headers, [
                 _row("2", top, [
                     _cell("124386", "1", 40),
                     _cell("\u00a0", "2", 120),
                     _cell(phone, "3", 200),
                 ]),
             ]), state))
-        mapped = _map_bound_rows(_merge(rows), _FEEDBACK)
+        mapped = map_bound_rows(_merge(rows), _FEEDBACK)
         phones = sorted(row["phone_number"] for row in mapped)
         assert phones == ["0505383736", "054364285"]
         assert all(row["request_id"] == "124386" and row["agent_name"] == "" for row in mapped)
@@ -275,6 +275,6 @@ Expected Result: The text lands on agent_name.
                 ),
             ]),
         ])
-        mapped = _map_bound_rows(_merge([_bind_viewport(payload, _RowKeyState())]), _INVESTIGATION)
+        mapped = map_bound_rows(_merge([bind_viewport(payload, RowKeyState())]), _INVESTIGATION)
         assert mapped[0]["agent_name"] == "Admin"
         assert mapped[0]["topic"] == ""

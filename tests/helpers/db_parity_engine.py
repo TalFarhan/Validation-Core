@@ -13,26 +13,19 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 
-import yaml
+from playwright.sync_api import Error as PlaywrightError
 
+from core.base_page import resolve_retry_page
 from core.components.chart import Chart
 from core.components.kpi import KPI
-from core.components.visual import classify_presence, count_data_marks, scope_host
+from core.components.visual import classify_presence, count_data_marks, map_container
 from reports.test_run_report import get_current_report
+from tests.helpers.sanity_yaml.loader import load_yaml
+from core.text import COLLAPSE_TEXT, normalize_text, strip_bidi
 
 _VISUALS = frozenset({"kpi", "gauge", "chart", "map"})
 _COMPARES = frozenset({"number", "text"})
-_BIDI_MARKS = ("\u200f", "\u200e", "\u202a", "\u202b", "\u202c")
 _NUMBER_TOKEN = re.compile(r"-?\d[\d.,\u00a0\u202f]*\d|-?\d")
-_WHITESPACE = re.compile(r"\s+")
-# Same generic Power BI chrome Chart uses to climb from a title to its visual.
-_CONTAINER_XPATHS = (
-    'xpath=ancestor::*[contains(@class,"visualContainerHost")][1]',
-    'xpath=ancestor::*[contains(@class,"visual-container-host")][1]',
-    'xpath=ancestor::*[contains(@class,"visualContainer")][1]',
-    'xpath=ancestor::*[contains(@class,"visual-container")][1]',
-    'xpath=ancestor::*[@role="group"][1]',
-)
 
 
 @dataclass(frozen=True)
@@ -85,8 +78,7 @@ def _series_index(metric: dict, yaml_path: str | Path, name: str) -> int:
 
 def _load_metrics(yaml_path: str | Path) -> list[dict]:
     """Read and validate the contract's metrics list."""
-    with open(yaml_path, encoding="utf-8") as handle:
-        contract = yaml.safe_load(handle)
+    contract = load_yaml(yaml_path)
 
     if not isinstance(contract, dict) or "metrics" not in contract:
         raise ValueError(f"Contract {yaml_path!r} must define a top-level 'metrics' list")
@@ -186,43 +178,14 @@ def _log_check(report, name, check, ui_value, db_value, passed, filters) -> None
     )
 
 
-def _status_text(raw) -> str:
-    """Comparable status phrase: bidi marks removed, whitespace collapsed."""
-    text = "" if raw is None else str(raw)
-    for mark in _BIDI_MARKS:
-        text = text.replace(mark, "")
-    return _WHITESPACE.sub(" ", text).strip()
-
-
-def _map_container(frame, name: str, scope: str | None):
-    """Visual container for an opaque map title. Not a report-specific id."""
-    host = scope_host(frame, scope)
-    pattern = re.compile(re.escape(name))
-    named = host.get_by_role("group", name=pattern)
-    try:
-        if named.count() > 0:
-            return named.first
-    except Exception:
-        pass
-    title_node = host.get_by_text(pattern).first
-    for xpath in _CONTAINER_XPATHS:
-        try:
-            node = title_node.locator(xpath)
-            if node.count() > 0:
-                return node.first
-        except Exception:
-            continue
-    return title_node
-
-
-def _map_number(container):
+def map_number(container):
     """First numeric token on the map, including 0. None when no number is shown."""
-    try:
-        raw = container.text_content(timeout=1000) or ""
-    except Exception:
-        return None
-    for mark in _BIDI_MARKS:
-        raw = raw.replace(mark, "")
+    raw = resolve_retry_page(getattr(container, "page", None)).retry_with_backoff(
+        lambda _step: container.text_content(timeout=1000) or "",
+        description="db_parity_engine._map_number: read for map text",
+        retry_on=(PlaywrightError,),
+    )
+    raw = strip_bidi(raw)
     matches = _NUMBER_TOKEN.findall(raw)
     if not matches:
         return None
@@ -238,8 +201,8 @@ def _map_number(container):
 
 def _read_map_state(frame, name: str, scope: str | None) -> str:
     """Presence of a map: a rendered 0 is value; blank with no marks is empty."""
-    container = _map_container(frame, name, scope)
-    number = _map_number(container)
+    container = map_container(frame, name, scope)
+    number = map_number(container)
     numbers = [None] if number is None else [number]
     return classify_presence(numbers, count_data_marks(container))
 
@@ -351,9 +314,9 @@ def validate_dashboard_generic(
         filters = _filters(start_date, end_date, scope, category_id)
 
         if visual == "kpi" and compare == "text":
-            ui_value = _status_text(kpi.read_text(name, scope=scope))
+            ui_value = normalize_text(kpi.read_text(name, scope=scope), rules=COLLAPSE_TEXT)
             db_raw = _cell(db_client, sql, start_date, end_date, category_id)
-            db_value = _status_text(db_raw) if isinstance(db_raw, str) else db_raw
+            db_value = normalize_text(db_raw, rules=COLLAPSE_TEXT) if isinstance(db_raw, str) else db_raw
             passed = isinstance(db_raw, str) and ui_value == db_value
             _log_check(report, name, "value", ui_value, db_value, passed, filters)
             results.append(ParityResult(name, ui_value, db_value, passed, "value"))
